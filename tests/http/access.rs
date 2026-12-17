@@ -1,0 +1,256 @@
+use super::*;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auth_origin_and_read_only() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("accs.db"), r#"{"user":"demo"}"#)?;
+    let server = Server::start(
+        dir.path(),
+        &["--httpauth", "--origin", "https://example.org"],
+    )
+    .await?;
+    let url = server.url("/settings");
+    let response = server.post("/settings", json!({"action": "get"})).await?;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let req = || {
+        server
+            .client
+            .post(&url)
+            .basic_auth("user", Some("demo"))
+            .json(&json!({"action": "get"}))
+    };
+    assert_eq!(
+        req()
+            .header("Origin", "https://untrusted.invalid")
+            .send()
+            .await?
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = req().header("Origin", "https://example.org").send().await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "https://example.org"
+    );
+    let response = server
+        .client
+        .request(reqwest::Method::OPTIONS, &url)
+        .header("Origin", "https://example.org")
+        .header("Access-Control-Request-Method", "POST")
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    server.stop().await?;
+    let server = Server::start(dir.path(), &["--rdb"]).await?;
+    let denied = server.post("/torrents", json!({"action": "wipe"})).await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    server.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn restricts_administration_and_persists_filters() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(dir.path(), &["--prisma", "--ip", "127.0.0.1"]).await?;
+    let filter = json!({
+        "whitelist": "127.0.0.0/8",
+        "blacklist": "192.168.10.2",
+        "referers": "blocked.example"
+    });
+    let config = server.query("/waf", filter).await?;
+    assert_eq!(config["warnings"], json!([]));
+    for (whitelist, blacklist) in [
+        ("192.0.2.0/24", ""),
+        ("", "127.0.0.1"),
+        ("", "192.0.2.1\nbad-ip"),
+    ] {
+        let invalid = json!({
+            "whitelist": whitelist,
+            "blacklist": blacklist,
+            "referers": ""
+        });
+        let response = server.post("/waf?checked=true", invalid).await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let actual = server.client.get(server.url("/waf")).send().await?;
+        assert_eq!(actual.json::<Value>().await?, config);
+    }
+    let url = server.url("/settings");
+    let origin = "http://prisma.ws";
+    let diagnostic = json!({
+        "action": "stats",
+        "hash": "0123456789abcdef0123456789abcdef01234567",
+        "peers": true
+    });
+    let denied = server
+        .client
+        .post(server.url("/cache"))
+        .header("Origin", origin)
+        .json(&diagnostic)
+        .send()
+        .await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let denied = server
+        .client
+        .post(server.url("/tmdb/posters"))
+        .header("Origin", origin)
+        .json(&json!({"title": "Sample", "language": "en"}))
+        .send()
+        .await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let prism = |body: Value| {
+        server
+            .client
+            .post(&url)
+            .header("Origin", origin)
+            .json(&body)
+    };
+    server
+        .post(
+            "/settings",
+            json!({
+                "action": "set",
+                "sets": {
+                    "DisableUpload": true,
+                    "TorrentsSavePath": "/private/example",
+                    "TMDBSettings": {"APIKey": "hidden"}
+                }
+            }),
+        )
+        .await?
+        .error_for_status()?;
+    let mut fields = prism(json!({"action": "get"}))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    let defaults = prism(json!({"action": "defaults"}))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    for key in [
+        "TMDBSettings",
+        "TorrentsSavePath",
+        "RemoveCacheOnDrop",
+        "DisableUpload",
+        "UploadRateLimit",
+        "ForceEncrypt",
+        "EnableDebug",
+        "ResponsiveMode",
+        "TrackersListURL",
+        "UseTrackerMirrors",
+        "EnableWebTorrent",
+        "WebTorrentSTUN",
+        "RutorURL",
+        "RutorAutoUpdate",
+    ] {
+        assert!(fields.get(key).is_none(), "{key}");
+        assert!(defaults.get(key).is_none(), "{key}");
+    }
+    assert_eq!(defaults["LPDIPv6"], false);
+    fields["ForceEncrypt"] = json!(true);
+    fields["DisableUpload"] = json!(false);
+    fields["ResponsiveMode"] = json!(true);
+    assert_eq!(fields["DisablePEX"], false);
+    fields["DisablePEX"] = json!(true);
+    fields["CacheSize"] = json!(32 * MIB);
+    fields["TorrentsSavePath"] = json!("/other/path");
+    fields["UseTrackerMirrors"] = json!(true);
+    fields["TrackersListURL"] = json!("https://example.org/trackers.txt");
+    prism(json!({"action": "set", "sets": fields}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let saved = server.query("/settings", json!({"action": "get"})).await?;
+    assert_eq!(saved["CacheSize"], 32 * MIB);
+    assert_eq!(saved["TMDBSettings"]["APIKey"], "hidden");
+    assert_eq!(saved["TorrentsSavePath"], "/private/example");
+    assert_eq!(saved["DisablePEX"], true);
+    assert_eq!(saved["TrackersListURL"], "");
+    assert_eq!(saved["UseTrackerMirrors"], false);
+    assert_eq!(saved["ForceEncrypt"], false);
+    assert_eq!(saved["DisableUpload"], true);
+    assert_eq!(saved["ResponsiveMode"], false);
+    server
+        .post(
+            "/settings",
+            json!({"action": "set", "sets": {"ForceEncrypt": true}}),
+        )
+        .await?
+        .error_for_status()?;
+    let defaults = server
+        .query("/settings", json!({"action": "defaults"}))
+        .await?;
+    assert_eq!(defaults["ForceEncrypt"], false);
+    assert_eq!(defaults["DisableUpload"], false);
+    let saved = server.query("/settings", json!({"action": "get"})).await?;
+    assert_eq!(saved["ForceEncrypt"], true);
+    assert_eq!(saved["DisableUpload"], true);
+    let response = server
+        .client
+        .post(server.url("/torrents"))
+        .header("Origin", origin)
+        .json(&json!({"action": "wipe"}))
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = server
+        .client
+        .get(server.url("/shutdown"))
+        .header("Sec-Fetch-Site", "cross-site")
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let hash = "3".repeat(40);
+    let external = server
+        .client
+        .get(server.url(&format!("/stream?link={hash}&save&play")))
+        .header("Sec-Fetch-Site", "cross-site")
+        .send()
+        .await?;
+    assert_eq!(external.status(), StatusCode::UNAUTHORIZED);
+    assert!(!server.app.library.contains(&hash));
+    server.stop().await?;
+
+    let server = Server::start(
+        dir.path(),
+        &[
+            "--ip",
+            "127.0.0.1",
+            "--public-url",
+            "https://media.example.org",
+        ],
+    )
+    .await?;
+    let echo = server.url("/echo");
+    let blocked = server
+        .client
+        .get(&echo)
+        .header("Referer", "https://api.blocked.example/home")
+        .send()
+        .await?;
+    assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+    let allowed = server
+        .client
+        .get(&echo)
+        .header("Referer", "https://allowed.example/home")
+        .send()
+        .await?;
+    assert_eq!(allowed.status(), StatusCode::OK);
+    let proxy = server
+        .client
+        .get(&echo)
+        .header("Host", "media.example.org")
+        .send()
+        .await?;
+    assert_eq!(proxy.status(), StatusCode::OK);
+    let unexpected_host = server
+        .client
+        .get(echo)
+        .header("Host", "unexpected.example")
+        .send()
+        .await?;
+    assert_eq!(unexpected_host.status(), StatusCode::FORBIDDEN);
+    server.stop().await
+}

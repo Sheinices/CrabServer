@@ -1,0 +1,766 @@
+mod preload;
+mod status;
+pub(crate) mod tree;
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use parking_lot::{Mutex, RwLock};
+use tokio::sync::{Mutex as AsyncMutex, Notify, watch};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    config::{Args, MIB, Settings},
+    engine::{Engine, Live},
+    links::{Source, pack},
+    metainfo::{Labels, Metadata, Record},
+    store::{Snapshot, Store},
+};
+
+use preload::Preload;
+pub use status::Status;
+
+struct Entry {
+    record: Record,
+    saved: bool,
+    token: OnceLock<Option<Arc<str>>>,
+    active: Option<Arc<Active>>,
+}
+
+impl Entry {
+    fn new(mut record: Record, saved: bool, active: Option<Arc<Active>>) -> Self {
+        if saved && active.is_none() {
+            record.compact();
+        }
+        Self {
+            record,
+            saved,
+            token: OnceLock::new(),
+            active,
+        }
+    }
+
+    fn deactivate(&mut self) -> Option<Arc<Active>> {
+        let active = self.active.take()?;
+        self.record.compact();
+        self.token.take();
+        Some(active)
+    }
+
+    fn full_record(&self, store: &Store) -> Result<Record> {
+        if self.saved && self.active.is_none() {
+            return store
+                .snapshot()?
+                .record(&self.record.hash)?
+                .context("missing saved record");
+        }
+        Ok(self.record.clone())
+    }
+
+    fn token(&self) -> Option<Arc<str>> {
+        self.active.as_ref()?;
+        self.token
+            .get_or_init(|| pack(&self.record).ok().map(Arc::from))
+            .clone()
+    }
+}
+
+pub struct Active {
+    pub hash: String,
+    metadata: OnceLock<Result<Arc<Metadata>, String>>,
+    ready: Notify,
+    touched: Mutex<Instant>,
+    live: RwLock<Option<Arc<Live>>>,
+    cancel: CancellationToken,
+    preload: Mutex<Preload>,
+}
+
+impl Active {
+    fn new(hash: String, meta: Option<Metadata>) -> Self {
+        let metadata = OnceLock::new();
+        if let Some(data) = meta {
+            let _ = metadata.set(Ok(Arc::new(data)));
+        }
+        Self {
+            hash,
+            metadata,
+            ready: Notify::new(),
+            touched: Mutex::new(Instant::now()),
+            live: RwLock::new(None),
+            cancel: CancellationToken::new(),
+            preload: Mutex::default(),
+        }
+    }
+
+    pub fn touch(&self) {
+        *self.touched.lock() = Instant::now();
+    }
+
+    pub async fn metadata(&self) -> Result<Arc<Metadata>> {
+        let ready = self.ready.notified();
+        if self.metadata.get().is_none() {
+            tokio::select! {
+                _ = self.cancel.cancelled() => bail!("torrent closed"),
+                _ = ready => {}
+            }
+        }
+        ensure!(!self.cancel.is_cancelled(), "torrent closed");
+        self.metadata
+            .get()
+            .context("missing metadata")?
+            .clone()
+            .map_err(anyhow::Error::msg)
+    }
+
+    pub fn live(&self) -> Option<Arc<Live>> {
+        self.live.read().clone()
+    }
+
+    fn idle(&self) -> bool {
+        let parked = self.preload.lock().parked.len();
+        self.live
+            .read()
+            .as_ref()
+            .is_none_or(|live| Arc::strong_count(live) == 1 + parked)
+    }
+
+    async fn close(&self) {
+        self.cancel.cancel();
+        self.stop_preload();
+        let live = self.live.write().take();
+        if let Some(live) = live {
+            live.close().await;
+        }
+    }
+}
+
+pub struct Library {
+    pub args: Arc<Args>,
+    pub store: Store,
+    pub engine: Engine,
+    entries: RwLock<HashMap<String, Entry>>,
+    // Mutations commit to the DB in the same order as they are published.
+    // No HTTP body, metadata lookup or peer read holds this lock.
+    edits: Arc<AsyncMutex<()>>,
+    settings: watch::Sender<Arc<Settings>>,
+    pub instance: uuid::Uuid,
+    revision: std::sync::atomic::AtomicU32,
+    enabled: std::sync::atomic::AtomicBool,
+    pub(crate) mounted: std::sync::atomic::AtomicBool,
+}
+
+impl Library {
+    pub fn open(args: Args) -> Result<Arc<Self>> {
+        args.validate_media()?;
+        let args = Arc::new(args);
+        let store = Store::open(&args.path, args.rdb)?;
+        let instance = store
+            .load::<String>("instance")?
+            .parse()
+            .unwrap_or_else(|_| uuid::Uuid::new_v4());
+        let mut settings: Settings = store.load("settings")?;
+        settings.validate()?;
+        settings.apply_host_limits(&args);
+        let entries = store
+            .summaries()?
+            .into_iter()
+            .map(|record| (record.hash.clone(), Entry::new(record, true, None)))
+            .collect();
+        Ok(Arc::new(Self {
+            engine: Engine::new(args.clone()),
+            args,
+            store,
+            entries: RwLock::new(entries),
+            edits: Arc::new(AsyncMutex::new(())),
+            settings: watch::channel(Arc::new(settings)).0,
+            instance,
+            revision: std::sync::atomic::AtomicU32::new(1),
+            enabled: std::sync::atomic::AtomicBool::new(true),
+            mounted: std::sync::atomic::AtomicBool::new(false),
+        }))
+    }
+
+    pub fn settings(&self) -> Arc<Settings> {
+        self.settings.borrow().clone()
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<Arc<Settings>> {
+        self.settings.subscribe()
+    }
+
+    pub fn revision(&self) -> u32 {
+        self.revision.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub async fn set_enabled(&self, enabled: bool) {
+        let _edit = self.edits.lock().await;
+        self.enabled
+            .store(enabled, std::sync::atomic::Ordering::Release);
+        if !enabled {
+            self.detach(None, true).await;
+            self.engine.stop().await;
+        }
+        self.changed();
+    }
+
+    fn changed(&self) {
+        self.revision
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn list(&self) -> Vec<Status> {
+        let mut items: Vec<_> = self.entries.read().values().map(Entry::status).collect();
+        items.sort_by(|a, b| {
+            b.timestamp
+                .cmp(&a.timestamp)
+                .then_with(|| b.labels.title.cmp(&a.labels.title))
+                .then_with(|| a.hash.cmp(&b.hash))
+        });
+        items
+    }
+
+    pub fn contains(&self, hash: &str) -> bool {
+        self.entries.read().contains_key(hash)
+    }
+
+    pub fn record(&self, hash: &str) -> Result<Option<Record>> {
+        self.entries
+            .read()
+            .get(hash)
+            .map(|entry| entry.full_record(&self.store))
+            .transpose()
+    }
+
+    pub async fn snapshot(&self) -> Result<(Vec<Status>, Snapshot)> {
+        let _edit = self.edits.lock().await;
+        Ok((self.list(), self.store.snapshot()?))
+    }
+
+    pub fn timestamp(&self, hash: &str) -> Option<u64> {
+        self.entries
+            .read()
+            .get(hash)
+            .map(|entry| entry.record.timestamp)
+    }
+
+    pub fn status(&self, hash: &str) -> Option<Status> {
+        self.entries.read().get(hash).map(Entry::status)
+    }
+
+    pub fn active(&self, hash: &str) -> Option<Arc<Active>> {
+        self.entries.read().get(hash)?.active.clone()
+    }
+
+    pub fn cache_bytes(&self) -> u64 {
+        self.entries
+            .read()
+            .values()
+            .filter_map(|entry| entry.active.as_ref()?.live())
+            .map(|live| live.cache.filled())
+            .sum()
+    }
+
+    pub async fn acquire(self: &Arc<Self>, hash: &str) -> Result<Arc<Active>> {
+        ensure!(self.is_enabled(), "server is disabled");
+        if let Some(active) = self.active(hash) {
+            active.touch();
+            return Ok(active);
+        }
+        let source = Source {
+            hash: hash.into(),
+            ..Default::default()
+        };
+        self.activate(source, Labels::default(), false, true).await
+    }
+
+    pub async fn add(
+        self: &Arc<Self>,
+        source: Source,
+        labels: Labels,
+        save: bool,
+    ) -> Result<Arc<Active>> {
+        self.activate(source, labels, save, false).await
+    }
+
+    /// Index the watched folder without keeping all its torrents active
+    /// or contacting peers until someone opens a file.
+    pub async fn import_file(&self, meta: Metadata) -> Result<()> {
+        ensure!(!self.args.rdb, "read-only database");
+        let _edit = self.edits.lock().await;
+        if self.contains(&meta.hash) {
+            return Ok(());
+        }
+        let mut record = Record::new(meta.hash.clone());
+        fill_record(&mut record, &meta);
+        self.store.put(&record, Some(meta.bytes)).await?;
+        self.entries
+            .write()
+            .insert(record.hash.clone(), Entry::new(record, true, None));
+        self.changed();
+        Ok(())
+    }
+
+    async fn activate(
+        self: &Arc<Self>,
+        source: Source,
+        labels: Labels,
+        save: bool,
+        existing_only: bool,
+    ) -> Result<Arc<Active>> {
+        // GET /stream can persist a magnet. Once a mutation starts, finish
+        // publishing the record even when a player cancels its request.
+        let edit = self.edits.clone().lock_owned().await;
+        let library = self.clone();
+        tokio::spawn(async move {
+            let _edit = edit;
+            library
+                .activate_locked(source, labels, save, existing_only)
+                .await
+        })
+        .await?
+    }
+
+    async fn activate_locked(
+        self: &Arc<Self>,
+        mut source: Source,
+        mut labels: Labels,
+        save: bool,
+        existing_only: bool,
+    ) -> Result<Arc<Active>> {
+        ensure!(self.is_enabled(), "server is disabled");
+        let hash = source.hash.clone();
+        let previous = match self.entries.read().get(&hash) {
+            Some(e) => Some((e.full_record(&self.store)?, e.saved, e.active.clone())),
+            None => None,
+        };
+        ensure!(previous.is_some() || !existing_only, "torrent not found");
+        ensure!(
+            !self.args.rdb || (previous.is_some() && !save),
+            "read-only database"
+        );
+        let (mut record, saved, mut active) = previous.unwrap_or_else(|| {
+            let record = Record {
+                name: source.name.clone(),
+                trackers: source.trackers.clone(),
+                peers: source.peers.clone(),
+                ..Record::new(hash.clone())
+            };
+            (record, false, None)
+        });
+        if !existing_only {
+            labels.fallback(&source.labels);
+            labels.validate()?;
+            record.labels.fallback(&labels);
+        }
+        if record.labels.title.is_empty() {
+            record.labels.title = source
+                .name
+                .replace("rutor.info", "")
+                .replace('_', " ")
+                .trim()
+                .to_owned();
+        }
+        if !record.private && !source.trackers.is_empty() && record.trackers.is_empty() {
+            record.trackers.clone_from(&source.trackers);
+        }
+        if let Some(current) = &active
+            && (matches!(current.metadata.get(), Some(Err(_)))
+                || (current.metadata.get().is_none() && source.metadata.is_some()))
+        {
+            current.close().await;
+            active = None;
+        }
+        let mut resolve = false;
+        let mut new_meta = false;
+        let active = if let Some(active) = active {
+            active
+        } else {
+            if saved
+                && source.metadata.is_none()
+                && let Some(bytes) = self.store.blob(hash.clone()).await?
+            {
+                source.metadata = Some(Metadata::parse(bytes)?);
+            }
+            if let Some(meta) = &source.metadata {
+                ensure!(meta.hash == hash, "stored torrent hash mismatch");
+                fill_record(&mut record, meta);
+                new_meta = true;
+            } else {
+                resolve = true;
+            }
+            self.check_capacity(&hash, source.metadata.as_ref())?;
+            Arc::new(Active::new(hash.clone(), source.metadata))
+        };
+        if (save && !saved) || (saved && !existing_only && !self.args.rdb) {
+            let blob = active
+                .metadata
+                .get()
+                .and_then(|item| item.as_ref().ok())
+                .filter(|_| new_meta || !saved)
+                .map(|meta| meta.bytes.clone());
+            self.store.put(&record, blob).await?;
+        }
+        active.touch();
+        self.entries.write().insert(
+            hash,
+            Entry::new(record.clone(), saved || save, Some(active.clone())),
+        );
+        if !existing_only {
+            self.changed();
+        }
+        if resolve {
+            let library = self.clone();
+            let pending = active.clone();
+            tokio::spawn(async move {
+                library.resolve(pending, record).await;
+            });
+        }
+        Ok(active)
+    }
+
+    fn check_capacity(&self, hash: &str, addition: Option<&Metadata>) -> Result<()> {
+        let items = self.entries.read();
+        let mut total = addition.map_or(0, Metadata::memory_bytes);
+        let mut count = 0;
+        for active in items.values().filter_map(|entry| entry.active.as_ref()) {
+            if active.hash == hash {
+                continue;
+            }
+            count += 1;
+            if let Some(Ok(meta)) = active.metadata.get() {
+                total += meta.memory_bytes();
+            }
+        }
+        ensure!(count < 64, "too many active torrents");
+        ensure!(
+            total <= 64 * MIB as usize,
+            "active metainfo budget exhausted"
+        );
+        Ok(())
+    }
+
+    async fn resolve(&self, active: Arc<Active>, record: Record) {
+        let settings = self.settings();
+        let timeout = settings
+            .timeout()
+            .clamp(Duration::from_secs(5), Duration::from_secs(120));
+        let result = tokio::select! {
+            _ = active.cancel.cancelled() => return,
+            result = tokio::time::timeout(timeout, self.engine.resolve(&record, &settings)) => {
+                result.context("torrent connection timeout").and_then(|inner| inner)
+            }
+        };
+        let _edit = self.edits.lock().await;
+        if active.cancel.is_cancelled() {
+            return;
+        }
+        let result = match result {
+            Ok(meta) => self.finish_resolution(&active, meta).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = &result {
+            tracing::warn!(hash=%record.hash, %error, "metadata unavailable");
+        }
+        let _ = active
+            .metadata
+            .set(result.map_err(|error| error.to_string()));
+        active.touch();
+        active.ready.notify_waiters();
+    }
+
+    async fn finish_resolution(
+        &self,
+        active: &Arc<Active>,
+        meta: Metadata,
+    ) -> Result<Arc<Metadata>> {
+        self.check_capacity(&active.hash, Some(&meta))?;
+        let (mut record, saved) = {
+            let entries = self.entries.read();
+            let entry = entries.get(&active.hash).context("torrent removed")?;
+            (entry.record.clone(), entry.saved)
+        };
+        fill_record(&mut record, &meta);
+        if saved && !self.args.rdb {
+            self.store.put(&record, Some(meta.bytes.clone())).await?;
+        }
+        self.entries.write().insert(
+            active.hash.clone(),
+            Entry::new(record, saved, Some(active.clone())),
+        );
+        self.changed();
+        Ok(Arc::new(meta))
+    }
+
+    pub async fn start(self: &Arc<Self>, active: &Arc<Active>) -> Result<Arc<Live>> {
+        let meta = active.metadata().await?;
+        let edit = self.edits.clone().lock_owned().await;
+        ensure!(!active.cancel.is_cancelled(), "torrent closed");
+        if let Some(live) = active.live() {
+            return Ok(live);
+        }
+        // Cancelling session.add_torrent halfway could leave a torrent in
+        // the engine with no Live handle to reclaim its piece cache.
+        let library = self.clone();
+        let active = active.clone();
+        tokio::spawn(async move {
+            let _edit = edit;
+            library.start_locked(&active, &meta).await
+        })
+        .await?
+    }
+
+    async fn start_locked(&self, active: &Active, meta: &Metadata) -> Result<Arc<Live>> {
+        ensure!(self.is_enabled(), "server is disabled");
+        let settings = self.settings();
+        let record = self.record(&active.hash)?.context("torrent removed")?;
+        if !settings.use_disk {
+            let needed = settings.capacity(&self.args).min(meta.total);
+            let budget = u64::from(self.args.memory_mib) * MIB;
+            let mut idle: Vec<_> = self
+                .entries
+                .read()
+                .values()
+                .filter_map(|entry| entry.active.as_ref())
+                .filter(|other| {
+                    other.hash != active.hash && other.idle() && other.live.read().is_some()
+                })
+                .map(|other| (*other.touched.lock(), other.clone()))
+                .collect();
+            idle.sort_by_key(|(time, _)| *time);
+            for (_, other) in idle {
+                if self.engine.reserved_bytes() + needed <= budget {
+                    break;
+                }
+                other.stop_preload();
+                let live = other.live.write().take();
+                if let Some(live) = live {
+                    live.close().await;
+                }
+            }
+        }
+        let live = self
+            .engine
+            .start(meta, &record, &settings, active.cancel.child_token())
+            .await?;
+        *active.live.write() = Some(live.clone());
+        Ok(live)
+    }
+
+    pub async fn set(&self, hash: &str, labels: Labels) -> Result<()> {
+        ensure!(!self.args.rdb, "read-only database");
+        labels.validate()?;
+        let _edit = self.edits.lock().await;
+        let (mut record, saved, active) = {
+            let entries = self.entries.read();
+            let entry = entries.get(hash).context("torrent not found")?;
+            (
+                entry.full_record(&self.store)?,
+                entry.saved,
+                entry.active.clone(),
+            )
+        };
+        let mut next = labels;
+        if next.title.is_empty() {
+            next.title.clone_from(&record.name);
+        }
+        if next.data.is_empty() {
+            next.data = record.labels.data;
+        }
+        record.labels = next;
+        if saved {
+            self.store.put(&record, None).await?;
+        }
+        self.entries
+            .write()
+            .insert(hash.into(), Entry::new(record, saved, active));
+        self.changed();
+        Ok(())
+    }
+
+    /// Closing the last HLS session must not interrupt a direct viewer.
+    pub async fn release_idle(&self, closing: &Arc<Active>) {
+        // A cancelled codec or its loopback connection can hold a final
+        // reader briefly. Give the tasks a bounded chance to unwind. Never
+        // hold the edit lock across a delay or close a reopened torrent.
+        for delay in [0, 1, 2, 4, 8, 16, 32, 64, 128] {
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+            let _edit = self.edits.lock().await;
+            if closing.cancel.is_cancelled() {
+                return;
+            }
+            // Only our reference and the library entry may remain.
+            if closing.idle() && Arc::strong_count(closing) == 2 {
+                self.detach(Some(&closing.hash), true).await;
+                self.changed();
+                return;
+            }
+        }
+    }
+
+    pub async fn remove(&self, hash: Option<&str>, keep_saved: bool) -> Result<()> {
+        self.remove_at_revision(hash, keep_saved, None).await
+    }
+
+    /// Check destructive confirmations under the same lock as the edit.
+    pub(crate) async fn remove_at_revision(
+        &self,
+        hash: Option<&str>,
+        keep_saved: bool,
+        expected: Option<u32>,
+    ) -> Result<()> {
+        let _edit = self.edits.lock().await;
+        ensure!(
+            expected.is_none_or(|revision| self.revision() == revision),
+            "library changed since confirmation"
+        );
+        if !keep_saved {
+            ensure!(!self.args.rdb, "read-only database");
+            self.store.remove(hash.map(str::to_owned)).await?;
+        }
+        self.detach(hash, keep_saved).await;
+        self.changed();
+        Ok(())
+    }
+
+    async fn detach(&self, hash: Option<&str>, keep_saved: bool) {
+        let mut closing = Vec::new();
+        self.entries.write().retain(|id, entry| {
+            if hash.is_some_and(|target| target != id) {
+                return true;
+            }
+            if let Some(active) = entry.deactivate() {
+                closing.push(active);
+            }
+            keep_saved && entry.saved
+        });
+        for active in closing {
+            active.close().await;
+        }
+    }
+
+    pub async fn update_settings(&self, patch: Option<serde_json::Value>) -> Result<()> {
+        ensure!(!self.args.rdb, "read-only database");
+        let _edit = self.edits.lock().await;
+        let old = self.settings();
+        // The native Apple clients send the storage selection together with
+        // their cache policy. Commit both under the same settings lock.
+        let json = self
+            .args
+            .embedded
+            .and_then(|_| patch.as_ref()?.get("StoreSettingsInJson")?.as_bool());
+        let mut next = match patch {
+            Some(patch) => old.update(patch)?,
+            None => Settings::default(),
+        };
+        next.apply_host_limits(&self.args);
+        if next == *old && json.is_none() {
+            return Ok(());
+        }
+        self.store.save_config("settings", &next, json).await?;
+        let restart = old.disable_dht != next.disable_dht
+            || old.disable_tcp != next.disable_tcp
+            || old.disable_utp != next.disable_utp
+            || old.enable_ipv6 != next.enable_ipv6
+            || old.disable_upnp != next.disable_upnp
+            || old.enable_lpd != next.enable_lpd
+            || old.lpd_ipv6 != next.lpd_ipv6
+            || old.force_encrypt != next.force_encrypt
+            || old.enable_webtorrent != next.enable_webtorrent
+            || old.webtorrent_stun != next.webtorrent_stun
+            || old.disable_upload != next.disable_upload
+            || old.upload_rate_limit != next.upload_rate_limit
+            || old.peers_listen_port != next.peers_listen_port
+            || old.connections_limit != next.connections_limit
+            || old.download_rate_limit != next.download_rate_limit;
+        let reset_cache = restart
+            || old.disable_pex != next.disable_pex
+            || old.cache_size != next.cache_size
+            || old.use_disk != next.use_disk
+            || old.remove_cache_on_drop != next.remove_cache_on_drop
+            || old.torrents_save_path != next.torrents_save_path
+            || old.reader_read_a_head != next.reader_read_a_head
+            || old.responsive_mode != next.responsive_mode
+            || old.torrent_disconnect_timeout != next.torrent_disconnect_timeout
+            || old.default_trackers != next.default_trackers
+            || old.trackers_list_url != next.trackers_list_url
+            || old.use_tracker_mirrors != next.use_tracker_mirrors
+            || old.retrackers_mode != next.retrackers_mode;
+        self.settings.send_replace(Arc::new(next));
+        if reset_cache {
+            let lives: Vec<_> = self
+                .entries
+                .read()
+                .values()
+                .filter_map(|entry| {
+                    let active = entry.active.as_ref()?;
+                    active.stop_preload();
+                    active.live.write().take()
+                })
+                .collect();
+            for live in lives {
+                live.close().await;
+            }
+        } else if old.preload_cache != self.settings().preload_cache {
+            for entry in self.entries.read().values() {
+                if let Some(active) = &entry.active {
+                    active.stop_preload();
+                }
+            }
+        }
+        if restart {
+            self.engine.stop().await;
+        }
+        Ok(())
+    }
+
+    pub async fn expire(&self) {
+        let _edit = self.edits.lock().await;
+        let timeout = self.settings().timeout();
+        let mut closing = Vec::new();
+        self.entries.write().retain(|_, entry| {
+            if let Some(active) = entry.active.as_ref() {
+                if Arc::strong_count(active) > 1 || !active.idle() {
+                    active.touch();
+                } else if active.touched.lock().elapsed() >= timeout {
+                    closing.extend(entry.deactivate());
+                    return entry.saved;
+                }
+            }
+            true
+        });
+        if !closing.is_empty() {
+            self.changed();
+            for active in closing {
+                active.close().await;
+            }
+        }
+    }
+
+    pub async fn shutdown(&self) {
+        let _edit = self.edits.lock().await;
+        self.detach(None, true).await;
+        self.engine.stop().await;
+    }
+}
+
+fn fill_record(record: &mut Record, metadata: &Metadata) {
+    record.name.clone_from(&metadata.name);
+    record.torrent_size = metadata.total;
+    record.private = metadata.private;
+    if record.trackers.is_empty() || metadata.private {
+        record.trackers.clone_from(&metadata.trackers);
+    }
+    if record.labels.title.is_empty() {
+        record.labels.title.clone_from(&metadata.name);
+    }
+}

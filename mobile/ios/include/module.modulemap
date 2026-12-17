@@ -1,0 +1,8 @@
+module CrabServerKit {
+    header "CrabServerKit.h"
+    link "CrabServerKit"
+    link framework "CoreFoundation"
+    link framework "Security"
+    link framework "SystemConfiguration"
+    export *
+}

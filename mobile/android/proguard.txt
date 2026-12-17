@@ -1,0 +1,3 @@
+# These entry points are resolved by name across the JNI boundary.
+-keep class org.crabserver.CrabServerKit { *; }
+-keep class org.rustls.platformverifier.** { *; }

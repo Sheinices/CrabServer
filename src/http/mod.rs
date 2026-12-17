@@ -1,0 +1,469 @@
+mod api;
+mod body;
+mod cast;
+mod dav;
+mod dlna;
+mod export;
+#[cfg(feature = "external-media")]
+mod hls;
+mod listeners;
+mod mcp;
+mod media;
+mod msx;
+mod openapi;
+mod players;
+mod playlist;
+#[cfg(any(feature = "external-media", target_os = "android"))]
+mod probe;
+mod range;
+mod search;
+mod security;
+mod stats;
+mod subtitles;
+mod telegram;
+mod tls;
+mod tmdb;
+mod waf;
+mod web;
+
+pub use listeners::Servers;
+pub use waf::reset as reset_waf;
+
+use std::{
+    net::IpAddr,
+    ops::Deref,
+    sync::{Arc, OnceLock},
+};
+
+use axum::{
+    Extension, Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode},
+    middleware,
+    response::{IntoResponse, Response},
+    routing::{any, get, post},
+};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
+use tower_http::{catch_panic::CatchPanicLayer, timeout::RequestBodyTimeoutLayer};
+
+use crate::{API_VERSION, config::MAX_META, library::Library};
+
+#[derive(Clone)]
+pub struct App {
+    services: Arc<Services>,
+    secure: bool,
+}
+
+pub struct Services {
+    pub library: Arc<Library>,
+    pub shutdown: CancellationToken,
+    addresses: Vec<IpAddr>,
+    bound_http_port: OnceLock<u16>,
+    security: security::Security,
+    receivers: cast::Receivers,
+    tls: OnceLock<tls::Manager>,
+    filter: waf::Filter,
+    searches: search::Searches,
+    poster_lookups: Semaphore,
+    msx_requests: Arc<Semaphore>,
+    #[cfg(feature = "msx-files")]
+    media_share: Option<msx::local::Share>,
+    telegram: Option<telegram::Bot>,
+    rutor_updates: search::Updates,
+    #[cfg(feature = "external-media")]
+    hls: Option<hls::Hls>,
+    uploads: Arc<Semaphore>,
+    exports: Arc<Semaphore>,
+    requests: Arc<Semaphore>,
+    imports: Semaphore,
+}
+
+impl Deref for App {
+    type Target = Services;
+
+    fn deref(&self) -> &Services {
+        &self.services
+    }
+}
+
+impl App {
+    pub fn new(library: Arc<Library>) -> anyhow::Result<Self> {
+        let security = security::Security::new(&library)?;
+        msx::remote::validate(&library.args)?;
+        let addresses = library.args.bind_addresses();
+        let filter = waf::Filter::new(&library.store, library.args.rdb)?;
+        #[cfg(not(feature = "external-media"))]
+        anyhow::ensure!(
+            !library.args.hls && !library.args.gst,
+            "external media tools are not in this build"
+        );
+        #[cfg(feature = "external-media")]
+        let hls = if library.args.hls || library.args.gst {
+            Some(hls::Hls::new(&library)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            secure: false,
+            services: Arc::new(Services {
+                shutdown: CancellationToken::new(),
+                addresses,
+                bound_http_port: OnceLock::new(),
+                #[cfg(feature = "msx-files")]
+                media_share: msx::local::Share::new(&library)?,
+                rutor_updates: search::Updates::new(&library.args.path),
+                telegram: telegram::Bot::from_args(&library.args)?,
+                library,
+                security,
+                receivers: cast::Receivers::default(),
+                tls: OnceLock::new(),
+                filter,
+                #[cfg(feature = "external-media")]
+                hls,
+                searches: search::Searches::new(),
+                poster_lookups: Semaphore::new(3),
+                msx_requests: Arc::new(Semaphore::new(3)),
+                imports: Semaphore::new(4),
+                uploads: Arc::new(Semaphore::new(2)),
+                exports: Arc::new(Semaphore::new(4)),
+                requests: Arc::new(Semaphore::new(64)),
+            }),
+        })
+    }
+
+    fn expire_hls(&self) {
+        #[cfg(feature = "external-media")]
+        if let Some(hls) = &self.hls {
+            hls.expire(&self.library);
+        }
+    }
+
+    fn has_hls(&self) -> bool {
+        self.library.args.gst || self.library.args.hls
+    }
+
+    pub async fn maintain(&self) {
+        self.filter.maintain();
+        self.expire_hls();
+        self.library.expire().await;
+        if let Some(tls) = self.tls.get() {
+            tls.refresh(self).await;
+        }
+    }
+
+    pub fn tls_router(&self) -> Router {
+        Self {
+            services: self.services.clone(),
+            secure: true,
+        }
+        .router()
+    }
+
+    #[cfg(feature = "external-media")]
+    fn media_routes() -> Router<App> {
+        Router::new()
+            .route("/gst/echo", get(hls::settings::echo))
+            .route(
+                "/gst/settings",
+                get(hls::settings::get).post(hls::settings::update),
+            )
+            .route("/gst/remove", get(hls::remove))
+            .route("/gst/{id}/heartbeat", get(hls::heartbeat))
+            .route("/gst/{id}/probe", get(hls::inspect))
+            .route("/gst/{id}/master.m3u8", get(hls::playlist::master))
+            .route("/gst/{id}/video.m3u8", get(hls::playlist::video))
+            .route("/gst/{id}/init.mp4", get(hls::fragment::init))
+            .route("/gst/{id}/seg/{name}", get(hls::fragment::segment))
+            .route("/gst/{id}/subs/{name}", get(hls::playlist::captions))
+            .route("/ffp/status", get(probe::available))
+            .route("/ffp/{hash}/{id}", get(probe::probe))
+    }
+
+    #[cfg(all(not(feature = "external-media"), target_os = "android"))]
+    fn media_routes() -> Router<App> {
+        Router::new()
+            .route("/ffp/status", get(probe::available))
+            .route("/ffp/{hash}/{id}", get(probe::probe))
+    }
+
+    #[cfg(not(any(feature = "external-media", target_os = "android")))]
+    fn media_routes() -> Router<App> {
+        Router::new().route(
+            "/ffp/status",
+            get(|| async { Json(json!({"available": false})) }),
+        )
+    }
+
+    fn has_local_media(&self) -> bool {
+        #[cfg(feature = "msx-files")]
+        if let Some(share) = &self.media_share {
+            return share.available();
+        }
+        false
+    }
+
+    pub fn router(&self) -> Router {
+        let routes = Self::media_routes();
+        #[cfg(feature = "msx-files")]
+        let routes = routes.merge(msx::local::routes());
+        routes
+            .merge(openapi::routes())
+            .route("/", get(web::index))
+            .route("/index.html", get(web::index))
+            .route("/dav", any(dav::handle))
+            .route("/dav/", any(dav::handle))
+            .route("/dav/{*path}", any(dav::handle))
+            .route("/dlna/device.xml", get(dlna::device))
+            .route("/dlna/{name}/scpd.xml", get(dlna::schema))
+            .route(
+                "/dlna/{name}/control",
+                post(dlna::control).layer(DefaultBodyLimit::max(32 * 1024)),
+            )
+            .route("/robots.txt", get(waf::robots))
+            .route("/crab.svg", get(web::icon))
+            .route("/logo.png", get(web::logo))
+            .route("/favicon.png", get(web::favicon))
+            .route("/favicon.ico", get(web::favicon))
+            .route("/msx/", get(msx::catalog))
+            .route("/msx/imdb/{id}", get(msx::remote::imdb))
+            .route(
+                "/msx/proxy",
+                get(msx::remote::proxy).post(msx::remote::proxy),
+            )
+            .route("/msx/start.json", get(msx::start).post(msx::set_start))
+            .route("/msx/library.json", get(msx::catalog))
+            .route("/msx/files/{hash}", get(msx::files))
+            .route("/msx/trn", get(msx::saved).post(msx::status))
+            .route("/app.css", get(web::css))
+            .route("/app.js", get(web::js))
+            .route("/i18n.js", get(web::i18n))
+            .route("/stats.css", get(web::stats_css))
+            .route("/stats.js", get(web::stats_js))
+            .route("/player.js", get(web::player_js))
+            .route("/cast.html", get(web::cast_page))
+            .route("/cast.js", get(web::cast_js))
+            .route("/cast/open", post(cast::open))
+            .route("/cast/close/{id}", post(cast::close))
+            .route("/hls.min.js", get(web::hls_js))
+            .route("/hls.LICENSE", get(web::hls_license))
+            .route("/settings.css", get(web::settings_css))
+            .route("/settings.js", get(web::settings_js))
+            .route("/waf.js", get(web::waf_js))
+            .route("/waf.css", get(web::waf_css))
+            .route("/echo", get(players::echo))
+            .route("/version", get(version))
+            .route("/ssl/status", get(tls::status))
+            .route("/ssl/cert", get(tls::download))
+            .route(
+                "/ssl/upload",
+                post(tls::change).layer(DefaultBodyLimit::max(tls::MAX_UPLOAD)),
+            )
+            .route("/ssl/selfsigned", post(tls::change))
+            .route("/ssl/regenerate", post(tls::change))
+            .route("/ssl/paths", post(tls::change))
+            .route("/waf", get(waf::get).post(waf::update))
+            .route("/waf/activity", get(waf::activity))
+            .route("/waf/control", post(waf::control))
+            .route("/mcp", post(mcp::handle))
+            .route("/stat", get(api::stat))
+            .route("/magnets", get(api::magnets))
+            .route("/torrents", post(api::torrents))
+            .route(
+                "/torrent/upload",
+                post(api::upload).layer(DefaultBodyLimit::max(MAX_META * 2 + 65536)),
+            )
+            .route("/cache", post(api::cache))
+            .route("/viewed", post(api::viewed))
+            .route("/settings", post(api::settings))
+            .route("/tmdb/settings", get(api::tmdb))
+            .route("/tmdb/posters", post(tmdb::posters))
+            .route("/tmdb.svg", get(web::tmdb_logo))
+            .route("/posters.js", get(web::posters_js))
+            .route("/posters.css", get(web::posters_css))
+            .route("/rutor/update", post(search::request_update))
+            .route("/search", get(search::rutor))
+            .route("/search/", get(search::rutor))
+            .route("/search/{*query}", get(search::rutor))
+            .route("/torznab/search", get(search::torznab))
+            .route("/torznab/search/", get(search::torznab))
+            .route("/torznab/search/{*query}", get(search::torznab))
+            .route("/torznab/test", post(search::test))
+            .route(
+                "/storage/settings",
+                get(api::storage).post(api::update_storage),
+            )
+            .route("/mediabase", get(api::media_base))
+            .route("/stream", get(media::stream))
+            .route("/stream/", get(media::stream))
+            .route("/stream/{*file}", get(media::stream))
+            .route("/play/{hash}/{id}", get(media::play))
+            .route("/subs/{hash}/{id}", get(subtitles::subtitles))
+            .route("/playlist", get(playlist::single))
+            .route("/playlist/", get(playlist::single))
+            .route("/playlist/{*file}", get(playlist::single))
+            .route("/playlistall/all.m3u", get(playlist::all))
+            .route("/download/{size}", get(media::download))
+            .route("/power", post(api::power))
+            .route("/shutdown", get(api::shutdown))
+            .route("/shutdown/{*reason}", get(api::shutdown))
+            .layer(DefaultBodyLimit::max(256 * 1024))
+            .layer(RequestBodyTimeoutLayer::new(
+                std::time::Duration::from_secs(30),
+            ))
+            .layer(middleware::from_fn_with_state(
+                self.clone(),
+                security::guard,
+            ))
+            .layer(CatchPanicLayer::new())
+            .with_state(self.clone())
+    }
+
+    fn http_port(&self) -> u16 {
+        self.bound_http_port
+            .get()
+            .copied()
+            .unwrap_or(self.library.args.port)
+    }
+
+    fn origin(&self, headers: &HeaderMap) -> String {
+        let args = &self.library.args;
+        let (scheme, port) = if self.secure {
+            ("https", args.sslport)
+        } else {
+            ("http", self.http_port())
+        };
+        match security::authority(headers) {
+            Some(host) => format!("{scheme}://{host}"),
+            None => format!("{scheme}://127.0.0.1:{port}"),
+        }
+    }
+
+    fn media_base(&self, headers: &HeaderMap) -> String {
+        let args = &self.library.args;
+        if let Some(url) = &args.public_url {
+            return url.as_str().trim_end_matches('/').to_owned();
+        }
+        if self.secure
+            && args.http_media
+            && let Some(host) = security::authority(headers)
+        {
+            return format!("http://{}:{}", host.host(), self.http_port());
+        }
+        self.origin(headers)
+    }
+
+    fn writable(&self) -> Result<()> {
+        if self.library.args.rdb {
+            return Err(ApiError(StatusCode::FORBIDDEN, "read-only database".into()));
+        }
+        Ok(())
+    }
+
+    pub(super) fn ensure_enabled(&self) -> Result<()> {
+        if !self.library.is_enabled() {
+            return Err(ApiError::busy("server is disabled"));
+        }
+        Ok(())
+    }
+}
+
+async fn version(
+    State(app): State<App>,
+    Extension(access): Extension<security::Access>,
+) -> Json<Value> {
+    let args = &app.library.args;
+    let settings = app.library.settings();
+    Json(json!({
+        "name": "CrabServer",
+        "version": env!("CARGO_PKG_VERSION"),
+        "api": API_VERSION,
+        "engine": "streamforge-librqbit",
+        "enabled": app.library.is_enabled(),
+        "friendly_name": settings.friendly_name,
+        "read_only": args.rdb,
+        "admin": access.admin,
+        "cast": access.admin && !args.httpauth && args.embedded.is_none(),
+        "lan": args.lan,
+        "prisma": args.player_access(),
+        "compat_echo": args.compat_echo,
+        "web_players": players::enabled(args),
+        "custom_web_player": !args.player_origins.is_empty(),
+        "msx": args.msx,
+        "local_media": app.has_local_media(),
+        "addresses": app.addresses,
+        "http_port": app.http_port(),
+        "ssl": args.ssl,
+        "offline": args.offline,
+        "hls": app.has_hls(),
+        "gst": args.gst,
+        "webdav": args.webdav,
+        "fuse": app.library.mounted.load(std::sync::atomic::Ordering::Acquire),
+        "dlna": settings.enable_dlna,
+        "bonjour": settings.enable_bonjour,
+        "telegram": access.admin && app.telegram.is_some(),
+        "torznab": settings.enable_torznab_search,
+        "rutor": settings.enable_rutor_search,
+        "rutor_index": access.admin.then(|| app.rutor_updates.status()),
+        "use_disk": settings.use_disk,
+        "cache_bytes": app.library.cache_bytes(),
+        "reserved_bytes": app.library.engine.reserved_bytes(),
+        "memory_mib": args.memory_mib,
+        "fixed_peer_port": args.torrentaddr.map(|addr| addr.port()),
+        "tcp_only": args.offline || args.proxyurl.is_some(),
+    }))
+}
+
+pub type Result<T> = std::result::Result<T, ApiError>;
+
+#[derive(Debug)]
+pub struct ApiError(pub StatusCode, pub String);
+
+impl ApiError {
+    fn bad(message: impl ToString) -> Self {
+        Self(StatusCode::BAD_REQUEST, message.to_string())
+    }
+
+    fn missing() -> Self {
+        Self(StatusCode::NOT_FOUND, "torrent or file not found".into())
+    }
+
+    fn busy(message: impl ToString) -> Self {
+        Self(StatusCode::SERVICE_UNAVAILABLE, message.to_string())
+    }
+
+    fn timeout(message: impl ToString) -> Self {
+        Self(StatusCode::GATEWAY_TIMEOUT, message.to_string())
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(error: anyhow::Error) -> Self {
+        tracing::error!(%error, "request failed");
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal server error".into(),
+        )
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error": self.1}))).into_response()
+    }
+}
+
+fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
+    // Older clients send JSON as text/plain or without a content type.
+    serde_json::from_slice(body).map_err(ApiError::bad)
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}

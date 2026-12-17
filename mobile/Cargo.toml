@@ -1,0 +1,39 @@
+[package]
+name = "crabserver-kit"
+version = "0.2.1"
+edition = "2024"
+rust-version = "1.94"
+description = "In-process CrabServer for iOS, tvOS and Android"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+name = "crabserver_kit"
+
+[features]
+android = ["dep:jni"]
+
+[dependencies]
+crabserver = { path = "..", default-features = false }
+jni = { version = "0.22.5", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+rustls-platform-verifier = "0.7.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+codegen-units = 8
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[patch.crates-io]
+librqbit-dualstack-sockets = { path = "../vendor/librqbit-dualstack-sockets" }
+librqbit-dht = { path = "../vendor/librqbit-dht" }
+librqbit-lsd = { path = "../vendor/librqbit-lsd" }
+streamforge-librqbit = { path = "../vendor/streamforge-librqbit" }

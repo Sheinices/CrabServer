@@ -1,0 +1,140 @@
+// Render the public Markdown guides as a single offline file. See docs/rust.md.
+'use strict'
+
+const fs = require('node:fs')
+const path = require('node:path')
+const { pathToFileURL } = require('node:url')
+
+const root = path.resolve(__dirname, '../..')
+const output = path.join(root, 'dist', 'CrabServer-Guide.html')
+const read = file => fs.readFileSync(path.resolve(root, file), 'utf8')
+const tool = name => require.resolve(name, { paths: [path.join(root, 'target/docs-tools'), __dirname] })
+
+const groups = {
+  'Начало работы': {
+    guide: 'Обзор',
+    usage: 'Первый просмотр',
+    troubleshooting: 'Решение проблем',
+  },
+  'Установка': {
+    crabplay: 'CrabPlay для Android',
+    windows: 'Windows',
+    macos: 'macOS',
+    linux: 'Linux и systemd',
+    docker: 'Docker Compose',
+  },
+  'Управление сервером': {
+    settings: 'Настройки и кэш',
+    gstreamer: 'Видео и GStreamer',
+    access: 'Сеть и HTTPS',
+    waf: 'Защита WAF',
+    telegram: 'Telegram',
+    administration: 'Данные и обновление',
+  },
+  'Разработка': {
+    mobile: 'Сервер в приложении',
+    apple: 'iOS и Apple TV',
+    android: 'Android и Kotlin',
+    rust: 'Сборка и Rust',
+    api: 'HTTP API',
+    memory: 'Потребление памяти',
+  },
+  'О проекте': {
+    project: 'CrabServer',
+    license: 'Лицензия',
+  },
+}
+
+const files = { guide: 'docs/README.md', project: 'README.md', license: 'LICENSE' }
+const pages = Object.entries(groups).flatMap(([group, entries]) =>
+  Object.entries(entries).map(([id, title]) => ({
+    id, group, title, source: files[id] || `docs/${id}.md`,
+  })),
+)
+
+function renderPage(page, md, Slugger, ids, links) {
+  const slugger = new Slugger()
+  const source = read(page.source)
+  if (page.id === 'license') {
+    return `<h1>GNU GPL v3</h1><pre class="license">${md.utils.escapeHtml(source)}</pre>`
+  }
+  const tokens = md.parse(source, {})
+  for (const [i, token] of tokens.entries()) {
+    if (token.type === 'heading_open') {
+      const title = tokens[i + 1].children.map(child => child.content).join('')
+      const id = page.id + '--' + slugger.slug(title)
+      token.attrSet('id', id)
+      ids.add(id)
+    }
+    if (token.type === 'paragraph_open' && tokens[i + 1]?.content.startsWith('[Все руководства]')) {
+      token.attrSet('class', 'shortcuts')
+    }
+    for (const child of token.children || []) {
+      if (child.type !== 'link_open') continue
+      const href = child.attrGet('href')
+      if (/^https?:\/\//.test(href)) {
+        child.attrSet('target', '_blank')
+        child.attrSet('rel', 'noopener noreferrer')
+        continue
+      }
+      const [file, fragment] = decodeURI(href).split('#')
+      const target = file ? path.posix.join(path.posix.dirname(page.source), file) : page.source
+      const destination = pages.find(other => other.source === target)
+      if (!destination) throw new Error(`${page.source} links to unknown page ${href}`)
+      const id = destination.id + (fragment ? '--' + fragment : '')
+      links.push({ source: page.source, id })
+      child.attrSet('href', '#' + id)
+    }
+  }
+  return md.renderer.render(tokens, md.options, {})
+}
+
+async function build() {
+  const MarkdownIt = require(tool('markdown-it'))
+  const { default: Slugger } = await import(pathToFileURL(tool('github-slugger')))
+  const md = new MarkdownIt({ html: false })
+  const version = read('Cargo.toml').match(/^version = "([^"]+)"/m)[1]
+  const ids = new Set(pages.map(page => page.id))
+  const links = []
+
+  for (const file of fs.readdirSync(path.join(root, 'docs'))) {
+    if (file.endsWith('.md') && !pages.some(page => page.source === 'docs/' + file)) {
+      throw new Error('Add ' + file + ' to the guide navigation')
+    }
+  }
+
+  const nav = Object.entries(groups).map(([group, entries]) => {
+    const items = Object.entries(entries).map(([id, title]) =>
+      `<a href="#${id}">${title}</a>`,
+    )
+    return `<section><h2>${group}</h2>${items.join('\n')}</section>`
+  }).join('\n')
+  const articles = pages.map(page => {
+    const content = renderPage(page, md, Slugger, ids, links)
+    return `<article id="${page.id}" data-group="${page.group}" tabindex="-1">\n${content}</article>`
+  }).join('\n')
+  for (const { source, id } of links) {
+    if (!ids.has(id)) throw new Error(`Broken reference in ${source}: #${id}`)
+  }
+
+  const parts = {
+    articles,
+    nav,
+    version,
+    logo: fs.readFileSync(path.join(root, 'web/logo.png')).toString('base64'),
+    css: read('scripts/docs/reader.css'),
+    js: read('scripts/docs/reader.js'),
+  }
+  const html = read('scripts/docs/page.html').replace(/\{\{(\w+)\}\}/g, (_, key) => {
+    if (!Object.hasOwn(parts, key)) throw new Error('Unknown template field ' + key)
+    return parts[key]
+  })
+  fs.mkdirSync(path.dirname(output), { recursive: true })
+  fs.writeFileSync(output, html)
+  console.log(`${pages.length} pages, ${links.length} links: ${output}`)
+}
+
+build().catch(error => {
+  console.error(error.message)
+  process.exitCode = 1
+})

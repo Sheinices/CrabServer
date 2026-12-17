@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Руководство по CrabServer</title>
+    <style>
+{{css}}
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#content">Перейти к статье</a>
+    <header>
+      <button id="menu" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Меню статей">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
+      </button>
+      <a class="brand" href="#guide">
+        <img src="data:image/png;base64,{{logo}}" width="48" height="32" alt="">
+        CrabServer <small>{{version}}</small>
+      </a>
+      <div id="trail">Документация</div>
+      <div class="tools" hidden>
+        <button id="lookup" type="button" aria-label="Поиск по руководству">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></svg>
+        </button>
+        <button id="print" type="button" title="Распечатать статью" aria-label="Распечатать статью">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 8V3h12v5m0 9h3V8H3v9h3m0-4h12v8H6zM17 11h1"/>
+          </svg>
+        </button>
+        <button id="theme" type="button" aria-label="Сменить тему">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="moon" d="M20.7 14.3A9 9 0 0 1 9.7 3.2a9 9 0 1 0 11 11.1Z"/>
+            <g class="sun">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+            </g>
+          </svg>
+        </button>
+      </div>
+    </header>
+    <div class="reader">
+      <div id="sidebar" class="rail" role="complementary" aria-label="Содержание">
+        <h1 id="menu-title" hidden>Содержание</h1>
+        <div class="search" hidden>
+          <label for="query">Поиск по руководству</label>
+          <input id="query" type="search" placeholder="Поиск по статьям" autocomplete="off" maxlength="120">
+          <kbd>/</kbd>
+        </div>
+        <span id="feedback" aria-live="polite"></span>
+        <nav id="results" aria-label="Результаты поиска" hidden></nav>
+        <nav id="chapters" aria-label="Разделы руководства">
+{{nav}}
+        </nav>
+      </div>
+      <main id="content" tabindex="-1">
+{{articles}}
+        <nav id="neighbours" aria-label="Предыдущая и следующая статьи" hidden></nav>
+      </main>
+      <aside id="outline" class="rail" aria-label="В этой статье" hidden>
+        <h2>В этой статье</h2>
+        <nav></nav>
+      </aside>
+    </div>
+    <script>
+{{js}}
+    </script>
+  </body>
+</html>

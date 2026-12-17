@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Google Cast · CrabServer</title>
+    <link rel="icon" href="/favicon.png" />
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/i18n.js"></script>
+    <script defer src="/cast.js"></script>
+  </head>
+  <body class="cast-window">
+    <main class="panel cast-controls">
+      <h1>CrabServer · Google Cast</h1>
+      <strong id="cast-title"></strong>
+      <p class="hint" id="cast-status" role="status">Подключение к плееру…</p>
+      <button id="cast-start" class="btn primary" type="button" disabled>Выбрать устройство</button>
+      <section id="cast-remote" aria-label="Управление воспроизведением" hidden>
+        <span id="cast-time"></span>
+        <input id="cast-position" type="range" min="0" max="1" value="0" aria-label="Позиция в видео" />
+        <div class="actions">
+          <button id="cast-toggle" class="btn primary" type="button">Пауза</button>
+          <button id="cast-stop" class="btn" type="button">Завершить трансляцию</button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,17 @@
+/target/
+/gst/target/
+/mobile/target/
+/data/
+/dist/
+/.env
+/compose.override.yaml
+*.log
+.DS_Store
+/accs.db
+/tg.cfg
+/bot.token
+/crabserver.redb
+/crabserver.pem
+/crabserver-uploaded.pem
+/crabserver-json/
+__pycache__/

@@ -1,0 +1,20 @@
+services:
+  crabserver:
+    build:
+      context: .
+      args:
+        WITH_FFMPEG: "${CRAB_FFMPEG:-0}"
+        WITH_GST: "${CRAB_BUILD_GST:-0}"
+    ports:
+      - "${CRAB_BIND_IP:-127.0.0.1}:${CRAB_PORT:-8090}:8090"
+    environment:
+      CRAB_MEMORY_MIB: "${CRAB_MEMORY_MIB:-128}"
+      CRAB_HLS: "${CRAB_HLS:-false}"
+      CRAB_GST: "${CRAB_GST:-false}"
+      CRAB_MSX: "${CRAB_MSX:-false}"
+    volumes:
+      - library:/data
+    stop_grace_period: 12s
+
+volumes:
+  library:

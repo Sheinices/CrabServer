@@ -1,0 +1,13 @@
+{
+  "name": "streamforge-librqbit",
+  "version": "9.1.0",
+  "license": "Apache-2.0",
+  "upstream_package": "librqbit",
+  "upstream_repository": "https://github.com/ikatson/rqbit",
+  "upstream_revision": "4309d38769ef93f6ee4f01a1ab147009a197fa8f",
+  "source_tree_sha256": "654cecfca9695deb5aff5661f8989be84ca945c0974afa836c3f4707991f7ff3",
+  "candidate_manifest_sha256": "3571a70d7059b722bd68c0fc325a62a21a457ef4c70a5395d625abe4605eacf1",
+  "candidate_source_fixes": [],
+  "revision_verified": false,
+  "engine_modification_notice": "STREAMFORGE-MODIFICATIONS.md"
+}

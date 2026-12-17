@@ -1,0 +1,237 @@
+use super::*;
+
+#[tokio::test]
+async fn large_saved_library_streams_labels_without_activating_entries() -> Result<()> {
+    use crabserver::metainfo::{Labels, Metadata, torrent_envelope};
+
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(dir.path(), &[]).await?;
+    let library = &server.app.library;
+    let data = "любимая серия".repeat(300);
+    let tracker = "https://example.test/announce";
+    let mut hash = String::new();
+    for index in 100..180 {
+        let info = format!(
+            "d6:lengthi5e4:name7:{index}.mp412:piece lengthi16384e6:pieces20:12345678901234567890e"
+        );
+        let meta = Metadata::parse(torrent_envelope(info.as_bytes(), &[tracker.into()]))?;
+        hash = meta.hash.clone();
+        let title = meta.name.clone();
+        library.import_file(meta).await?;
+        library
+            .set(
+                &hash,
+                Labels {
+                    title,
+                    data: data.clone(),
+                    ..Default::default()
+                },
+            )
+            .await?;
+    }
+    assert!(
+        library
+            .list()
+            .iter()
+            .all(|item| item.in_database() && item.labels.data.is_empty())
+    );
+    server.stop().await?;
+
+    let server = Server::start(dir.path(), &[]).await?;
+    let list = server.query("/torrents", json!({"action": "list"})).await?;
+    let summary = server
+        .query("/torrents", json!({"action": "summary"}))
+        .await?;
+    assert_eq!(list.as_array().unwrap().len(), 80);
+    for (item, light) in list
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(summary.as_array().unwrap())
+    {
+        assert_eq!(item["hash"], light["hash"]);
+        assert_eq!(item["stat"], 5);
+        assert_eq!(item["data"], data);
+        assert!(light.get("data").is_none());
+    }
+    server
+        .post(
+            "/torrents",
+            json!({
+                "action": "set",
+                "hash": hash,
+                "title": "Семейный архив"
+            }),
+        )
+        .await?
+        .error_for_status()?;
+    let magnet = server
+        .query("/torrents", json!({"action": "magnet", "hash": hash}))
+        .await?;
+    assert!(magnet["magnet"].as_str().unwrap().contains("example.test"));
+    let record = server
+        .query("/torrents", json!({"action": "get", "hash": hash}))
+        .await?;
+    assert_eq!(record["title"], "Семейный архив");
+    assert_eq!(record["data"], data);
+    assert_eq!(record["file_stats"][0]["id"], 1);
+    server.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn drop_active_power_toggle_and_web_assets() -> Result<()> {
+    use crabserver::metainfo::torrent_envelope;
+
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(dir.path(), &["--prisma", "--ip", "127.0.0.1"]).await?;
+
+    for (path, expected_type) in [
+        ("/", "text/html"),
+        ("/app.css", "text/css"),
+        ("/settings.css", "text/css"),
+        ("/waf.css", "text/css"),
+        ("/app.js", "text/javascript"),
+        ("/stats.css", "text/css"),
+        ("/stats.js", "text/javascript"),
+        ("/player.js", "text/javascript"),
+        ("/cast.html", "text/html"),
+        ("/cast.js", "text/javascript"),
+        ("/hls.min.js", "text/javascript"),
+        ("/hls.LICENSE", "text/plain"),
+        ("/settings.js", "text/javascript"),
+        ("/waf.js", "text/javascript"),
+        ("/logo.png", "image/png"),
+        ("/favicon.png", "image/png"),
+        ("/favicon.ico", "image/png"),
+    ] {
+        let resp = server.client.get(server.url(path)).send().await?;
+        assert_eq!(resp.status(), StatusCode::OK, "asset {path}");
+        assert!(
+            resp.headers()[header::CONTENT_TYPE]
+                .to_str()?
+                .starts_with(expected_type),
+            "content type for {path}"
+        );
+        assert!(!resp.bytes().await?.is_empty(), "body for {path}");
+    }
+
+    let saved_bytes = torrent_envelope(
+        b"d6:lengthi10e4:name9:saved.mp412:piece lengthi16384e6:pieces20:12345678901234567890e",
+        &[],
+    );
+    let temp_bytes = torrent_envelope(
+        b"d6:lengthi10e4:name8:temp.mp412:piece lengthi16384e6:pieces20:09876543210987654321e",
+        &[],
+    );
+
+    let saved = server.upload(saved_bytes).await?;
+    let saved_hash = saved["hash"].as_str().unwrap().to_owned();
+    assert_eq!(saved["stat"], 3);
+
+    let temp_form = reqwest::multipart::Form::new()
+        .text("save", "false")
+        .part("file", reqwest::multipart::Part::bytes(temp_bytes.to_vec()));
+    let temp = server
+        .client
+        .post(server.url("/torrent/upload"))
+        .multipart(temp_form)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    let temp_hash = temp["hash"].as_str().unwrap().to_owned();
+    assert_eq!(temp["stat"], 3);
+    assert_eq!(temp["saved"], false);
+
+    // Drop all active torrents: keeps saved in DB (stat 5), removes temporary.
+    server
+        .post("/torrents", json!({"action": "drop_active"}))
+        .await?
+        .error_for_status()?;
+    let summary = server
+        .query("/torrents", json!({"action": "summary"}))
+        .await?;
+    let rows = summary.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["hash"], saved_hash);
+    assert_eq!(rows[0]["stat"], 5);
+    assert!(!server.app.library.contains(&temp_hash));
+
+    // Re-activate saved torrent, then verify cross-origin /power is forbidden.
+    let active = server
+        .query("/torrents", json!({"action": "get", "hash": saved_hash}))
+        .await?;
+    assert_eq!(active["stat"], 3);
+
+    let forbidden = server
+        .client
+        .post(server.url("/power"))
+        .header("Origin", "http://prisma.ws")
+        .json(&json!({"enabled": false}))
+        .send()
+        .await?;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+
+    // Pause server via admin /power endpoint.
+    let paused = server.query("/power", json!({"enabled": false})).await?;
+    assert_eq!(paused["enabled"], false);
+    let version = server
+        .client
+        .get(server.url("/version"))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    assert_eq!(version["enabled"], false);
+    assert_eq!(
+        server
+            .client
+            .get(server.url("/echo"))
+            .send()
+            .await?
+            .status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        server
+            .client
+            .get(server.url(&format!("/play/{saved_hash}/1")))
+            .send()
+            .await?
+            .status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        server
+            .post("/torrents", json!({"action": "get", "hash": saved_hash}))
+            .await?
+            .status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let summary_while_off = server
+        .query("/torrents", json!({"action": "summary"}))
+        .await?;
+    assert_eq!(summary_while_off[0]["stat"], 5);
+
+    // Resume server and verify normal operation returns.
+    let resumed = server.query("/power", json!({"enabled": true})).await?;
+    assert_eq!(resumed["enabled"], true);
+    assert_eq!(
+        server
+            .client
+            .get(server.url("/echo"))
+            .send()
+            .await?
+            .status(),
+        StatusCode::OK
+    );
+    let reopened = server
+        .query("/torrents", json!({"action": "get", "hash": saved_hash}))
+        .await?;
+    assert_eq!(reopened["stat"], 3);
+
+    server.stop().await?;
+    Ok(())
+}

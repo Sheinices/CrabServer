@@ -1,0 +1,51 @@
+body {
+  margin: 0;
+  background: #fafafa;
+  font-family: system-ui, sans-serif;
+}
+
+body > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px max(20px, (100% - 1420px) / 2);
+  background: #191b1d;
+}
+
+header a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #fff;
+  text-decoration: none;
+  font-size: 15px;
+}
+
+header a:first-child {
+  font-size: 19px;
+  font-weight: 650;
+}
+
+header a:hover,
+header a:focus-visible {
+  color: #ff955d;
+}
+
+.swagger-ui .info {
+  margin: 32px 0 24px;
+}
+
+.swagger-ui .info .title {
+  font-size: 28px;
+}
+
+@media (max-width: 460px) {
+  header a {
+    font-size: 13px;
+  }
+
+  .swagger-ui .opblock .opblock-summary {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+}

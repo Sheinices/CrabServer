@@ -1,0 +1,16 @@
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!src
+!src/**
+!gst
+!gst/Cargo.toml
+!gst/Cargo.lock
+!gst/src
+!gst/src/**
+gst/target
+!vendor
+!vendor/**
+!web
+!web/**

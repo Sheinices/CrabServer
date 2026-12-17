@@ -1,0 +1,2069 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CrabServer</title>
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/settings.css" />
+    <link rel="stylesheet" href="/waf.css" />
+    <link rel="stylesheet" href="/stats.css" />
+    <link rel="stylesheet" href="/posters.css" />
+    <script defer src="/i18n.js"></script>
+    <script defer src="/posters.js"></script>
+    <script defer src="/app.js"></script>
+    <script defer src="/stats.js"></script>
+    <script defer src="/player.js"></script>
+    <script defer src="/waf.js"></script>
+    <script defer src="/settings.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside id="sidebar" class="sidebar" aria-label="Главное меню">
+        <div class="sidebar-head">
+          <a class="brand" href="#/">
+            <span class="brand-mark">
+              <img src="/logo.png" alt="CrabServer" width="38" height="25" />
+            </span>
+            <span class="brand-meta">
+              <strong>CrabServer</strong>
+              <span id="version"></span>
+            </span>
+          </a>
+          <div class="sidebar-head-right">
+            <span id="health" class="status-pill" role="status">Подключение</span>
+            <button
+              id="close-sidebar"
+              type="button"
+              class="btn icon-btn mobile-only"
+              aria-label="Закрыть меню"
+            >
+              <svg aria-hidden="true"><use href="#ic-close" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <nav class="sidebar-nav">
+          <div class="nav-group" role="group" aria-label="Основные действия">
+            <a id="nav-add" class="nav-item" href="#add">
+              <svg aria-hidden="true"><use href="#ic-plus" /></svg>
+              <span class="nav-label">Добавить торрент</span>
+            </a>
+            <a id="nav-search" class="nav-item" href="#search">
+              <svg aria-hidden="true"><use href="#ic-search" /></svg>
+              <span class="nav-label">Поиск через Torznab</span>
+            </a>
+            <button id="nav-drop-active" type="button" class="nav-item">
+              <svg aria-hidden="true"><use href="#ic-stop-circle" /></svg>
+              <span class="nav-label">Удалить активные торренты</span>
+              <span id="active-count" class="nav-badge">0</span>
+            </button>
+          </div>
+
+          <div class="nav-divider" role="separator"></div>
+
+          <div class="nav-group" role="group" aria-labelledby="nav-cat-heading">
+            <div id="nav-cat-heading" class="nav-heading">КАТЕГОРИИ</div>
+            <a class="nav-item" href="#/" data-category="">
+              <svg aria-hidden="true"><use href="#ic-layers" /></svg>
+              <span class="nav-label">Все торренты</span>
+              <span class="nav-badge" data-cat-count="">0</span>
+            </a>
+            <a class="nav-item" href="#cat/movie" data-category="movie">
+              <svg aria-hidden="true"><use href="#ic-film" /></svg>
+              <span class="nav-label">Фильмы</span>
+              <span class="nav-badge" data-cat-count="movie">0</span>
+            </a>
+            <a class="nav-item" href="#cat/tv" data-category="tv">
+              <svg aria-hidden="true"><use href="#ic-tv" /></svg>
+              <span class="nav-label">Сериалы</span>
+              <span class="nav-badge" data-cat-count="tv">0</span>
+            </a>
+            <a class="nav-item" href="#cat/music" data-category="music">
+              <svg aria-hidden="true"><use href="#ic-music" /></svg>
+              <span class="nav-label">Музыка</span>
+              <span class="nav-badge" data-cat-count="music">0</span>
+            </a>
+            <a class="nav-item" href="#cat/other" data-category="other">
+              <svg aria-hidden="true"><use href="#ic-folder" /></svg>
+              <span class="nav-label">Другое</span>
+              <span class="nav-badge" data-cat-count="other">0</span>
+            </a>
+            <a class="nav-item" href="#cat/uncategorized" data-category="uncategorized">
+              <svg aria-hidden="true"><use href="#ic-tag" /></svg>
+              <span class="nav-label">Без категорий</span>
+              <span class="nav-badge" data-cat-count="uncategorized">0</span>
+            </a>
+          </div>
+
+          <div class="nav-divider" role="separator"></div>
+
+          <div class="nav-group nav-footer" role="group" aria-label="Управление сервером">
+            <a id="nav-settings" class="nav-item" href="#settings">
+              <svg aria-hidden="true"><use href="#ic-sliders" /></svg>
+              <span class="nav-label">Настройки</span>
+            </a>
+            <a id="nav-about" class="nav-item" href="#about">
+              <svg aria-hidden="true"><use href="#ic-info" /></svg>
+              <span class="nav-label">О сервере</span>
+            </a>
+            <button id="nav-power" type="button" class="nav-item nav-power">
+              <svg aria-hidden="true"><use href="#ic-power" /></svg>
+              <span id="power-label" class="nav-label">Выключить сервер</span>
+            </button>
+            <button id="nav-shutdown" type="button" class="nav-item nav-danger">
+              <svg aria-hidden="true"><use href="#ic-shutdown" /></svg>
+              <span class="nav-label">Завершить процесс</span>
+            </button>
+          </div>
+        </nav>
+      </aside>
+
+      <div id="backdrop" class="backdrop" hidden></div>
+
+      <div class="shell-main">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button
+              id="open-sidebar"
+              type="button"
+              class="btn icon-btn mobile-only"
+              aria-label="Открыть меню"
+              aria-controls="sidebar"
+              aria-expanded="false"
+            >
+              <svg aria-hidden="true"><use href="#ic-menu" /></svg>
+            </button>
+            <div class="topbar-title">
+              <h1 id="view-title">Все торренты</h1>
+              <span id="view-count" class="title-count"></span>
+            </div>
+          </div>
+
+          <div class="topbar-right">
+            <div class="telemetry" aria-label="Состояние сервера">
+              <div class="cache-meter">
+                <div class="cache-meter-text">
+                  <span id="usage-label">Кэш</span>
+                  <strong id="usage">0 Б</strong>
+                </div>
+                <progress id="memory" max="100" value="0" aria-label="Заполнение кэша"></progress>
+              </div>
+              <div class="stat-chip" title="Скорость загрузки">
+                <svg aria-hidden="true"><use href="#ic-download" /></svg>
+                <span id="speed">0 Б/с</span>
+              </div>
+              <div id="upload-stat" class="stat-chip" title="Скорость отдачи" hidden>
+                <svg aria-hidden="true"><use href="#ic-upload" /></svg>
+                <span id="upload-speed"></span>
+              </div>
+              <div class="stat-chip" title="Активные пиры">
+                <svg aria-hidden="true"><use href="#ic-peers" /></svg>
+                <span id="peers">0</span>
+              </div>
+            </div>
+            <a id="playlist" class="btn ghost small-btn" href="/playlistall/all.m3u" title="Скачать плейлист M3U" hidden>
+              <svg aria-hidden="true"><use href="#ic-list" /></svg>
+              <span>M3U</span>
+            </a>
+            <button
+              id="theme-toggle"
+              type="button"
+              class="btn icon-btn"
+              aria-label="Переключить тему"
+              title="Переключить тему"
+            >
+              <svg id="theme-icon" aria-hidden="true"><use href="#ic-sun" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <main class="workspace">
+          <div id="paused-banner" class="banner warn-banner" role="status" hidden>
+            <div class="banner-body">
+              <svg aria-hidden="true"><use href="#ic-power" /></svg>
+              <span>Сервер выключен. Воспроизведение потоков и запуск новых раздач приостановлены.</span>
+            </div>
+            <button id="banner-enable" type="button" class="btn primary small-btn">Включить сервер</button>
+          </div>
+
+          <div id="notice" class="banner error-banner" role="alert" hidden></div>
+
+          <section id="view-library" aria-label="Библиотека торрентов">
+            <div class="library-bar">
+              <div class="search-field">
+                <svg aria-hidden="true"><use href="#ic-search" /></svg>
+                <input
+                  id="search"
+                  type="search"
+                  placeholder="Поиск по названию или хешу…"
+                  aria-label="Поиск по названию или хешу"
+                />
+              </div>
+              <div class="library-controls">
+                <div class="segmented" role="group" aria-label="Фильтр активности">
+                  <button type="button" class="seg-btn active" data-state-filter="all">Все</button>
+                  <button type="button" class="seg-btn" data-state-filter="active">
+                    Активные <span id="filter-active-count">0</span>
+                  </button>
+                </div>
+                <select id="sort" aria-label="Сортировка">
+                  <option value="date">Сначала новые</option>
+                  <option value="active">Сначала активные</option>
+                  <option value="title">По названию</option>
+                  <option value="size">По размеру</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="library-skeleton" class="torrent-grid" aria-hidden="true">
+              <div class="skeleton-card"></div>
+              <div class="skeleton-card"></div>
+              <div class="skeleton-card"></div>
+              <div class="skeleton-card"></div>
+            </div>
+
+            <div id="library-empty" class="panel empty-state" hidden>
+              <div class="empty-icon">
+                <svg aria-hidden="true"><use href="#ic-layers" /></svg>
+              </div>
+              <h2 id="empty-title">Библиотека пуста</h2>
+              <p id="empty-desc">
+                Добавьте magnet-ссылку или файл .torrent. Можно начать просмотр из Lampa, VoKino и других приложений.
+              </p>
+              <div class="actions empty-actions">
+                <a id="empty-add" class="btn primary" href="#add">
+                  <svg aria-hidden="true"><use href="#ic-plus" /></svg> Добавить торрент
+                </a>
+                <a id="empty-search" class="btn" href="#search">
+                  <svg aria-hidden="true"><use href="#ic-search" /></svg> Поиск через Torznab
+                </a>
+                <button id="empty-reset" type="button" class="btn" hidden>Сбросить фильтр</button>
+              </div>
+            </div>
+
+            <div id="rows" class="torrent-grid"></div>
+          </section>
+
+          <section id="view-add" aria-label="Добавить торрент" hidden>
+            <div class="add-layout">
+              <form id="add-form" class="panel">
+                <h2>Добавить по ссылке или хешу</h2>
+                <div class="field">
+                  <label for="add-link">Magnet-ссылка, infohash или URL .torrent</label>
+                  <input
+                    id="add-link"
+                    name="link"
+                    type="text"
+                    placeholder="magnet:?xt=urn:btih:…"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+                <div class="field-grid two">
+                  <div class="field">
+                    <label for="add-title">Название (необязательно)</label>
+                    <input id="add-title" name="title" type="text" maxlength="512" placeholder="Заполнится автоматически" />
+                  </div>
+                  <div class="field">
+                    <label for="add-category">Категория</label>
+                    <select id="add-category" name="category">
+                      <option value="">Без категорий</option>
+                      <option value="movie">Фильмы</option>
+                      <option value="tv">Сериалы</option>
+                      <option value="music">Музыка</option>
+                      <option value="other">Другое</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="add-poster">Ссылка на постер (необязательно)</label>
+                  <input id="add-poster" name="poster" type="url" maxlength="2048" placeholder="https://…" />
+                </div>
+                <div class="poster-lookup" id="add-posters" hidden></div>
+                <label class="check">
+                  <input id="add-save" type="checkbox" checked />
+                  <span>Сохранить в библиотеке</span>
+                </label>
+                <div class="actions">
+                  <button type="submit" class="btn primary">
+                    <svg aria-hidden="true"><use href="#ic-plus" /></svg> Добавить торрент
+                  </button>
+                  <a class="btn ghost" href="#/">Отмена</a>
+                </div>
+              </form>
+
+              <div id="dropzone" class="panel dropzone">
+                <div class="dropzone-icon">
+                  <svg aria-hidden="true"><use href="#ic-upload" /></svg>
+                </div>
+                <h2>Загрузить .torrent файлы</h2>
+                <p>
+                  Перетащите один или несколько файлов сюда либо выберите с диска. Выбранная слева категория и флаг
+                  сохранения применятся при загрузке.
+                </p>
+                <input id="files" type="file" accept=".torrent,application/x-bittorrent" multiple hidden />
+                <button id="choose" type="button" class="btn">
+                  <svg aria-hidden="true"><use href="#ic-upload" /></svg> Выбрать .torrent
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section id="view-search" aria-label="Поиск через Torznab" hidden>
+            <div id="search-disabled" class="panel empty-state" hidden>
+              <div class="empty-icon">
+                <svg aria-hidden="true"><use href="#ic-search" /></svg>
+              </div>
+              <h2>Поиск через Torznab не включён</h2>
+              <p>
+                Включите Torznab и добавьте адрес индексатора Jackett или Prowlarr в настройках сервера, чтобы искать и
+                добавлять раздачи прямо отсюда.
+              </p>
+              <div class="actions empty-actions">
+                <button id="open-torznab-settings" type="button" class="btn primary">
+                  <svg aria-hidden="true"><use href="#ic-sliders" /></svg> Открыть настройки Torznab
+                </button>
+              </div>
+            </div>
+
+            <form id="lookup" class="panel search-panel">
+              <div class="lookup-row">
+                <div class="search-field lookup-input">
+                  <svg aria-hidden="true"><use href="#ic-search" /></svg>
+                  <input
+                    id="keyword"
+                    type="search"
+                    placeholder="Введите название фильма, сериала или альбома…"
+                    maxlength="256"
+                    required
+                  />
+                </div>
+                <select id="catalog" aria-label="Источник поиска">
+                  <option value="torznab">Torznab</option>
+                  <option value="rutor">RuTor</option>
+                </select>
+                <select id="lookup-category" aria-label="Категория при добавлении" title="Категория при добавлении">
+                  <option value="">Без категорий</option>
+                  <option value="movie">Фильмы</option>
+                  <option value="tv">Сериалы</option>
+                  <option value="music">Музыка</option>
+                  <option value="other">Другое</option>
+                </select>
+                <button type="submit" class="btn primary">Найти</button>
+              </div>
+              <div class="lookup-meta">
+                <span id="matches" role="status"></span>
+              </div>
+            </form>
+
+            <div id="results" class="results-list"></div>
+          </section>
+
+          <section id="view-detail" aria-label="Подробности раздачи" hidden>
+            <div class="detail-nav">
+              <button id="back" type="button" class="btn ghost small-btn">
+                <svg aria-hidden="true"><use href="#ic-back" /></svg> Назад к списку
+              </button>
+            </div>
+
+            <div class="panel detail-hero">
+              <div id="detail-poster" class="poster large-poster"></div>
+              <div class="detail-info">
+                <div class="detail-badges">
+                  <span id="detail-category" class="pill" hidden></span>
+                  <span id="detail-temp" class="pill warn-pill" hidden>Временная</span>
+                </div>
+                <h2 id="name"></h2>
+                <p id="state" class="detail-meta"></p>
+                <div class="hash-row">
+                  <code id="detail-hash" class="hash-code"></code>
+                  <button
+                    id="copy-hash"
+                    type="button"
+                    class="btn icon-btn compact-icon"
+                    title="Скопировать хеш"
+                    aria-label="Скопировать хеш"
+                  >
+                    <svg aria-hidden="true"><use href="#ic-copy" /></svg>
+                  </button>
+                </div>
+                <progress id="detail-progress" max="100" value="0" hidden aria-label="Прогресс предзагрузки"></progress>
+                <div class="actions detail-actions">
+                  <button id="quick-play" class="btn primary" type="button" hidden>
+                    <svg aria-hidden="true"><use href="#ic-play" /></svg>
+                    <span id="quick-play-label">Смотреть</span>
+                  </button>
+                  <a id="single" class="btn" href="#">
+                    <svg aria-hidden="true"><use href="#ic-list" /></svg> Плейлист M3U
+                  </a>
+                  <button id="copy-magnet" type="button" class="btn">
+                    <svg aria-hidden="true"><use href="#ic-copy" /></svg> Magnet
+                  </button>
+                  <button id="toggle-edit" type="button" class="btn" aria-expanded="false" aria-controls="edit">
+                    <svg aria-hidden="true"><use href="#ic-edit" /></svg> Изменить
+                  </button>
+                  <button id="drop" type="button" class="btn">
+                    <svg aria-hidden="true"><use href="#ic-stop-circle" /></svg> Остановить
+                  </button>
+                  <button id="remove" type="button" class="btn danger-btn">
+                    <svg aria-hidden="true"><use href="#ic-trash" /></svg> Удалить
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <form id="edit" class="panel edit-panel" hidden>
+              <h3>Редактирование карточки</h3>
+              <div class="field-grid three">
+                <div class="field">
+                  <label for="edit-title">Название</label>
+                  <input id="edit-title" name="title" maxlength="512" />
+                </div>
+                <div class="field">
+                  <label for="edit-category">Категория</label>
+                  <select id="edit-category" name="category">
+                    <option value="">Без категорий</option>
+                    <option value="movie">Фильмы</option>
+                    <option value="tv">Сериалы</option>
+                    <option value="music">Музыка</option>
+                    <option value="other">Другое</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="edit-poster">Ссылка на постер</label>
+                  <input id="edit-poster" name="poster" type="url" maxlength="2048" placeholder="https://…" />
+                </div>
+              </div>
+              <div class="poster-lookup" id="edit-posters" hidden></div>
+              <div class="actions">
+                <button type="submit" class="btn primary">Сохранить</button>
+                <button id="cancel-edit" type="button" class="btn ghost">Отмена</button>
+              </div>
+            </form>
+
+            <div id="player" class="panel player-panel" hidden>
+              <video id="video" controls playsinline></video>
+              <div class="player-bar">
+                <strong id="playing"></strong>
+                <button id="close-player" type="button" class="btn ghost small-btn">Закрыть плеер</button>
+              </div>
+              <div class="player-options">
+                <label id="mode-field" hidden>
+                  Поток
+                  <select id="stream-mode">
+                    <option value="hls">HLS</option>
+                    <option value="direct">Напрямую</option>
+                  </select>
+                </label>
+                <label id="audio-field" hidden>
+                  Звук
+                  <select id="audio-track"></select>
+                </label>
+                <label id="sub-field" hidden>
+                  Субтитры
+                  <select id="subtitle-track"></select>
+                </label>
+                <button id="send-cast" class="btn small-btn" type="button" hidden>Google Cast</button>
+                <button id="copy-playback" class="btn small-btn" type="button">
+                  <svg aria-hidden="true"><use href="#ic-copy" /></svg> Скопировать ссылку
+                </button>
+              </div>
+              <p id="playback-status" class="hint" role="status"></p>
+              <div id="playback-error" class="error-text" role="alert" hidden>
+                <span id="playback-reason"></span>
+                <button id="playback-retry" type="button" class="btn small-btn">Повторить</button>
+              </div>
+            </div>
+
+            <div id="detail-paused" class="panel empty-state" hidden>
+              <p>Сервер сейчас выключен. Включите сервер, чтобы загрузить список файлов и запустить просмотр.</p>
+              <button id="detail-enable" type="button" class="btn primary">Включить сервер</button>
+            </div>
+
+            <section id="transfer-panel" class="panel transfer-panel" aria-label="Статистика раздачи" hidden>
+              <dl class="transfer-summary">
+                <div>
+                  <dt><svg aria-hidden="true"><use href="#ic-download" /></svg>Загрузка</dt>
+                  <dd id="rx-speed"></dd>
+                  <dd id="rx-volume"></dd>
+                </div>
+                <div>
+                  <dt><svg aria-hidden="true"><use href="#ic-upload" /></svg>Отдача</dt>
+                  <dd id="tx-speed"></dd>
+                  <dd id="tx-volume"></dd>
+                </div>
+                <div>
+                  <dt><svg aria-hidden="true"><use href="#ic-peers" /></svg>Пиры</dt>
+                  <dd id="peer-count"></dd>
+                  <dd id="peer-seeds"></dd>
+                </div>
+                <div>
+                  <dt>В кэше</dt>
+                  <dd id="cache-ready"></dd>
+                  <dd id="cache-limit"></dd>
+                </div>
+              </dl>
+              <p id="map-status" class="hint" hidden></p>
+              <div id="map-body" hidden>
+                <div class="panel-head">
+                  <h3>Карта кэша</h3>
+                  <div class="map-key">
+                    <span class="ready">Проверено</span>
+                    <span class="pending">В работе</span>
+                    <span class="reading">Чтение</span>
+                    <span class="preload">Предзагрузка</span>
+                  </div>
+                </div>
+                <div
+                  id="piece-grid"
+                  tabindex="0"
+                  role="slider"
+                  aria-valuemin="1"
+                  aria-label="Обзор частей торрента"
+                  aria-describedby="piece-notes"
+                ></div>
+                <p id="piece-notes" class="hint"></p>
+                <ul id="read-positions" aria-label="Позиции чтения"></ul>
+              </div>
+              <details id="peer-list" hidden>
+                <summary>Подключения <span id="peer-queue"></span></summary>
+                <p id="peer-status" class="hint"></p>
+                <div class="peer-table-wrap" tabindex="0" role="region" aria-label="Статистика по пирам" hidden>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Адрес</th>
+                        <th>Клиент</th>
+                        <th>Протокол</th>
+                        <th>Принято</th>
+                        <th>Отдано</th>
+                        <th>Проверено частей</th>
+                      </tr>
+                    </thead>
+                    <tbody id="peer-rows"></tbody>
+                  </table>
+                </div>
+              </details>
+            </section>
+
+            <div id="files-panel" class="panel files-panel">
+              <div class="panel-head">
+                <h3>Файлы <span id="file-count" class="title-count"></span></h3>
+                <input
+                  id="find-file"
+                  type="search"
+                  class="compact-search"
+                  aria-label="Поиск по файлам"
+                  placeholder="Поиск по файлам…"
+                  hidden
+                />
+              </div>
+              <div id="file-list" class="file-list"></div>
+              <button id="more" type="button" class="btn" hidden>Показать ещё</button>
+            </div>
+          </section>
+
+          <section id="view-settings" aria-label="Настройки сервера" hidden>
+            <div id="settings-switcher" class="settings-switcher">
+              <div class="settings-tabs" role="tablist" aria-label="Раздел настроек">
+                <button
+                  type="button"
+                  id="tab-general"
+                  class="settings-tab"
+                  data-tab="general"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="config"
+                  tabindex="0"
+                >
+                  Основные
+                </button>
+                <button
+                  type="button"
+                  id="tab-advanced"
+                  class="settings-tab"
+                  data-tab="advanced"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="advanced"
+                  tabindex="-1"
+                >
+                  Расширенные
+                </button>
+                <button
+                  type="button"
+                  id="tab-search"
+                  class="settings-tab"
+                  data-tab="search"
+                  data-admin
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="catalogs"
+                  tabindex="-1"
+                >
+                  Поиск
+                </button>
+                <button
+                  type="button"
+                  id="tab-app"
+                  class="settings-tab"
+                  data-tab="app"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="app-settings"
+                  tabindex="-1"
+                >
+                  Приложение
+                </button>
+                <button
+                  type="button"
+                  id="tab-waf"
+                  class="settings-tab"
+                  data-tab="waf"
+                  data-admin
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="waf-settings"
+                  tabindex="-1"
+                >
+                  WAF
+                </button>
+                <button
+                  type="button"
+                  id="tab-gst"
+                  class="settings-tab"
+                  data-tab="gstreamer"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="gst-settings"
+                  tabindex="-1"
+                >
+                  GStreamer
+                </button>
+              </div>
+              <label class="pref-toggle pro-switch" title="Показывать дополнительные параметры">
+                <span>ПРО<span class="pro-word">-режим</span></span>
+                <input id="pro-mode" role="switch" type="checkbox" aria-describedby="pro-hint" checked />
+              </label>
+            </div>
+
+            <p id="pro-hint" class="hint" role="status" hidden></p>
+            <p id="settings-access" class="hint" hidden></p>
+            <form id="config" class="settings-form" role="tabpanel" aria-labelledby="tab-general">
+              <div class="pref-panel cache-layout">
+                <fieldset class="cache-tuning" aria-labelledby="cache-title">
+                  <h2 id="cache-title">
+                    <span class="cache-heading">
+                      Кэш раздачи
+                      <output id="cache-total" for="num-CacheSize"></output>
+                    </span>
+                  </h2>
+                  <div class="cache-bar" aria-hidden="true">
+                    <span id="cache-behind-bar"></span>
+                  </div>
+                  <div class="cache-legend">
+                    <div>
+                      <span>Позади</span>
+                      <strong id="cache-behind"></strong>
+                    </div>
+                    <div>
+                      <span>Впереди</span>
+                      <strong id="cache-ahead"></strong>
+                    </div>
+                  </div>
+                  <div class="range-control">
+                    <label for="num-CacheSize">Размер кэша</label>
+                    <input
+                      type="range"
+                      data-for="CacheSize"
+                      min="4"
+                      max="1024"
+                      step="4"
+                      aria-label="Размер кэша"
+                    />
+                    <output for="num-CacheSize" class="range-value"></output>
+                    <div class="value-field" data-pro>
+                      <input
+                        id="num-CacheSize"
+                        name="CacheSize"
+                        type="number"
+                        inputmode="decimal"
+                        min="0.015625"
+                        max="32768"
+                        step="any"
+                        required
+                      />
+                      <span>МиБ</span>
+                    </div>
+                  </div>
+                  <div class="range-control">
+                    <label for="num-ReaderReadAHead">Чтение вперёд</label>
+                    <input
+                      type="range"
+                      data-for="ReaderReadAHead"
+                      min="5"
+                      max="100"
+                      step="1"
+                      aria-label="Чтение вперёд"
+                    />
+                    <output for="num-ReaderReadAHead" class="range-value"></output>
+                    <div class="value-field" data-pro>
+                      <input
+                        id="num-ReaderReadAHead"
+                        name="ReaderReadAHead"
+                        type="number"
+                        inputmode="numeric"
+                        min="5"
+                        max="100"
+                        required
+                      />
+                      <span>%</span>
+                    </div>
+                  </div>
+                  <div class="range-control">
+                    <label for="num-PreloadCache">Предзагрузка <span id="preload-size"></span></label>
+                    <input
+                      type="range"
+                      data-for="PreloadCache"
+                      min="0"
+                      max="100"
+                      step="1"
+                      aria-label="Предзагрузка"
+                    />
+                    <output for="num-PreloadCache" class="range-value"></output>
+                    <div class="value-field" data-pro>
+                      <input
+                        id="num-PreloadCache"
+                        name="PreloadCache"
+                        type="number"
+                        inputmode="numeric"
+                        min="0"
+                        max="100"
+                        required
+                      />
+                      <span>%</span>
+                    </div>
+                  </div>
+                  <p class="hint" id="read-window"></p>
+                </fieldset>
+
+                <div class="cache-side">
+                  <fieldset aria-labelledby="cache-location-title">
+                    <h2 id="cache-location-title">Где хранить кэш</h2>
+                    <div class="cache-choices">
+                      <label>
+                        <input type="radio" name="UseDisk" value="false" />
+                        <svg viewBox="0 0 40 32" aria-hidden="true">
+                          <path d="M3 5h34v6a3 3 0 0 0 0 6v6H3v-6a3 3 0 0 0 0-6Z" />
+                          <path d="M8 10h5v8H8zM17.5 10h5v8h-5zM27 10h5v8h-5zM6 23v4h11v-4m4 0v4h13v-4M10 24v3m4-3v3m11-3v3m5-3v3" />
+                        </svg>
+                        <span>Оперативная память</span>
+                      </label>
+                      <label>
+                        <input type="radio" name="UseDisk" value="true" />
+                        <svg viewBox="0 0 40 32" aria-hidden="true">
+                          <path d="M3 19 8 6q.4-1 2-1h20q1.6 0 2 1l5 13" />
+                          <rect x="3" y="17" width="34" height="11" rx="3" />
+                          <path d="M8 22.5h2m4 0h2m9 0h7" />
+                        </svg>
+                        <span>Накопитель</span>
+                      </label>
+                    </div>
+                    <p id="limit" class="hint" aria-live="polite"></p>
+                    <div id="disk-options" data-admin hidden>
+                      <label class="field">
+                        <span>Каталог на сервере</span>
+                        <input name="TorrentsSavePath" type="text" maxlength="4096" placeholder="По умолчанию" spellcheck="false" />
+                      </label>
+                      <p class="hint">Пустое поле оставляет каталог cache в папке данных сервера.</p>
+                      <label class="pref-toggle">
+                        <span>
+                          Сохранять кэш после закрытия
+                          <small>По одному файлу на раздачу. При повторном открытии сервер проверит части.</small>
+                        </span>
+                        <input type="checkbox" role="switch" name="RemoveCacheOnDrop" data-invert />
+                      </label>
+                    </div>
+                  </fieldset>
+                  <fieldset class="playback-prefs" aria-labelledby="playback-title">
+                    <h2 id="playback-title">Воспроизведение</h2>
+                    <label class="pref-toggle" data-pro data-admin>
+                      <span>
+                        Быстрое чтение
+                        <small>Передавать блоки до проверки всей части. При ошибке пира возможны искажения.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="ResponsiveMode" />
+                    </label>
+                    <label class="pref-toggle">
+                      <span>
+                        Запоминать позицию
+                        <small>Для плееров, которые передают время просмотра.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="TrackTimecode" />
+                    </label>
+                    <label class="pref-toggle">
+                      <span>
+                        Объединять плейлисты M3U
+                        <small>Все раздачи в одном плейлисте.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="MergeAllM3U" />
+                    </label>
+                  </fieldset>
+                </div>
+              </div>
+            </form>
+
+            <section id="advanced" role="tabpanel" aria-labelledby="tab-advanced" hidden>
+              <form id="network-settings" class="settings-form">
+                <div class="pref-panel pref-columns">
+                  <fieldset aria-labelledby="peers-title">
+                    <h2 id="peers-title">Протоколы и пиры</h2>
+                    <label class="pref-toggle">
+                      <span>
+                        IPv6
+                        <small>Подключаться к пирам по IPv6.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="EnableIPv6" />
+                    </label>
+                    <label class="pref-toggle">
+                      <span>
+                        TCP
+                        <small>Основной протокол передачи.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="DisableTCP" data-invert />
+                    </label>
+                    <label class="pref-toggle">
+                      <span>
+                        µTP
+                        <small>Подключения через UDP.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="DisableUTP" data-invert />
+                    </label>
+                    <label class="pref-toggle">
+                      <span>
+                        PEX
+                        <small>Обмен адресами пиров в раздаче.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="DisablePEX" data-invert />
+                    </label>
+                    <label class="pref-toggle">
+                      <span>
+                        DHT
+                        <small>Поиск пиров без трекера.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="DisableDHT" data-invert />
+                    </label>
+                    <label class="pref-toggle" data-admin data-pro>
+                      <span>
+                        Шифрование заголовков
+                        <small>Только пиры с MSE/PE. Доступных пиров может стать меньше.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="ForceEncrypt" />
+                    </label>
+                    <label class="pref-toggle">
+                      <span>
+                        LPD
+                        <small>Поиск пиров в локальной сети.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="EnableLPD" />
+                    </label>
+                    <label class="pref-toggle" data-pro>
+                      <span>
+                        LPD IPv6
+                        <small>Доступно, когда включены IPv6 и локальный поиск пиров.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="LPDIPv6" />
+                    </label>
+                    <p class="hint" id="protocol-note"></p>
+                  </fieldset>
+                  <fieldset aria-labelledby="limits-title">
+                    <h2 id="limits-title">Лимиты и подключения</h2>
+                    <div class="limits-grid">
+                      <div class="field">
+                        <label for="num-TorrentDisconnectTimeout">Тайм-аут простоя</label>
+                        <div class="value-field stepper">
+                          <input
+                            id="num-TorrentDisconnectTimeout"
+                            name="TorrentDisconnectTimeout"
+                            type="number"
+                            inputmode="numeric"
+                            min="1"
+                            max="86400"
+                            required
+                          />
+                          <span>с</span>
+                        </div>
+                      </div>
+                      <div class="field">
+                        <label for="num-ConnectionsLimit">Соединений на раздачу</label>
+                        <div class="value-field stepper">
+                          <input
+                            id="num-ConnectionsLimit"
+                            name="ConnectionsLimit"
+                            type="number"
+                            inputmode="numeric"
+                            min="1"
+                            max="512"
+                            required
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    <label class="field">
+                      <span>Скорость загрузки</span>
+                      <div class="value-field">
+                        <input
+                          name="DownloadRateLimit"
+                          type="number"
+                          min="0"
+                          max="4194303"
+                          inputmode="numeric"
+                          required
+                        />
+                        <span>КиБ/с</span>
+                      </div>
+                      <small class="hint">Укажите 0, чтобы снять ограничение.</small>
+                    </label>
+                    <div class="advanced-group" data-admin>
+                      <label class="pref-toggle">
+                        <span>
+                          Отдача
+                          <small>Разрешить пирам скачивать проверенные части из кэша.</small>
+                        </span>
+                        <input type="checkbox" role="switch" name="DisableUpload" data-invert />
+                      </label>
+                      <label class="field">
+                        <span>Скорость отдачи</span>
+                        <div class="value-field">
+                          <input
+                            name="UploadRateLimit"
+                            type="number"
+                            min="0"
+                            max="4194303"
+                            inputmode="numeric"
+                            required
+                          />
+                          <span>КиБ/с</span>
+                        </div>
+                        <small class="hint">При 0 скорость отдачи не ограничена.</small>
+                      </label>
+                      <label class="field">
+                        <span>Порт входящих подключений</span>
+                        <div class="value-field">
+                          <input
+                            name="PeersListenPort"
+                            type="number"
+                            min="0"
+                            max="65535"
+                            inputmode="numeric"
+                            required
+                          />
+                        </div>
+                        <small class="hint">От 1024 до 65535. Для автоматического выбора укажите 0.</small>
+                      </label>
+                      <label class="pref-toggle">
+                        <span>
+                          UPnP
+                          <small>Открывать порт на совместимом роутере.</small>
+                        </span>
+                        <input type="checkbox" role="switch" name="DisableUPNP" data-invert />
+                      </label>
+                      <label class="pref-toggle">
+                        <span>
+                          Подробный журнал
+                          <small>Показывать события для диагностики сервера.</small>
+                        </span>
+                        <input type="checkbox" role="switch" name="EnableDebug" />
+                      </label>
+                    </div>
+                  </fieldset>
+                </div>
+
+                <fieldset class="pref-panel" data-admin data-pro aria-labelledby="trackers-title">
+                  <h2 id="trackers-title">Трекеры</h2>
+                  <div class="tracker-fields">
+                    <label class="field">
+                      <span>Ретрекеры</span>
+                      <select name="RetrackersMode" data-number>
+                        <option value="0">Только из раздачи</option>
+                        <option value="1">Добавлять к исходным</option>
+                        <option value="2">Отключить трекеры</option>
+                        <option value="3">Заменять исходные</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>URL списка трекеров</span>
+                      <input type="url" name="TrackersListURL" maxlength="4096" spellcheck="false" placeholder="https://…" />
+                    </label>
+                  </div>
+                  <label class="pref-toggle">
+                    <span>
+                      Обновлять с зеркал ngosang
+                      <small>Четыре резервных источника, если свой URL пуст или недоступен. Обновление каждые 12 часов.</small>
+                    </span>
+                    <input type="checkbox" role="switch" name="UseTrackerMirrors" />
+                  </label>
+                  <p id="trackers-note" class="hint"></p>
+                  <label class="field">
+                    <span>Трекеры по умолчанию</span>
+                    <textarea name="DefaultTrackers" rows="5" spellcheck="false" maxlength="65536"></textarea>
+                    <small class="hint">По одному адресу HTTP, HTTPS, UDP или WSS на строку. Приватные раздачи используют свои трекеры.</small>
+                  </label>
+                  <label class="pref-toggle">
+                    <span>
+                      WebTorrent
+                      <small id="webtorrent-note">Поиск браузерных пиров через WSS и обмен данными по WebRTC.</small>
+                    </span>
+                    <input type="checkbox" role="switch" name="EnableWebTorrent" aria-describedby="webtorrent-note" />
+                  </label>
+                  <label class="field" id="stun-address" hidden>
+                    <span>Сервер STUN</span>
+                    <input name="WebTorrentSTUN" maxlength="255" spellcheck="false" placeholder="stun.cloudflare.com:3478" />
+                    <small class="hint">Помогает установить прямое соединение через роутер. Сервер STUN видит ваш IP. Очистите поле, чтобы обходиться без STUN.</small>
+                  </label>
+                </fieldset>
+
+                <div class="pref-panel pref-columns" id="discovery">
+                  <fieldset data-admin aria-labelledby="discovery-title">
+                    <h2 id="discovery-title">DLNA и Bonjour</h2>
+                    <label class="pref-toggle">
+                      <span>
+                        Медиасервер DLNA
+                        <small>Открыть библиотеку плеерам в домашней сети.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="EnableDLNA" />
+                    </label>
+                    <label class="pref-toggle">
+                      <span>
+                        Bonjour (mDNS)
+                        <small>Объявлять сервер в локальной сети.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="EnableBonjour" />
+                    </label>
+                    <label class="field">
+                      <span>Имя сервера</span>
+                      <input name="FriendlyName" type="text" maxlength="63" placeholder="CrabServer" />
+                    </label>
+                    <p class="hint" id="discovery-note"></p>
+                  </fieldset>
+                  <fieldset aria-labelledby="filesystem-title">
+                    <h2 id="filesystem-title">Файлы через WebDAV и FUSE</h2>
+                    <label class="pref-toggle">
+                      <span>
+                        Только активные раздачи
+                        <small>В папках будут видны только раздачи с загруженными метаданными.</small>
+                      </span>
+                      <input type="checkbox" role="switch" name="ShowFSActiveTorr" />
+                    </label>
+                    <p class="hint" id="dav-note"></p>
+                  </fieldset>
+                </div>
+              </form>
+
+              <form
+                id="storage-settings"
+                class="pref-panel storage-form"
+                aria-label="Хранилище данных"
+                data-admin
+                data-pro
+              >
+                <fieldset aria-labelledby="storage-title">
+                  <h2 id="storage-title">Хранилище данных</h2>
+                  <div class="field-grid two">
+                    <label class="field">
+                      <span>Настройки сервера</span>
+                      <select name="settings">
+                        <option value="redb">База данных · crabserver.redb</option>
+                        <option value="json">Файл · settings.json</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>История просмотров</span>
+                      <select name="viewed">
+                        <option value="redb">База данных · crabserver.redb</option>
+                        <option value="json">Файл · viewed.json</option>
+                      </select>
+                    </label>
+                  </div>
+                  <p class="hint">JSON удобен для резервных копий. Сервер загружает изменения файла при следующем запуске.</p>
+                  <div class="actions">
+                    <button id="storage-save" type="submit" class="btn" disabled>Сохранить хранилище</button>
+                    <button id="storage-cancel" type="button" class="btn ghost" disabled>Отменить</button>
+                  </div>
+                </fieldset>
+              </form>
+
+              <form id="tls-settings" class="pref-panel" data-admin data-pro hidden>
+                <fieldset aria-labelledby="tls-title">
+                  <h2 id="tls-title">Сертификат HTTPS</h2>
+                  <p id="tls-mode"></p>
+                  <p id="tls-certificate" class="hint"></p>
+                  <details>
+                    <summary>Сведения о сертификате</summary>
+                    <dl id="tls-details"></dl>
+                    <a class="btn" href="/ssl/cert" download>Скачать открытый сертификат</a>
+                  </details>
+                  <p id="tls-lock" class="hint" hidden></p>
+                  <div class="advanced-group" id="tls-controls">
+                    <label class="field">
+                      <span>Заменить сертификат</span>
+                      <select id="tls-method">
+                        <option value="">Выберите действие</option>
+                        <option value="upload">Загрузить файлы PEM</option>
+                        <option value="paths">Указать пути на сервере</option>
+                        <option value="regenerate">Выпустить новый самоподписанный</option>
+                        <option value="selfsigned">Вернуть самоподписанный</option>
+                      </select>
+                    </label>
+                    <fieldset id="tls-upload" hidden disabled>
+                      <div class="field-grid two">
+                        <label class="field">
+                          <span>Цепочка сертификатов PEM</span>
+                          <input name="cert" type="file" required />
+                        </label>
+                        <label class="field">
+                          <span>Закрытый ключ PEM</span>
+                          <input name="key" type="file" required />
+                        </label>
+                      </div>
+                      <small class="hint">До 1 МиБ на файл. Для обновления выберите оба файла.</small>
+                    </fieldset>
+                    <fieldset id="tls-paths" hidden disabled>
+                      <div class="field-grid two">
+                        <label class="field">
+                          <span>Путь к цепочке сертификатов</span>
+                          <input id="tls-cert-path" type="text" spellcheck="false" required />
+                        </label>
+                        <label class="field">
+                          <span>Путь к закрытому ключу</span>
+                          <input id="tls-key-path" type="text" spellcheck="false" required />
+                        </label>
+                      </div>
+                      <small class="hint">Укажите абсолютные пути на компьютере, где работает CrabServer.</small>
+                    </fieldset>
+                    <div class="actions" id="tls-actions" hidden>
+                      <button type="submit" class="btn">Применить сертификат</button>
+                      <button type="button" class="btn ghost" id="tls-cancel">Отменить</button>
+                    </div>
+                  </div>
+                </fieldset>
+              </form>
+            </section>
+
+            <form id="catalogs" class="settings-form" role="tabpanel" aria-labelledby="tab-search" data-admin hidden>
+              <fieldset class="pref-panel" aria-labelledby="catalogs-title">
+                <h2 id="catalogs-title">Поиск торрентов</h2>
+                <label class="pref-toggle">
+                  <span>
+                    Torznab
+                    <small>Получать результаты из Jackett и Prowlarr.</small>
+                  </span>
+                  <input type="checkbox" role="switch" name="EnableTorznabSearch" />
+                </label>
+                <label class="pref-toggle">
+                  <span>
+                    Каталог RuTor
+                    <small>Искать по локальному файлу rutor.ls.</small>
+                  </span>
+                  <input type="checkbox" role="switch" name="EnableRutorSearch" />
+                </label>
+              </fieldset>
+              <fieldset class="pref-panel" id="rutor-options" hidden aria-labelledby="rutor-title">
+                <h2 id="rutor-title">Обновление RuTor</h2>
+                <label class="pref-toggle">
+                  <span>
+                    Обновлять каждые три часа
+                    <small>Во время загрузки доступен прежний каталог. Сервер заменит его после проверки.</small>
+                  </span>
+                  <input type="checkbox" role="switch" name="RutorAutoUpdate" />
+                </label>
+                <label class="field" data-pro>
+                  <span>URL каталога RuTor</span>
+                  <input type="url" name="RutorURL" spellcheck="false" maxlength="4096" required />
+                </label>
+                <p id="rutor-status" class="hint" role="status"></p>
+                <button type="button" class="btn" id="rutor-update">Обновить сейчас</button>
+              </fieldset>
+              <fieldset class="pref-panel" aria-labelledby="indexers-title">
+                <h2 id="indexers-title">Индексаторы Torznab</h2>
+                <div id="indexers" class="indexers-list"></div>
+                <button type="button" id="new-indexer" class="btn">
+                  <svg aria-hidden="true"><use href="#ic-plus" /></svg>
+                  Добавить индексатор
+                </button>
+              </fieldset>
+            </form>
+
+            <form id="app-settings" class="settings-form" role="tabpanel" aria-labelledby="tab-app" hidden>
+              <fieldset class="pref-panel" aria-labelledby="preferences-title">
+                <h2 id="preferences-title">Язык и плеер</h2>
+                <div class="field-grid two">
+                  <label class="field">
+                    <span>Язык панели / Language</span>
+                    <select id="panel-language" aria-describedby="language-note">
+                      <option value="ru" lang="ru">Русский</option>
+                      <option value="en" lang="en">English</option>
+                    </select>
+                    <small id="language-note" class="hint">Язык меняется только в этом браузере. После выбора страница обновится.</small>
+                  </label>
+                  <label class="field">
+                    <span>Дополнительная кнопка у видео</span>
+                    <select id="external-player">
+                      <option value="">Не показывать</option>
+                      <option value="vlc">VLC</option>
+                      <option value="iina">IINA</option>
+                      <option value="infuse">Infuse</option>
+                      <option value="senplayer">SenPlayer</option>
+                    </select>
+                    <small class="hint">Выбор сохраняется в этом браузере. Для открытия ссылки плеер должен быть установлен на устройстве.</small>
+                  </label>
+                </div>
+              </fieldset>
+              <fieldset class="pref-panel" data-admin aria-labelledby="tmdb-title">
+                <h2 id="tmdb-title">Метаданные TMDB</h2>
+                <p class="hint">С ключом TMDB можно выбрать постер фильма или сериала при добавлении и редактировании раздачи.</p>
+                <label class="pref-toggle">
+                  <span>
+                    Подбирать постер автоматически
+                    <small>При вводе названия панель отправит его в TMDB. При точном совпадении подставит постер в пустое поле.</small>
+                  </span>
+                  <input type="checkbox" role="switch" data-tmdb="AutoSearch" />
+                </label>
+                <div class="field-grid two">
+                  <label class="field">
+                    <span>Ключ API или токен чтения</span>
+                    <input type="password" data-tmdb="APIKey" autocomplete="off" maxlength="1024" />
+                  </label>
+                  <label class="field">
+                    <span>Адрес API</span>
+                    <input type="url" data-tmdb="APIURL" spellcheck="false" maxlength="2048" placeholder="https://api.themoviedb.org" />
+                  </label>
+                  <label class="field">
+                    <span>Изображения</span>
+                    <input type="url" data-tmdb="ImageURL" spellcheck="false" maxlength="2048" placeholder="https://image.tmdb.org" />
+                  </label>
+                  <label class="field">
+                    <span>Изображения для России</span>
+                    <input type="url" data-tmdb="ImageURLRu" spellcheck="false" maxlength="2048" placeholder="https://imagetmdb.com" />
+                  </label>
+                </div>
+              </fieldset>
+            </form>
+
+            <form id="waf-settings" class="settings-form" role="tabpanel" aria-labelledby="tab-waf" data-admin hidden>
+              <div class="waf-heading">
+                <div class="waf-nav" role="group" aria-label="Разделы WAF">
+                  <button type="button" data-waf-view="journal" aria-pressed="true" aria-controls="waf-journal">Журнал</button>
+                  <button type="button" data-waf-view="clients" aria-pressed="false" aria-controls="waf-clients">Клиенты</button>
+                  <button type="button" data-waf-view="access" aria-pressed="false" aria-controls="waf-access">Доступ</button>
+                  <button type="button" data-waf-view="protection" aria-pressed="false" aria-controls="waf-protection">Защита</button>
+                </div>
+                <div id="waf-live-controls" class="waf-live-controls">
+                  <span class="hint" id="waf-timestamp"></span>
+                  <button type="button" class="btn small-btn" id="waf-pause" title="Пауза">
+                    <svg aria-hidden="true"><use href="#ic-pause" /></svg>
+                    <span>Пауза</span>
+                  </button>
+                  <button type="button" class="btn small-btn" id="waf-refresh" title="Обновить">
+                    <svg aria-hidden="true"><use href="#ic-refresh" /></svg>
+                    <span>Обновить</span>
+                  </button>
+                </div>
+              </div>
+              <p class="hint" id="waf-problem" role="alert" hidden></p>
+
+              <section id="waf-journal" class="waf-pane waf-data pref-panel" aria-labelledby="waf-journal-title">
+                <div class="waf-toolbar">
+                  <div class="waf-intro">
+                    <h2 id="waf-journal-title">Журнал запросов</h2>
+                    <p id="waf-policy-note" class="hint"></p>
+                  </div>
+                  <label class="waf-search">
+                    <svg aria-hidden="true"><use href="#ic-search" /></svg>
+                    <input
+                      type="search"
+                      id="waf-query"
+                      placeholder="IP, сайт, команда, код"
+                      maxlength="128"
+                      aria-label="Поиск по журналу"
+                    />
+                  </label>
+                </div>
+                <div class="waf-filters" role="group" aria-label="Показать запросы">
+                  <button type="button" data-waf-kind="all" aria-pressed="true">
+                    Все <span id="waf-count-total"></span>
+                  </button>
+                  <button type="button" data-waf-kind="denied" aria-pressed="false">
+                    Отказы <span id="waf-count-denied"></span>
+                  </button>
+                  <button type="button" data-waf-kind="traps" aria-pressed="false">
+                    Ловушки <span id="waf-count-traps"></span>
+                  </button>
+                  <button type="button" data-waf-kind="bots" aria-pressed="false">
+                    Боты <span id="waf-count-bots"></span>
+                  </button>
+                  <button type="button" data-waf-kind="errors" aria-pressed="false">
+                    Ошибки <span id="waf-count-errors"></span>
+                  </button>
+                  <button type="button" data-waf-kind="playback" aria-pressed="false">
+                    Потоки <span id="waf-count-playback"></span>
+                  </button>
+                </div>
+                <div class="waf-feed">
+                  <div class="waf-columns waf-row" aria-hidden="true">
+                    <span>Время</span>
+                    <span>Клиент и сайт</span>
+                    <span>Запрос и действие</span>
+                    <span>Ответ и причина</span>
+                  </div>
+                  <div id="waf-events"></div>
+                  <p id="waf-empty" class="hint" role="status">Загружаем журнал…</p>
+                </div>
+                <div class="waf-tools waf-pages">
+                  <button class="btn small-btn" type="button" id="waf-newest" hidden>К новым</button>
+                  <button class="btn small-btn" type="button" id="waf-older" hidden>Предыдущие</button>
+                  <span class="hint" id="waf-page"></span>
+                  <button class="btn small-btn" type="button" id="waf-export" title="Скачать все записи по выбранным фильтрам">
+                    <svg aria-hidden="true"><use href="#ic-download" /></svg>
+                    Скачать JSON
+                  </button>
+                  <button class="btn small-btn ghost" type="button" id="waf-clear">Очистить журнал</button>
+                </div>
+              </section>
+
+              <section id="waf-clients" class="waf-pane" aria-labelledby="waf-clients-title" hidden>
+                <div class="waf-data pref-panel">
+                  <div class="waf-toolbar">
+                    <div class="waf-intro">
+                      <h2 id="waf-clients-title">Клиенты в журнале</h2>
+                      <p class="hint" id="waf-your-ip"></p>
+                    </div>
+                    <button class="btn small-btn" type="button" id="waf-show-bans" aria-controls="waf-ban-list">
+                      Блокировки <span id="waf-ban-count"></span>
+                      <svg aria-hidden="true"><use href="#ic-chevron" /></svg>
+                    </button>
+                  </div>
+                  <div class="waf-client-groups">
+                    <div class="waf-filters" role="group" aria-label="Группировать запросы">
+                      <button type="button" data-waf-group="clients" aria-pressed="true">
+                        IP <span id="waf-group-clients"></span>
+                      </button>
+                      <button type="button" data-waf-group="sites" aria-pressed="false">
+                        Сайты <span id="waf-group-sites"></span>
+                      </button>
+                      <button type="button" data-waf-group="agents" aria-pressed="false">
+                        Боты <span id="waf-group-agents"></span>
+                      </button>
+                    </div>
+                    <p class="hint" id="waf-client-note"></p>
+                  </div>
+                  <div class="waf-feed" id="waf-client-feed">
+                    <div class="waf-columns waf-client" aria-hidden="true">
+                      <span id="waf-identity">IP</span>
+                      <span>Запросы</span>
+                      <span>Отказы</span>
+                      <span>Последний запрос</span>
+                      <span>Действия</span>
+                    </div>
+                    <div id="waf-visitors"></div>
+                  </div>
+                </div>
+                <section id="waf-ban-list" class="waf-data pref-panel" aria-labelledby="waf-ban-title">
+                  <div class="waf-toolbar">
+                    <h2 id="waf-ban-title" tabindex="-1">Временные блокировки</h2>
+                    <button id="waf-back-clients" class="btn small-btn ghost" type="button" title="К клиентам">
+                      <span>К клиентам</span>
+                      <svg aria-hidden="true"><use href="#ic-chevron" /></svg>
+                    </button>
+                  </div>
+                  <div id="waf-bans"></div>
+                  <div class="waf-block" id="waf-block">
+                    <label class="field">
+                      <span>Удалённый IP</span>
+                      <input type="text" id="waf-ban-ip" maxlength="45" placeholder="192.168.1.25" spellcheck="false" autocomplete="off" />
+                    </label>
+                    <div class="field">
+                      <label id="waf-duration-label" for="waf-ban-duration">Срок</label>
+                      <select id="waf-ban-duration" aria-labelledby="waf-duration-label">
+                        <option value="5">5 минут</option>
+                        <option value="15" selected>15 минут</option>
+                        <option value="60">1 час</option>
+                        <option value="1440">1 день</option>
+                      </select>
+                    </div>
+                    <button type="button" class="btn danger-btn" id="waf-ban">Заблокировать</button>
+                  </div>
+                  <p class="hint">Временные блокировки снимаются по таймеру или при перезапуске сервера. Постоянные правила задаются в разделе «Доступ».</p>
+                </section>
+              </section>
+
+              <section id="waf-access" class="waf-pane" aria-label="Правила доступа" hidden>
+                <fieldset class="pref-panel" aria-labelledby="waf-access-title">
+                  <h2 id="waf-access-title">Доступ к серверу</h2>
+                  <p class="hint">По одному IP, диапазону или подсети на строку. Запрет имеет приоритет. Пустой список разрешений пропускает все адреса, кроме запрещённых.</p>
+                  <div class="field-grid two">
+                    <label class="field">
+                      <span>Разрешённые IP</span>
+                      <textarea name="whitelist" rows="4" spellcheck="false" placeholder="127.0.0.1&#10;192.168.1.0/24"></textarea>
+                    </label>
+                    <label class="field">
+                      <span>Запрещённые IP</span>
+                      <textarea name="blacklist" rows="4" spellcheck="false" placeholder="192.168.1.10-192.168.1.20"></textarea>
+                    </label>
+                  </div>
+                  <div class="field-grid two">
+                    <label class="field">
+                      <span>Запрещённые домены</span>
+                      <textarea name="referers" rows="4" spellcheck="false" placeholder="example.org"></textarea>
+                      <small class="hint">Учитываются поддомены и заголовки Origin, Referer и X-Lampa-Origin. Этот список дополняет встроенные правила.</small>
+                    </label>
+                    <label class="field">
+                      <span>Дополнительные веб-плееры</span>
+                      <textarea name="player_origins" rows="4" spellcheck="false" placeholder="https://player.example.org"></textarea>
+                      <small class="hint">В режиме --lan укажите адреса доверенных сайтов по одному на строку, со схемой и портом, без пути. Им станут доступны раздачи и управление воспроизведением. Запрещённые домены сохраняют приоритет.</small>
+                    </label>
+                  </div>
+                  <details class="waf-list">
+                    <summary>Встроенные запреты <span id="waf-builtin-count"></span></summary>
+                    <p class="hint">Эти домены и поддомены всегда заблокированы. Изменить их через панель нельзя.</p>
+                    <ul id="waf-builtin-list"></ul>
+                  </details>
+                  <p class="hint" id="waf-warnings" role="status" hidden></p>
+                </fieldset>
+                <fieldset class="pref-panel" aria-labelledby="waf-https-title">
+                  <h2 id="waf-https-title">HTTPS</h2>
+                  <p class="hint" id="ssl-info"></p>
+                  <a class="btn" href="/ssl/cert" id="ssl-download" download hidden>Скачать открытый сертификат</a>
+                </fieldset>
+              </section>
+
+              <section id="waf-protection" class="waf-pane" aria-label="Настройки защиты" hidden>
+                <fieldset class="pref-panel" aria-labelledby="waf-limits-title">
+                  <h2 id="waf-limits-title">Журнал и лимиты</h2>
+                  <div class="field-grid two">
+                    <div class="field">
+                      <label id="waf-mode-label" for="waf-mode">Записывать в журнал</label>
+                      <select id="waf-mode" aria-labelledby="waf-mode-label" data-policy="journal">
+                        <option value="all">Все запросы</option>
+                        <option value="security">Запреты, боты и ошибки</option>
+                        <option value="off">Отключить и очистить</option>
+                      </select>
+                      <small class="hint">В памяти хранятся до 2048 записей за сутки. При смене режима сервер удаляет записи, которые больше не подходят.</small>
+                    </div>
+                    <label class="field">
+                      <span>Запросов в секунду с IP</span>
+                      <input type="number" min="0" max="1000" required data-policy="rate_limit" />
+                      <small class="hint">0 отключает лимит. При превышении сервер вернёт 429. Плеер может продолжать читать поток и сегменты HLS.</small>
+                    </label>
+                    <label class="field">
+                      <span>Ошибок пароля за минуту</span>
+                      <input type="number" min="0" max="100" required data-policy="auth_threshold" />
+                      <small class="hint">Учитываются попытки с неверными данными при включённой авторизации. 0 отключает автоблокировку.</small>
+                    </label>
+                    <label class="field">
+                      <span>Автоблокировка, минут</span>
+                      <input type="number" min="1" max="1440" required data-policy="ban_minutes" />
+                      <small class="hint">От 1 минуты до суток за ошибки входа или срабатывания ловушек. Адреса 127.0.0.1 и ::1 не блокируются автоматически.</small>
+                    </label>
+                  </div>
+                  <p class="hint">Сервер видит IP сетевого соединения. Если установлен обратный прокси, у его клиентов может быть общий IP.</p>
+                </fieldset>
+
+                <fieldset class="pref-panel" aria-labelledby="waf-traps-title">
+                  <h2 id="waf-traps-title">Ловушки</h2>
+                  <label class="pref-toggle">
+                    <span>Отслеживать служебные пути
+                      <small>Ловушка отвечает кодом 404. При включённом журнале запрос появится в нём. Рабочие маршруты сервера имеют приоритет.</small>
+                    </span>
+                    <input type="checkbox" role="switch" data-policy="traps" />
+                  </label>
+                  <div class="field-grid two" id="waf-trap-fields">
+                    <label class="field">
+                      <span>Срабатываний за минуту</span>
+                      <input type="number" min="0" max="100" required data-policy="trap_threshold" />
+                      <small class="hint">При достижении порога IP будет заблокирован. Для наблюдения без блокировки укажите 0.</small>
+                    </label>
+                    <label class="field">
+                      <span>Дополнительные пути</span>
+                      <textarea rows="3" maxlength="7800" spellcheck="false" data-policy="extra_traps" placeholder="/private-backup"></textarea>
+                      <small class="hint">До 64 путей по одному на строку. Учитываются вложенные пути.</small>
+                    </label>
+                  </div>
+                  <details class="waf-list">
+                    <summary>Встроенные ловушки</summary>
+                    <ul id="waf-trap-list"></ul>
+                  </details>
+                </fieldset>
+
+                <fieldset class="pref-panel" aria-labelledby="waf-agents-title">
+                  <h2 id="waf-agents-title">Боты и приложения</h2>
+                  <label class="pref-toggle">
+                    <span>Запросить отказ от индексации
+                      <small>Публиковать запрет в robots.txt и заголовке X-Robots-Tag. Робот может его проигнорировать.</small>
+                    </span>
+                    <input type="checkbox" role="switch" data-policy="robots_disallow" />
+                  </label>
+                  <p class="hint">Включите блокировку нужных категорий. Определение по User-Agent приблизительное. Библиотеки HTTP используются и в плеерах.</p>
+                  <div id="waf-categories" class="field-grid two"></div>
+                  <div class="field-grid two">
+                    <label class="field">
+                      <span>Блокировать по User-Agent</span>
+                      <textarea rows="3" maxlength="2600" spellcheck="false" data-policy="deny_agents" placeholder="ExampleCrawler"></textarea>
+                      <small class="hint">Совпадение по части строки без учёта регистра. До 32 правил по 2–80 символов ASCII.</small>
+                    </label>
+                    <label class="field">
+                      <span>Исключения из категорий</span>
+                      <textarea rows="3" maxlength="2600" spellcheck="false" data-policy="allow_agents" placeholder="MyMonitor"></textarea>
+                      <small class="hint">По одному имени User-Agent на строку. Явные запреты, правила IP и доменов сохраняют приоритет.</small>
+                    </label>
+                  </div>
+                </fieldset>
+              </section>
+            </form>
+
+            <template id="settings-actions">
+              <footer class="settings-footer">
+                <button type="button" class="btn ghost defaults">По умолчанию</button>
+                <span class="hint" role="status"></span>
+                <div class="actions">
+                  <button type="button" class="btn cancel" disabled>Отменить</button>
+                  <button type="submit" class="btn primary" disabled>Сохранить</button>
+                </div>
+              </footer>
+            </template>
+
+            <form
+              id="gst-settings"
+              class="settings-form"
+              role="tabpanel"
+              aria-labelledby="tab-gst"
+              hidden
+            >
+              <fieldset class="pref-panel" aria-labelledby="gst-video-title">
+                <h2 id="gst-video-title">Видео <span id="gst-version" class="hint"></span></h2>
+                <div class="gst-preview">
+                  <div>
+                    <strong id="gst-mode"></strong>
+                    <p id="gst-mode-note" class="hint" aria-live="polite"></p>
+                  </div>
+                  <button type="button" class="btn" id="gst-original">Оставить исходное 4K HDR</button>
+                </div>
+                <p class="field-caption" id="gst-codec-title">Перекодировать в H.264</p>
+                <div class="gst-codecs" role="group" aria-labelledby="gst-codec-title">
+                  <label class="pref-toggle">
+                    <input name="TranscodeH264" type="checkbox" role="switch" />
+                    <span>H.264 / AVC</span>
+                  </label>
+                  <label class="pref-toggle">
+                    <input name="TranscodeH265" type="checkbox" role="switch" />
+                    <span>H.265 / HEVC</span>
+                  </label>
+                  <label class="pref-toggle">
+                    <input name="TranscodeAV1" type="checkbox" role="switch" />
+                    <span>AV1</span>
+                  </label>
+                  <label class="pref-toggle">
+                    <input name="TranscodeVP9" type="checkbox" role="switch" />
+                    <span>VP9</span>
+                  </label>
+                  <label class="pref-toggle">
+                    <input name="TranscodeVP8" type="checkbox" role="switch" />
+                    <span>VP8</span>
+                  </label>
+                  <label class="pref-toggle">
+                    <input name="TranscodeAVI" type="checkbox" role="switch" />
+                    <span>Видео в AVI</span>
+                  </label>
+                </div>
+                <p class="hint" id="gst-codec-note"></p>
+                <label class="pref-toggle">
+                  <input name="HDRToSDR" type="checkbox" role="switch" />
+                  <span>
+                    Преобразовывать HDR в SDR
+                    <small>Для обычного экрана. Сервер адаптирует яркость и цвета PQ и HLG и заново кодирует видео.</small>
+                  </span>
+                </label>
+                <div class="field-grid two">
+                  <div class="range-control">
+                    <label for="num-VideoBitrate">Битрейт H.264</label>
+                    <input
+                      type="range"
+                      data-for="VideoBitrate"
+                      min="100"
+                      max="30000"
+                      step="100"
+                      aria-label="Битрейт H.264"
+                    />
+                    <div class="value-field">
+                      <input
+                        id="num-VideoBitrate"
+                        name="VideoBitrate"
+                        type="number"
+                        inputmode="numeric"
+                        min="100"
+                        max="30000"
+                        required
+                      />
+                      <span>кбит/с</span>
+                    </div>
+                  </div>
+                  <label class="field">
+                    <span>Максимум при перекодировании в H.264</span>
+                    <select name="MaxVideoHeight">
+                      <option value="720">HD · 1280 × 720</option>
+                      <option value="1080">Full HD · 1920 × 1080</option>
+                      <option value="2160">4K UHD · 3840 × 2160</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="hint">
+                  При передаче оригинала эти ограничения не действуют.
+                  При перекодировании сервер сохраняет пропорции и не увеличивает видео.
+                </p>
+              </fieldset>
+
+              <fieldset class="pref-panel" aria-labelledby="gst-audio-title">
+                <h2 id="gst-audio-title">Звук AAC</h2>
+                <div class="audio-grid">
+                  <div class="range-control">
+                    <label for="num-AACBitrateKbps">Битрейт AAC</label>
+                    <input
+                      type="range"
+                      data-for="AACBitrateKbps"
+                      min="32"
+                      max="384"
+                      step="8"
+                      aria-label="Битрейт AAC"
+                    />
+                    <div class="value-field">
+                      <input
+                        id="num-AACBitrateKbps"
+                        name="AACBitrateKbps"
+                        type="number"
+                        inputmode="numeric"
+                        min="32"
+                        max="384"
+                        required
+                      />
+                      <span>кбит/с</span>
+                    </div>
+                  </div>
+                  <label class="field">
+                    <span>Каналы</span>
+                    <select name="AACChannels">
+                      <option value="0">Как в исходной дорожке</option>
+                      <option value="1">1 · Моно</option>
+                      <option value="2">2 · Стерео</option>
+                      <option value="3">3 · 3.0</option>
+                      <option value="4">4 · Квадро</option>
+                      <option value="5">5 · 5.0</option>
+                      <option value="6">6 · 5.1</option>
+                      <option value="7">7 · 6.1</option>
+                      <option value="8">8 · 7.1</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Частота, Гц</span>
+                    <input name="AACSamplerate" type="number" min="0" max="192000" list="gst-rates" required />
+                    <datalist id="gst-rates">
+                      <option value="0">Как в исходной дорожке</option>
+                      <option value="32000"></option>
+                      <option value="44100"></option>
+                      <option value="48000"></option>
+                      <option value="96000"></option>
+                    </datalist>
+                  </label>
+                </div>
+                <p class="hint">
+                  При частоте 0 сервер подбирает ближайшую доступную к исходной.
+                  Для трёх и более каналов битрейт удваивается. Совместимый AAC передаётся без конвертации.
+                </p>
+              </fieldset>
+
+              <fieldset class="pref-panel" data-pro aria-labelledby="gst-tasks-title">
+                <h2 id="gst-tasks-title">Задачи и сегменты</h2>
+                <div class="field-grid two">
+                  <div class="field">
+                    <label for="num-MaxTasks">Максимум задач GST</label>
+                    <div class="value-field stepper">
+                      <input
+                        id="num-MaxTasks"
+                        name="MaxTasks"
+                        type="number"
+                        inputmode="numeric"
+                        min="0"
+                        max="8"
+                        required
+                      />
+                    </div>
+                    <small class="hint">
+                      При значении 0 действует общий предел в 8 задач.
+                      Первым закроется сеанс, к которому дольше всего не обращались.
+                    </small>
+                  </div>
+                  <div class="field">
+                    <label for="num-InactiveMinutes">Тайм-аут неактивности, мин</label>
+                    <div class="value-field stepper">
+                      <input
+                        id="num-InactiveMinutes"
+                        name="InactiveMinutes"
+                        type="number"
+                        inputmode="numeric"
+                        min="1"
+                        max="60"
+                        required
+                      />
+                    </div>
+                    <small class="hint">Через это время без запросов сервер освободит сеанс HLS.</small>
+                  </div>
+                  <div class="field">
+                    <label for="num-SegmentSeconds">Длительность сегмента, с</label>
+                    <div class="value-field stepper">
+                      <input
+                        id="num-SegmentSeconds"
+                        name="SegmentSeconds"
+                        type="number"
+                        inputmode="numeric"
+                        min="1"
+                        max="10"
+                        required
+                      />
+                    </div>
+                    <small class="hint">
+                      При передаче оригинала границы зависят от ключевых кадров.
+                      Для 4K сегменты могут быть короче.
+                    </small>
+                  </div>
+                  <div class="field">
+                    <label for="num-SegmentDiff">Допуск выравнивания, с</label>
+                    <div class="value-field stepper">
+                      <input
+                        id="num-SegmentDiff"
+                        name="SegmentDiff"
+                        type="number"
+                        inputmode="numeric"
+                        min="0"
+                        max="120"
+                        required
+                      />
+                    </div>
+                    <small class="hint">
+                      Допустимое отклонение при выравнивании по ключевым кадрам.
+                      0 отключает коррекцию.
+                    </small>
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="pref-panel" aria-labelledby="gst-acceleration-title">
+                <h2 id="gst-acceleration-title">Субтитры и ускорение</h2>
+                <div class="acceleration-grid">
+                  <label class="pref-toggle">
+                    <input name="Subtitles" type="checkbox" role="switch" />
+                    <span>Передавать текстовые субтитры в формате WebVTT</span>
+                  </label>
+                  <label class="pref-toggle">
+                    <input name="UseGPU" type="checkbox" role="switch" />
+                    <span>Использовать GPU при наличии</span>
+                  </label>
+                  <label class="pref-toggle">
+                    <input name="HardwareAcceleration" type="checkbox" role="switch" />
+                    <span>Аппаратный кодировщик H.264</span>
+                  </label>
+                  <label class="pref-toggle">
+                    <input name="HardwareDecoding" type="checkbox" role="switch" />
+                    <span>Аппаратный декодер H.264 и HEVC</span>
+                  </label>
+                  <label class="pref-toggle">
+                    <input name="GPUToneMapping" type="checkbox" role="switch" />
+                    <span>Преобразовывать HDR в SDR на GPU</span>
+                  </label>
+                  <label class="pref-toggle">
+                    <input name="X264Ultrafast" type="checkbox" role="switch" />
+                    <span>Использовать x264 ultrafast</span>
+                  </label>
+                </div>
+                <p id="gst-acceleration" class="hint"></p>
+                <p class="hint">
+                  Аппаратный декодер может потребовать больше памяти.
+                  Режим ultrafast снижает нагрузку на процессор, но при том же битрейте теряется детализация.
+                </p>
+              </fieldset>
+
+              <fieldset class="pref-panel" data-pro aria-labelledby="gst-module-title">
+                <h2 id="gst-module-title">Источник и модуль</h2>
+                <label class="field">
+                  <span>Источник для GStreamer</span>
+                  <select name="Source">
+                    <option value="stream">stream · Открывать по хешу</option>
+                    <option value="play">play · Только из библиотеки</option>
+                  </select>
+                </label>
+                <p class="hint">
+                  В режиме stream сервер может открыть раздачу по её хешу без сохранения.
+                  В режиме play сначала добавьте раздачу в CrabServer.
+                </p>
+                <details class="gst-runtime">
+                  <summary>Проверка GStreamer</summary>
+                  <p class="hint" id="gst-runtime-status"></p>
+                  <p class="hint" id="gst-runtime-path"></p>
+                </details>
+              </fieldset>
+            </form>
+          </section>
+
+          <section id="view-about" aria-label="О сервере" hidden>
+            <div class="about-grid">
+              <div class="panel about-identity">
+                <div class="about-brand-row">
+                  <span class="brand-mark large-mark">
+                    <img src="/logo.png" alt="CrabServer" width="52" height="35" />
+                  </span>
+                  <div>
+                    <h2 id="about-name">CrabServer</h2>
+                    <p id="about-sub" class="hint"></p>
+                  </div>
+                  <span id="about-state" class="status-pill">Подключение</span>
+                </div>
+                <div class="endpoint-box">
+                  <span class="field-caption">Адрес для приложений и плееров</span>
+                  <div class="endpoint-row">
+                    <code id="address" class="endpoint-url"></code>
+                    <button
+                      id="copy-address"
+                      type="button"
+                      class="btn icon-btn"
+                      title="Скопировать адрес"
+                      aria-label="Скопировать адрес"
+                    >
+                      <svg aria-hidden="true"><use href="#ic-copy" /></svg>
+                    </button>
+                  </div>
+                  <p id="guide" class="hint"></p>
+                </div>
+              </div>
+
+              <div class="panel about-resources">
+                <h3>Ресурсы и библиотека</h3>
+                <dl class="kv-list">
+                  <div>
+                    <dt>Режим кэша</dt>
+                    <dd id="about-cache-mode"></dd>
+                  </div>
+                  <div>
+                    <dt>Заполнено кэша</dt>
+                    <dd id="about-cache-used"></dd>
+                  </div>
+                  <div>
+                    <dt>Зарезервировано RAM</dt>
+                    <dd id="about-reserved"></dd>
+                  </div>
+                  <div>
+                    <dt>Раздач в библиотеке</dt>
+                    <dd id="about-torrents"></dd>
+                  </div>
+                  <div>
+                    <dt>Активных раздач</dt>
+                    <dd id="about-active"></dd>
+                  </div>
+                  <div>
+                    <dt>Общий объём</dt>
+                    <dd id="about-size"></dd>
+                  </div>
+                </dl>
+                <progress id="about-memory" max="100" value="0" aria-label="Использование кэша"></progress>
+              </div>
+
+              <div class="panel about-caps-panel">
+                <h3>Модули и возможности</h3>
+                <div id="about-caps" class="caps-grid"></div>
+              </div>
+
+              <div class="panel about-links-panel">
+                <h3>Ссылки и диагностика</h3>
+                <div class="links-list">
+                  <a class="link-row" href="/swagger/" target="_blank" rel="noreferrer">
+                    <span>Справочник API</span>
+                    <code>/swagger/</code>
+                  </a>
+                  <a class="link-row" href="/playlistall/all.m3u" target="_blank" rel="noreferrer">
+                    <span>Общий плейлист M3U</span>
+                    <code>/playlistall/all.m3u</code>
+                  </a>
+                  <a class="link-row" href="/magnets" target="_blank" rel="noreferrer">
+                    <span>Список сохранённых magnet-ссылок</span>
+                    <code>/magnets</code>
+                  </a>
+                  <a class="link-row" href="/stat" target="_blank" rel="noreferrer">
+                    <span>Текстовая статистика раздач</span>
+                    <code>/stat</code>
+                  </a>
+                  <a id="about-dav" class="link-row" href="/dav/" target="_blank" rel="noreferrer" hidden>
+                    <span>Каталог WebDAV</span>
+                    <code>/dav/</code>
+                  </a>
+                  <a id="about-dlna" class="link-row" href="/dlna/device.xml" target="_blank" rel="noreferrer" hidden>
+                    <span>Описание DLNA-устройства</span>
+                    <code>/dlna/device.xml</code>
+                  </a>
+                </div>
+              </div>
+
+              <div id="about-control" class="panel about-control">
+                <h3>Управление сервером</h3>
+                <p id="about-control-note" class="hint">
+                  Выключение сервера останавливает активные раздачи и потоки, но оставляет веб-панель открытой для
+                  повторного включения. Завершение процесса полностью закрывает CrabServer.
+                </p>
+                <div class="actions">
+                  <button id="about-power" type="button" class="btn">
+                    <svg aria-hidden="true"><use href="#ic-power" /></svg>
+                    <span id="about-power-label">Выключить сервер</span>
+                  </button>
+                  <button id="about-shutdown" type="button" class="btn danger-btn">
+                    <svg aria-hidden="true"><use href="#ic-shutdown" /></svg> Завершить процесс
+                  </button>
+                </div>
+                <p class="legal-note">
+                  CrabServer распространяется по лицензии GNU GPL v3.
+                </p>
+                <p class="legal-note tmdb-credit" lang="en">
+                  <img src="/tmdb.svg" alt="TMDB" width="93" height="12" />
+                  This product uses the TMDB API but is not endorsed or certified by TMDB.
+                </p>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <dialog id="confirm-dialog" class="dialog">
+      <form method="dialog" class="dialog-box">
+        <h3 id="confirm-title">Подтверждение</h3>
+        <p id="confirm-body"></p>
+        <div class="actions dialog-actions">
+          <button id="confirm-cancel" type="button" class="btn ghost">Отмена</button>
+          <button id="confirm-ok" type="button" class="btn primary">Подтвердить</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+
+    <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="ic-menu" viewBox="0 0 24 24">
+        <path d="M4 7h16M4 12h16M4 17h16" />
+      </symbol>
+      <symbol id="ic-close" viewBox="0 0 24 24">
+        <path d="M18 6 6 18M6 6l12 12" />
+      </symbol>
+      <symbol id="ic-plus" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14" />
+      </symbol>
+      <symbol id="ic-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.8-3.8" />
+      </symbol>
+      <symbol id="ic-stop-circle" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <rect x="9" y="9" width="6" height="6" rx="1" />
+      </symbol>
+      <symbol id="ic-trash" viewBox="0 0 24 24">
+        <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" />
+      </symbol>
+      <symbol id="ic-layers" viewBox="0 0 24 24">
+        <path d="m12 3 9 5-9 5-9-5 9-5zM3 13l9 5 9-5M3 17.5l9 4.5 9-4.5" />
+      </symbol>
+      <symbol id="ic-film" viewBox="0 0 24 24">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M7 4v16M17 4v16M3 9h4M17 9h4M3 15h4M17 15h4" />
+      </symbol>
+      <symbol id="ic-tv" viewBox="0 0 24 24">
+        <rect x="3" y="7" width="18" height="13" rx="2" />
+        <path d="m8 3 4 4 4-4" />
+      </symbol>
+      <symbol id="ic-music" viewBox="0 0 24 24">
+        <path d="M9 18V6l11-2v12" />
+        <circle cx="6.5" cy="18" r="2.5" />
+        <circle cx="17.5" cy="16" r="2.5" />
+      </symbol>
+      <symbol id="ic-folder" viewBox="0 0 24 24">
+        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+      </symbol>
+      <symbol id="ic-tag" viewBox="0 0 24 24">
+        <path d="M4 11V5a1 1 0 0 1 1-1h6l9 9-7 7-9-9z" />
+        <circle cx="8.5" cy="8.5" r="1.2" />
+      </symbol>
+      <symbol id="ic-sliders" viewBox="0 0 24 24">
+        <path d="M4 7h4m6 0h6M4 17h10m6 0h0" />
+        <circle cx="11" cy="7" r="2.5" />
+        <circle cx="16.5" cy="17" r="2.5" />
+      </symbol>
+      <symbol id="ic-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 16v-4M12 8h.01" />
+      </symbol>
+      <symbol id="ic-power" viewBox="0 0 24 24">
+        <path d="M12 3v8M6.6 6.6a8 8 0 1 0 10.8 0" />
+      </symbol>
+      <symbol id="ic-shutdown" viewBox="0 0 24 24">
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+      </symbol>
+      <symbol id="ic-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+      </symbol>
+      <symbol id="ic-moon" viewBox="0 0 24 24">
+        <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5z" />
+      </symbol>
+      <symbol id="ic-download" viewBox="0 0 24 24">
+        <path d="M12 4v12m0 0-4-4m4 4 4-4M4 19h16" />
+      </symbol>
+      <symbol id="ic-peers" viewBox="0 0 24 24">
+        <circle cx="9" cy="8" r="3" />
+        <path d="M3 19a6 6 0 0 1 12 0" />
+        <circle cx="17" cy="9" r="2.5" />
+        <path d="M16 19a5 5 0 0 1 5-4" />
+      </symbol>
+      <symbol id="ic-copy" viewBox="0 0 24 24">
+        <rect x="9" y="9" width="11" height="11" rx="2" />
+        <path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2" />
+      </symbol>
+      <symbol id="ic-upload" viewBox="0 0 24 24">
+        <path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M7 9l5-5 5 5M12 4v12" />
+      </symbol>
+      <symbol id="ic-list" viewBox="0 0 24 24">
+        <path d="M4 6h15M4 12h10M4 18h6M16 15l5 3-5 3z" />
+      </symbol>
+      <symbol id="ic-play" viewBox="0 0 24 24">
+        <path d="M6 4v16l13-8z" />
+      </symbol>
+      <symbol id="ic-edit" viewBox="0 0 24 24">
+        <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+      </symbol>
+      <symbol id="ic-back" viewBox="0 0 24 24">
+        <path d="m10 5-7 7 7 7M3 12h17" />
+      </symbol>
+      <symbol id="ic-files" viewBox="0 0 24 24">
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5zM14 3v5h5" />
+      </symbol>
+      <symbol id="ic-check" viewBox="0 0 24 24">
+        <path d="m5 13 4 4L19 7" />
+      </symbol>
+      <symbol id="ic-pause" viewBox="0 0 24 24">
+        <path d="M8 5v14M16 5v14" />
+      </symbol>
+      <symbol id="ic-refresh" viewBox="0 0 24 24">
+        <path d="M20 5v6h-6M4 19v-6h6" />
+        <path d="M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4" />
+      </symbol>
+      <symbol id="ic-chevron" viewBox="0 0 24 24">
+        <path d="m6 9 6 6 6-6" />
+      </symbol>
+    </svg>
+  </body>
+</html>
