@@ -213,6 +213,8 @@ impl App {
             .merge(openapi::routes())
             .route("/", get(web::index))
             .route("/index.html", get(web::index))
+            .route("/docs", get(web::guide))
+            .route("/docs/", get(web::guide))
             .route("/dav", any(dav::handle))
             .route("/dav/", any(dav::handle))
             .route("/dav/{*path}", any(dav::handle))

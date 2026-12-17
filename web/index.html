@@ -105,6 +105,22 @@
               <svg aria-hidden="true"><use href="#ic-sliders" /></svg>
               <span class="nav-label">Настройки</span>
             </a>
+            <a id="nav-docs" class="nav-item" href="/docs/" target="_blank" rel="noreferrer">
+              <svg aria-hidden="true"><use href="#ic-book" /></svg>
+              <span class="nav-label">Документация</span>
+              <svg aria-hidden="true"><use href="#ic-external" /></svg>
+            </a>
+            <a
+              id="nav-repository"
+              class="nav-item"
+              href="https://github.com/Sheinices/CrabServer"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <svg aria-hidden="true"><use href="#ic-repository" /></svg>
+              <span class="nav-label">Библиотека на GitHub</span>
+              <svg aria-hidden="true"><use href="#ic-external" /></svg>
+            </a>
             <a id="nav-about" class="nav-item" href="#about">
               <svg aria-hidden="true"><use href="#ic-info" /></svg>
               <span class="nav-label">О сервере</span>
@@ -231,7 +247,7 @@
               </div>
               <h2 id="empty-title">Библиотека пуста</h2>
               <p id="empty-desc">
-                Добавьте magnet-ссылку или файл .torrent. Можно начать просмотр из Lampa, VoKino и других приложений.
+                Добавьте magnet-ссылку или файл .torrent. Можно начать просмотр в PRISMA, Lampa, VoKino и других приложениях.
               </p>
               <div class="actions empty-actions">
                 <a id="empty-add" class="btn primary" href="#add">
@@ -1885,6 +1901,14 @@
               <div class="panel about-links-panel">
                 <h3>Ссылки и диагностика</h3>
                 <div class="links-list">
+                  <a class="link-row" href="/docs/" target="_blank" rel="noreferrer">
+                    <span>Документация</span>
+                    <code>/docs/</code>
+                  </a>
+                  <a class="link-row" href="https://github.com/Sheinices/CrabServer" target="_blank" rel="noreferrer">
+                    <span>Библиотека CrabServer</span>
+                    <code>GitHub</code>
+                  </a>
                   <a class="link-row" href="/swagger/" target="_blank" rel="noreferrer">
                     <span>Справочник API</span>
                     <code>/swagger/</code>
@@ -2002,6 +2026,18 @@
         <path d="M4 7h4m6 0h6M4 17h10m6 0h0" />
         <circle cx="11" cy="7" r="2.5" />
         <circle cx="16.5" cy="17" r="2.5" />
+      </symbol>
+      <symbol id="ic-book" viewBox="0 0 24 24">
+        <path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14" />
+      </symbol>
+      <symbol id="ic-repository" viewBox="0 0 24 24">
+        <path d="M6 8v8M18 8v1a3 3 0 0 1-3 3H9a3 3 0 0 0-3 3" />
+        <circle cx="6" cy="5" r="3" />
+        <circle cx="18" cy="5" r="3" />
+        <circle cx="6" cy="19" r="3" />
+      </symbol>
+      <symbol id="ic-external" viewBox="0 0 24 24">
+        <path d="M14 4h6v6M20 4 10 14M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" />
       </symbol>
       <symbol id="ic-info" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="9" />

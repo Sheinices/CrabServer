@@ -147,3 +147,5 @@ mod tls;
 
 #[path = "http/waf.rs"]
 mod waf;
+#[path = "http/web.rs"]
+mod web;

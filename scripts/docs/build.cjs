@@ -1,13 +1,14 @@
 // Render the public Markdown guides as a single offline file. See docs/rust.md.
 'use strict'
 
+const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 
 const root = path.resolve(__dirname, '../..')
 const output = path.join(root, 'dist', 'CrabServer-Guide.html')
-const read = file => fs.readFileSync(path.resolve(root, file), 'utf8')
+const read = file => fs.readFileSync(path.resolve(root, file), 'utf8').replace(/\r\n?/g, '\n')
 const tool = name => require.resolve(name, { paths: [path.join(root, 'target/docs-tools'), __dirname] })
 
 const groups = {
@@ -60,6 +61,12 @@ function renderPage(page, md, Slugger, ids, links) {
   }
   const tokens = md.parse(source, {})
   for (const [i, token] of tokens.entries()) {
+    // Markdown table alignment is emitted as inline CSS by default. Keep it
+    // in the reader stylesheet so the page needs no inline style permission.
+    if (token.type === 'th_open' || token.type === 'td_open') {
+      const align = /^text-align:(left|center|right)$/.exec(token.attrGet('style'))
+      if (align) token.attrs[token.attrIndex('style')] = ['class', 'align-' + align[1]]
+    }
     if (token.type === 'heading_open') {
       const title = tokens[i + 1].children.map(child => child.content).join('')
       const id = page.id + '--' + slugger.slug(title)
@@ -87,6 +94,45 @@ function renderPage(page, md, Slugger, ids, links) {
     }
   }
   return md.renderer.render(tokens, md.options, {})
+}
+
+// The standalone reader has one inline stylesheet and one script. Permit only
+// their exact contents on the server, including the template's whitespace.
+function contentPolicy(html) {
+  function hash(tag) {
+    const blocks = html.split('<' + tag + '>')
+    if (blocks.length !== 2) throw new Error('Expected exactly one ' + tag + ' in the reader')
+    const body = blocks[1].split('</' + tag + '>')[0]
+    return "'sha256-" + createHash('sha256').update(body).digest('base64') + "'"
+  }
+
+  return [
+    "default-src 'none'",
+    'script-src ' + hash('script'),
+    'style-src ' + hash('style'),
+    'img-src data:',
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+    "form-action 'none'",
+  ].join('; ') + '\n'
+}
+
+function updateReader(html) {
+  const files = {
+    'web/guide.html': html,
+    'web/guide.csp': contentPolicy(html),
+  }
+  const check = process.argv.includes('--check')
+  for (const [file, contents] of Object.entries(files)) {
+    const dest = path.join(root, file)
+    if (fs.existsSync(dest) && read(file) === contents) continue
+    if (check) throw new Error(file + ' is stale. Run node scripts/docs/build.cjs')
+    fs.writeFileSync(dest, contents)
+  }
+  if (!check) {
+    fs.mkdirSync(path.dirname(output), { recursive: true })
+    fs.writeFileSync(output, html)
+  }
 }
 
 async function build() {
@@ -129,9 +175,8 @@ async function build() {
     if (!Object.hasOwn(parts, key)) throw new Error('Unknown template field ' + key)
     return parts[key]
   })
-  fs.mkdirSync(path.dirname(output), { recursive: true })
-  fs.writeFileSync(output, html)
-  console.log(`${pages.length} pages, ${links.length} links: ${output}`)
+  updateReader(html)
+  console.log(`${pages.length} pages, ${links.length} links, web/guide.html verified`)
 }
 
 build().catch(error => {

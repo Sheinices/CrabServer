@@ -454,6 +454,19 @@ th:first-child {
   min-width: 9.5rem;
 }
 
+.align-left {
+  text-align: left;
+}
+
+.align-center {
+  text-align: center;
+}
+
+.align-right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 #apple td:first-child {
   width: 42%;
 }

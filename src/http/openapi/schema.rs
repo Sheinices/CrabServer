@@ -34,7 +34,7 @@ pub(super) fn document(app: &App) -> Value {
         "info": {
             "title": "CrabServer",
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "HTTP API CrabServer для Lampa, VoKino и других приложений с поддержкой TorrServer. Доступность методов зависит от настроек сервера и прав клиента. Размеры в байтах, время в секундах. Справочник работает в режиме чтения."
+            "description": "HTTP API CrabServer для PRISMA, Lampa, VoKino и других приложений с поддержкой TorrServer. Доступность методов зависит от настроек сервера и прав клиента. Размеры в байтах, время в секундах. Справочник работает в режиме чтения."
         },
         "servers": [{"url": "/"}],
         "paths": paths

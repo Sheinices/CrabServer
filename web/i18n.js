@@ -19,6 +19,8 @@ const englishStrings = Object.freeze({
   'Без категорий': 'Uncategorized',
   'Управление сервером': 'Server controls',
   'Настройки': 'Settings',
+  'Документация': 'Documentation',
+  'Библиотека на GitHub': 'Library on GitHub',
   'О сервере': 'About',
   'Выключить сервер': 'Pause server',
   'Завершить процесс': 'Shut down',
@@ -49,8 +51,8 @@ const englishStrings = Object.freeze({
   'По названию': 'Title',
   'По размеру': 'Size',
   'Библиотека пуста': 'Your library is empty',
-  'Добавьте magnet-ссылку или файл .torrent. Можно начать просмотр из Lampa, VoKino и других приложений.':
-    'Add a magnet link or a .torrent file. You can also start playback in Lampa, VoKino, or another compatible app.',
+  'Добавьте magnet-ссылку или файл .torrent. Можно начать просмотр в PRISMA, Lampa, VoKino и других приложениях.':
+    'Add a magnet link or a .torrent file. You can also start playback in PRISMA, Lampa, VoKino, or another compatible app.',
   'Сбросить фильтр': 'Clear filter',
   'Добавить по ссылке или хешу': 'Add by link or hash',
   'Magnet-ссылка, infohash или URL .torrent': 'Magnet link, info hash or .torrent URL',
@@ -568,6 +570,7 @@ const englishStrings = Object.freeze({
   'Использование кэша': 'Cache usage',
   'Модули и возможности': 'Features and services',
   'Ссылки и диагностика': 'Links and diagnostics',
+  'Библиотека CrabServer': 'CrabServer library',
   'Справочник API': 'API reference',
   'Общий плейлист M3U': 'Combined M3U playlist',
   'Список сохранённых magnet-ссылок': 'Saved magnet links',
@@ -666,8 +669,8 @@ const englishStrings = Object.freeze({
   'Работает': 'Running',
   'Доступ с этого компьютера. Для телевизора в домашней сети запустите CrabServer с флагом --lan.':
     'Only this computer can connect. Start CrabServer with --lan to connect your TV over the home network.',
-  'В Lampa, VoKino или другом совместимом приложении укажите этот адрес в настройках TorrServer.':
-    'Enter this address in the TorrServer settings of Lampa, VoKino, or another compatible app.',
+  'Укажите этот адрес в настройках TorrServer в PRISMA, Lampa, VoKino или другом совместимом приложении.':
+    'Enter this address in the TorrServer settings of PRISMA, Lampa, VoKino, or another compatible app.',
   ' Доступен GStreamer.': ' GStreamer is available.',
   ' Доступен HLS через FFmpeg.': ' FFmpeg HLS is available.',
   'Временный файл на диске': 'Temporary file on disk',

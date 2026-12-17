@@ -68,7 +68,7 @@ impl Servers {
                 && !addr.ip().is_unspecified()
                 && (!args.force_https || secure)
             {
-                info!("Адрес для Lampa, VoKino и других плееров · {scheme}://{addr}");
+                info!("Адрес для PRISMA, Lampa, VoKino и других плееров · {scheme}://{addr}");
             }
             if addr.ip().is_unspecified() {
                 addr.set_ip(Ipv4Addr::LOCALHOST.into());

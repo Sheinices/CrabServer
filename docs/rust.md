@@ -121,8 +121,13 @@ npm install --prefix target/docs-tools --no-save --no-package-lock --ignore-scri
 node scripts/docs/build.cjs
 ```
 
-Откройте `dist/CrabServer-Guide.html` в браузере. Для выпуска полного комплекта
-после установки тех же зависимостей используйте команду
+Откройте `dist/CrabServer-Guide.html` в браузере. Команда также обновляет
+`web/guide.html` и `web/guide.csp`. Сохраните оба файла в Git вместе с правками
+текста. Rust встраивает их в сервер при сборке, поэтому для просмотра на
+`/docs/` после изменения статей пересоберите CrabServer. Для проверки
+актуальности файлов выполните `node scripts/docs/build.cjs --check`.
+
+Для выпуска полного комплекта с теми же зависимостями выполните
 
 ```sh
 python3 scripts/package-docs.py

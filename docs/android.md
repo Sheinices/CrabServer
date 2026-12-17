@@ -224,25 +224,38 @@ python3 scripts/package-android.py
 
 ## Источник обновлений CrabPlay
 
-Если вы выпускаете собственную сборку **CrabPlay**, подготовьте для неё
-`updates.json`. Нужны исходники отдельного проекта CrabPlay, Python 3.8+,
-JDK и Android SDK Build Tools 36.0.0. Укажите путь к SDK в `ANDROID_HOME`.
+Начиная с версии 1.1.3 CrabPlay проверяет последние 20 [выпусков CrabServer](https://github.com/Sheinices/CrabServer/releases).
+Приложение пропускает черновики и предварительные версии и выбирает
+первый стабильный выпуск с APK CrabPlay и файлом `updates.json`.
 
-1. Увеличьте `versionCode`. В папку `dist` проекта CrabPlay положите подписанные
-   APK одного выпуска с идентификатором `org.crabplay`. Используйте тот же
-   ключ, что и у установленного приложения. Оставьте по одному APK для каждой
-   нужной архитектуры или один универсальный файл.
-2. Из корня **CrabPlay** выполните команду ниже. Замените
-   `https://example.org/crabplay/` адресом каталога, из которого устройства
-   смогут скачать APK.
+Для подготовки выпуска нужны исходники отдельного проекта CrabPlay,
+Python 3.8+, JDK и Android SDK Build Tools 36.0.0. Укажите путь к SDK
+в `ANDROID_HOME`. Увеличьте `versionCode` и укажите версию встроенного
+CrabServer в `app/src/main/assets/crabserver-version.txt`, например `0.2.1`.
+Соберите APK `org.crabplay` и подпишите тем же ключом, что и предыдущую
+публичную сборку. Положите в `dist` по одному APK для каждой нужной
+архитектуры или один универсальный APK.
+
+Из корня **CrabPlay** создайте описание выпуска для GitHub.
+
+```sh
+python3 scripts/update_manifest.py --github --dist dist > dist/updates.json.tmp &&
+    mv dist/updates.json.tmp dist/updates.json
+```
+
+Скрипт выбирает наибольший `versionCode`, сверяет версии приложения и сервера,
+проверяет подписи и записывает имена APK и SHA-256. Опубликуйте `updates.json`
+и указанные в нём APK **в одном публичном стабильном выпуске** CrabServer.
+Сохраните имена файлов. Тег можно выбрать любой.
+
+Для дополнительного HTTPS-источника укажите адрес каталога с APK вместо
+`https://example.org/crabplay/`. В этом режиме скрипт запишет полные ссылки.
 
 ```sh
 python3 scripts/update_manifest.py --base-url https://example.org/crabplay/ > dist/updates.json.tmp &&
     mv dist/updates.json.tmp dist/updates.json
 ```
 
-Скрипт выбирает наибольший `versionCode`, сверяет имена версий и подписи,
-записывает в JSON ссылки и SHA-256 для каждого варианта. Он создаёт файл
-локально. Сначала разместите APK по полученным ссылкам, затем опубликуйте
-`updates.json` на том же HTTPS-сервере. Укажите полный адрес JSON в
-[настройках обновления CrabPlay](crabplay.md#автообновление).
+Сначала разместите APK, затем опубликуйте `updates.json`. Укажите полный
+адрес JSON в [настройках обновления CrabPlay](crabplay.md#автообновление).
+Приложение проверит этот источник параллельно с GitHub.

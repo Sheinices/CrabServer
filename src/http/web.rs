@@ -22,6 +22,18 @@ pub async fn index() -> Response {
     )
 }
 
+pub async fn guide() -> Response {
+    let mut response = asset(
+        "text/html; charset=utf-8",
+        include_bytes!("../../web/guide.html"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(include_str!("../../web/guide.csp").trim_ascii_end()),
+    );
+    response
+}
+
 pub async fn css() -> Response {
     asset(
         "text/css; charset=utf-8",

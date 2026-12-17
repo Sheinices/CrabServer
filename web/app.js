@@ -997,7 +997,7 @@ function drawLibrary() {
     if (!items.length) {
       $('empty-title').textContent = tr('Библиотека пуста')
       $('empty-desc').textContent =
-        tr('Добавьте magnet-ссылку или файл .torrent. Можно начать просмотр из Lampa, VoKino и других приложений.')
+        tr('Добавьте magnet-ссылку или файл .torrent. Можно начать просмотр в PRISMA, Lampa, VoKino и других приложениях.')
       $('empty-add').hidden = Boolean(server && server.read_only)
       $('empty-search').hidden = Boolean(server && server.read_only)
       $('empty-reset').hidden = true
@@ -1512,7 +1512,7 @@ function updateAbout() {
   let guideText =
     local && !lan && !(server.addresses || []).includes('0.0.0.0')
       ? tr('Доступ с этого компьютера. Для телевизора в домашней сети запустите CrabServer с флагом --lan.')
-      : tr('В Lampa, VoKino или другом совместимом приложении укажите этот адрес в настройках TorrServer.')
+      : tr('Укажите этот адрес в настройках TorrServer в PRISMA, Lampa, VoKino или другом совместимом приложении.')
   if (server.gst) guideText += tr(' Доступен GStreamer.')
   else if (server.hls) guideText += tr(' Доступен HLS через FFmpeg.')
   $('guide').textContent = guideText

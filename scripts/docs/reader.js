@@ -148,7 +148,7 @@ function route() {
 }
 
 function normalize(text) {
-  return text.toLowerCase().replaceAll('ё', 'е')
+  return text.toLowerCase().replaceAll('ё', 'е').replaceAll('призма', 'prisma')
     .replaceAll('4к', '4k').replaceAll('андроид', 'android')
     .replace(/\s+/g, ' ').trim()
 }
@@ -235,6 +235,15 @@ function addCodeTools(pre) {
   pre.replaceWith(block)
   block.append(controls, pre)
   pre.tabIndex = 0
+}
+
+// When opened on another device, links to the panel should lead back to the
+// server that provided this guide. Keep the examples and offline file intact.
+if (location.pathname === '/docs/' || location.pathname === '/docs') {
+  for (const link of document.querySelectorAll('article a[href^="http://127.0.0.1:8090/"]')) {
+    const url = new URL(link.href)
+    link.href = url.pathname + url.search + url.hash
+  }
 }
 
 for (const table of document.querySelectorAll('table')) {
