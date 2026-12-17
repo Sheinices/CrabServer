@@ -268,7 +268,12 @@ jobs:
           package-manager-cache: false
 
       - name: Build the standalone handbook and examples
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
+          if [[ -f scripts/version.py ]]; then
+            python3 scripts/version.py --check "$RELEASE_TAG"
+          fi
           npm install --prefix target/docs-tools --no-save --no-package-lock --ignore-scripts \
             markdown-it@14.3.4 github-slugger@2.0.0
           python3 scripts/package-docs.py

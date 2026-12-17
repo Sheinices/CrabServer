@@ -255,7 +255,7 @@ def select_release(media, version, local):
 
     if version:
         match = VERSION.fullmatch(version)
-        require(match, "Укажите версию в формате 0.2.1.")
+        require(match, "Укажите версию в формате X.Y.Z.")
         releases = [json.loads(fetch(f"{API}/tags/v{match[1]}", 8 * 1024 * 1024))]
     else:
         releases = json.loads(fetch(API + "?per_page=20", 8 * 1024 * 1024))
@@ -458,19 +458,26 @@ def create_backup(paths, destination):
     print(f"Резервная копия сохранена в {destination}. Храните её в закрытом месте.")
 
 
-def verify_server(port, auth):
+def verify_server(port, auth, tag=None):
     for _ in range(30):
         conn = http.client.HTTPConnection(LOCAL, port, timeout=2)
         try:
             conn.request("GET", "/echo")
             reply = conn.getresponse()
-            body = reply.read(256)
-            if reply.status == 200 and body.startswith((b"CrabServer ", b"1.2 CrabServer ")):
+            # /echo can have a player-specific prefix. Its header always identifies the build.
+            reported = reply.getheader("X-CrabServer-Version", "")
+            product, _, version = reported.partition(" ")
+            if reply.status == 200 and product == "CrabServer" and VERSION.fullmatch(version):
+                if tag:
+                    require(
+                        version == tag.removeprefix("v"),
+                        f"Ожидался выпуск {tag}, но запущен {reported}.",
+                    )
                 conn.close()
                 conn.request("GET", "/version")
                 status = conn.getresponse().status
                 require(status == (401 if auth else 200), "Проверьте параметры авторизации.")
-                return
+                return reported
         except (OSError, http.client.HTTPException):
             pass
         finally:
@@ -712,7 +719,7 @@ def restore_files(previous):
             atomic_write(path, *state)
 
 
-def apply(service, settings, binaries, env, backup, existing):
+def apply(service, settings, binaries, env, backup, existing, tag=None):
     accounts = service.data / "accs.db"
     binary = service.directory / "CrabServer"
     worker = service.directory / "crabserver-gst"
@@ -754,8 +761,9 @@ def apply(service, settings, binaries, env, backup, existing):
                 atomic_write(accounts, text, owner=service.owner)
             service.configure(binaries, settings)
             service.start()
-            verify_server(settings.port, settings.auth)
+            reported = verify_server(settings.port, settings.auth, tag)
             require(service.running(), "Процесс сервера завершился после запуска.")
+            return reported
         except (Exception, KeyboardInterrupt):
             print("Запуск не завершён. Возвращаю прежние файлы программы и параметры.")
             if service.unit.exists():
@@ -845,9 +853,10 @@ def wizard(backend, version, local):
         if package:
             binaries = Path(tmp)
             download(binaries, *package, local, settings.media)
-        apply(service, settings, binaries, new_env, backup, existing)
+        tag = package[0] if package else None
+        reported = apply(service, settings, binaries, new_env, backup, existing, tag)
 
-    print(f"\nCrabServer отвечает на http://{LOCAL}:{settings.port}/")
+    print(f"\n{reported} отвечает на http://{LOCAL}:{settings.port}/")
     if settings.address == LOCAL:
         print(f"Туннель с вашего ПК: ssh -N -L 127.0.0.1:18090:127.0.0.1:{settings.port} user@server")
         print("После подключения откройте http://127.0.0.1:18090/ на своём компьютере.")
@@ -860,7 +869,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=["systemd", "docker"], help="Способ установки")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--version", help="Версия из GitHub Releases, например 0.2.1")
+    source.add_argument("--version", metavar="X.Y.Z", help="Конкретная версия из GitHub Releases")
     source.add_argument("--local", type=Path, help="Папка с архивом Linux и файлом .sha256")
     args = parser.parse_args()
     require(sys.platform == "linux", "Запустите установщик на Linux.")

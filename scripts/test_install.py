@@ -78,6 +78,24 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaises(install.InstallError):
                 install.asset_name()
 
+    @patch("http.client.HTTPConnection")
+    def test_server_version_comes_from_header_not_player_specific_body(self, connection):
+        echo = Mock(status=200)
+        echo.getheader.return_value = "CrabServer 9.18.304"
+        echo.read.side_effect = AssertionError("The player response is not a version API")
+        connection.return_value.getresponse.side_effect = [echo, Mock(status=401)]
+        reported = install.verify_server(8090, True, "v9.18.304")
+        self.assertEqual(reported, "CrabServer 9.18.304")
+        echo.getheader.assert_called_once_with("X-CrabServer-Version", "")
+
+    @patch("http.client.HTTPConnection")
+    def test_wrong_version_after_update_is_not_success(self, connection):
+        echo = Mock(status=200)
+        echo.getheader.return_value = "CrabServer 9.18.304"
+        connection.return_value.getresponse.return_value = echo
+        with self.assertRaisesRegex(install.InstallError, "v9.18.305"):
+            install.verify_server(8090, False, "v9.18.305")
+
     @patch("platform.machine", return_value="aarch64")
     def test_release_selection_and_verified_download(self, machine):
         archive = make_archive(self.downloads, [("./CrabServer", b"test")])
