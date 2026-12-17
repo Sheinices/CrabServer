@@ -2,9 +2,9 @@
 
 [Все руководства](README.md) · [Пример Kotlin](#запуск-из-kotlin) · [Своя сборка](#сборка-из-исходников)
 
-**Для просмотра фильмов установите [CrabPlay](crabplay.md).** Это готовое
-приложение с сервером и автообновлением. Ниже описано, как включить
-тот же сервер в своё приложение Android или Android TV.
+**Для просмотра фильмов установите [CrabPlay](crabplay.md).** Это готовый
+клиент с отдельно устанавливаемым сервером и автообновлением. Ниже описано,
+как включить тот же сервер в своё приложение Android или Android TV.
 
 ## Подключение AAR
 
@@ -224,38 +224,75 @@ python3 scripts/package-android.py
 
 ## Источник обновлений CrabPlay
 
-Начиная с версии 1.1.3 CrabPlay проверяет последние 20 [выпусков CrabServer](https://github.com/Sheinices/CrabServer/releases).
-Приложение пропускает черновики и предварительные версии и выбирает
-первый стабильный выпуск с APK CrabPlay и файлом `updates.json`.
+С версии 1.1.4 клиент обновляется из [релизов CrabPlay](https://github.com/Sheinices/CrabPlay/releases),
+а сервер и ffprobe — из [релизов CrabServer](https://github.com/Sheinices/CrabServer/releases).
+У каждого репозитория свой `updates.json`. Черновики и предварительные
+версии пропускаются. Для перехода с 1.1.3 установите APK клиента вручную
+поверх предыдущей версии с той же подписью. Автообновление 1.1.3 проверяет
+прежний репозиторий и не увидит выпуск в CrabPlay.
 
-Для подготовки выпуска нужны исходники отдельного проекта CrabPlay,
-Python 3.8+, JDK и Android SDK Build Tools 36.0.0. Укажите путь к SDK
-в `ANDROID_HOME`. Увеличьте `versionCode` и укажите версию встроенного
-CrabServer в `app/src/main/assets/crabserver-version.txt`, например `0.2.1`.
-Соберите APK `org.crabplay` и подпишите тем же ключом, что и предыдущую
-публичную сборку. Положите в `dist` по одному APK для каждой нужной
-архитектуры или один универсальный APK.
+| Проект Gradle | Пакет Android | `versionCode` | Файл для публикации |
+| --- | --- | --- | --- |
+| `:app` | `org.crabplay` | 6 | `CrabPlay-1.1.4-universal.apk` |
+| `:serverkit` | `org.crabplay.serverkit` | 1 | `CrabServer-0.2.1-<abi>.apk` |
+| `:probe` | `org.crabplay.ffprobe` | 1 | `ffprobe-9.1-<abi>.apk` |
 
-Из корня **CrabPlay** создайте описание выпуска для GitHub.
+Для сборки нужны исходники отдельного проекта **CrabPlay**, Python 3.8+,
+JDK 17, Android SDK Platform 36 и Build Tools 36.0.0. Укажите путь к SDK
+в `ANDROID_HOME`. В `app/libs/` положите `CrabServerKit.aar` для `:serverkit`
+и извлечённый из него `libs/rustls-platform-verifier-0.2.0.jar` для клиента.
+Модуль `:probe` берёт `libffprobe.so` из `app/src/main/jniLibs/<abi>/`.
+
+Из корня CrabPlay выполните
 
 ```sh
-python3 scripts/update_manifest.py --github --dist dist > dist/updates.json.tmp &&
+unzip -jo app/libs/CrabServerKit.aar libs/rustls-platform-verifier-0.2.0.jar -d app/libs
+./gradlew :app:assembleRelease :serverkit:assembleRelease :probe:assembleRelease
+```
+
+Возьмите APK из `build/outputs/apk/release/` каждого проекта. Подпишите все
+одним постоянным ключом предыдущего публичного выпуска клиента. Вместо
+`<abi>` подставьте `arm64-v8a`, `armeabi-v7a` или `x86_64`. Положите
+универсальный APK клиента в `dist/CrabPlay`, а три APK сервера и три APK
+ffprobe — в `dist/CrabServer`. Создайте отдельное описание для каждого выпуска.
+
+```sh
+python3 scripts/update_manifest.py --github --dist dist/CrabPlay > dist/CrabPlay/updates.json.tmp &&
+    mv dist/CrabPlay/updates.json.tmp dist/CrabPlay/updates.json
+
+python3 scripts/update_manifest.py --github --dist dist/CrabServer > dist/CrabServer/updates.json.tmp &&
+    mv dist/CrabServer/updates.json.tmp dist/CrabServer/updates.json
+```
+
+Скрипт выбирает наибольший `versionCode` каждого пакета, сверяет подписи
+внутри каталога, проверяет ABI и версию API модулей, записывает имена APK
+и SHA-256. В каждом репозитории создайте публичный стабильный выпуск.
+Сохраните имена файлов.
+
+- В [CrabPlay](https://github.com/Sheinices/CrabPlay/releases) загрузите
+  APK клиента и `updates.json` из `dist/CrabPlay`. Поля клиента находятся
+  в корне JSON.
+- В [CrabServer](https://github.com/Sheinices/CrabServer/releases) загрузите
+  APK модулей и `updates.json` из `dist/CrabServer`. Сведения о модулях
+  находятся в объектах `server` и `ffprobe`. В каждом модуле
+  `org.crabplay.MODULE_API` и поле `api` равны `1`.
+
+Для отдельного обновления сервера увеличьте `versionCode` в `serverkit/build.gradle`,
+задайте нужный `versionName` и соберите `:serverkit:assembleRelease`. Положите
+в чистый каталог `dist/CrabServer` три новых подписанных APK сервера, выполните
+вторую команду генерации JSON и опубликуйте файлы в CrabServer. Так же
+можно выпустить только ffprobe.
+
+Дополнительный HTTPS-источник работает только для клиента. Укажите адрес
+каталога с APK клиента вместо `https://example.org/crabplay/`. В этом режиме
+скрипт запишет полные ссылки.
+
+```sh
+python3 scripts/update_manifest.py --base-url https://example.org/crabplay/ --dist dist/CrabPlay > dist/updates.json.tmp &&
     mv dist/updates.json.tmp dist/updates.json
 ```
 
-Скрипт выбирает наибольший `versionCode`, сверяет версии приложения и сервера,
-проверяет подписи и записывает имена APK и SHA-256. Опубликуйте `updates.json`
-и указанные в нём APK **в одном публичном стабильном выпуске** CrabServer.
-Сохраните имена файлов. Тег можно выбрать любой.
-
-Для дополнительного HTTPS-источника укажите адрес каталога с APK вместо
-`https://example.org/crabplay/`. В этом режиме скрипт запишет полные ссылки.
-
-```sh
-python3 scripts/update_manifest.py --base-url https://example.org/crabplay/ > dist/updates.json.tmp &&
-    mv dist/updates.json.tmp dist/updates.json
-```
-
-Сначала разместите APK, затем опубликуйте `updates.json`. Укажите полный
-адрес JSON в [настройках обновления CrabPlay](crabplay.md#автообновление).
-Приложение проверит этот источник параллельно с GitHub.
+Сначала разместите APK клиента, затем опубликуйте `updates.json`. Укажите
+полный HTTPS-адрес в поле **Дополнительный адрес JSON для CrabPlay**
+в [настройках обновления](crabplay.md#автообновление). Источником сервера
+и ffprobe останутся релизы CrabServer.
