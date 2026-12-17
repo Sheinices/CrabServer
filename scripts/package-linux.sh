@@ -2,13 +2,22 @@
 set -eu
 
 cd "$(dirname "$0")/.."
-export COPYFILE_DISABLE=1
 mkdir -p dist
 
 case "${1:-}" in
     ""|--gst) ;;
     *) echo "Usage: $0 [--gst]" >&2; exit 1 ;;
 esac
+
+# Zig compiles the C dependencies, but its linker can reject the Cortex-A53
+# workaround requested by rustc. Prefer Rust's bundled ELF linker for ARM64.
+if [ -z "${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-}" ]; then
+    host_libdir="$(rustc --print target-libdir)"
+    rust_lld="$(dirname "$host_libdir")/bin/rust-lld"
+    if [ -x "$rust_lld" ]; then
+        export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$rust_lld"
+    fi
+fi
 
 python3 scripts/build_release.py zigbuild --locked --release --bin crabserver \
     --target aarch64-unknown-linux-musl \
@@ -35,7 +44,22 @@ for arch in aarch64 x86_64; do
         python3 scripts/stage.py "$binary" "$target" "$staging/$name"
     fi
     archive="CrabServer-linux-$name.tar.gz"
-    tar -czf "$staging/$archive" -C "$staging/$name" .
+    # Keep executable modes without exporting the builder's account or macOS xattrs.
+    python3 - "$staging/$archive" "$staging/$name" <<'PY'
+import sys
+import tarfile
+
+
+def portable_header(entry):
+    entry.uid = entry.gid = 0
+    entry.uname = entry.gname = "root"
+    entry.mtime = int(entry.mtime)
+    return entry
+
+
+with tarfile.open(sys.argv[1], "w:gz") as archive:
+    archive.add(sys.argv[2], arcname=".", filter=portable_header)
+PY
     mv "$staging/$archive" dist/
     (
         cd dist
