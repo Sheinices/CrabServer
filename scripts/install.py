@@ -163,23 +163,50 @@ def is_lan(ip):
     return any(address in network for network in LAN_NETWORKS)
 
 
-def interface_addresses():
+def ip_address_candidates(interfaces):
+    # Some versions of iproute2 leave empty objects for filtered interfaces.
+    for interface in interfaces:
+        if not isinstance(interface, dict):
+            continue
+        addresses = interface.get("addr_info")
+        if not isinstance(addresses, list):
+            continue
+        for address in addresses:
+            if not isinstance(address, dict) or address.get("scope") != "global":
+                continue
+            name = interface.get("ifname") or address.get("label") or ""
+            if not isinstance(name, str) or name.startswith(("docker", "veth", "br-", "virbr")):
+                continue
+            if address.get("tentative") or address.get("deprecated"):
+                continue
+            local = address.get("local")
+            if isinstance(local, str):
+                yield local
+
+
+def network_address_candidates():
     if shutil.which("ip"):
-        raw = command("ip", "-j", "addr", "show", "up", capture=True).stdout
-        candidates = [
-            address["local"]
-            for interface in json.loads(raw)
-            if not interface["ifname"].startswith(("docker", "veth", "br-", "virbr"))
-            for address in interface.get("addr_info", [])
-            if address["scope"] == "global"
-            and not address.get("tentative")
-            and not address.get("deprecated")
-        ]
-    else:
-        candidates = command("hostname", "-I", capture=True).stdout.split()
+        try:
+            raw = command("ip", "-j", "addr", "show", "up", capture=True).stdout
+            interfaces = json.loads(raw)
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            # Older ip implementations may not support JSON output.
+            interfaces = None
+        if isinstance(interfaces, list):
+            return ip_address_candidates(interfaces)
+    try:
+        return command("hostname", "-I", capture=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        return []
+
+
+def interface_addresses():
     result = []
-    for value in candidates:
-        address = ipaddress.ip_address(value)
+    for value in network_address_candidates():
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            continue
         if address.is_loopback or address.is_multicast or address.is_link_local or address.is_unspecified:
             continue
         if not (address.is_global or is_lan(address) or address in SHARED_IPV4):

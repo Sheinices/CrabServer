@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import string
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -212,14 +213,66 @@ class MaintenanceTests(unittest.TestCase):
                     {"scope": "global", "local": "10.1.1.1", "deprecated": True},
                 ],
             },
+            {"addr_info": [{"label": "ens3", "scope": "global", "local": "10.0.0.3"}]},
             {"ifname": "docker0", "addr_info": [{"scope": "global", "local": "172.17.0.1"}]},
             {"ifname": "lo", "addr_info": [{"scope": "host", "local": "127.0.0.1"}]},
         ]
         result = Mock(stdout=json.dumps(interfaces))
         self.stack.enter_context(patch("shutil.which", return_value="/usr/bin/ip"))
         self.stack.enter_context(patch.object(install, "command", return_value=result))
-        expected = ["192.168.10.8", "8.8.8.8", "2001:4860:4860::8888"]
+        expected = ["192.168.10.8", "8.8.8.8", "2001:4860:4860::8888", "10.0.0.3"]
         self.assertEqual(install.interface_addresses(), expected)
+
+    def test_vps_configuration_survives_incomplete_ip_records(self):
+        interfaces = [
+            {},
+            None,
+            {"ifname": "eth1", "addr_info": None},
+            {"addr_info": [{"label": "docker0", "scope": "global", "local": "172.17.0.1"}]},
+            {
+                "ifname": "eth0",
+                "addr_info": [
+                    None,
+                    {"local": "10.0.0.2"},
+                    {"scope": "global"},
+                    {"scope": "global", "local": "invalid"},
+                    {"scope": "global", "local": "8.8.8.8"},
+                ],
+            },
+            {},
+        ]
+        result = Mock(stdout=json.dumps(interfaces))
+        install.LANGUAGE = "ru"
+        settings = install.Settings(port=8091, memory=64, media="gst", auth=True)
+        self.stack.enter_context(patch("shutil.which", return_value="/usr/bin/ip"))
+        self.stack.enter_context(patch.object(install, "command", return_value=result))
+        answers = ["2", "", "", "", "", "", ""]
+        with patch("builtins.input", side_effect=answers):
+            settings.edit({"viewer": "secret"}, docker=False, running=True)
+        self.assertIn("VPS · внешний адрес, HTTPS и пароль", self.output.getvalue())
+        self.assertEqual(settings.endpoint(), "https://8.8.8.8:8091")
+        self.assertEqual(settings.media, "gst")
+        self.assertEqual(settings.memory, 64)
+        self.assertTrue(settings.auth)
+        self.assertIsNone(settings.accounts)
+
+    def test_interface_detection_falls_back_when_ip_json_is_unavailable(self):
+        self.stack.enter_context(patch("shutil.which", return_value="/usr/bin/ip"))
+        for response in (subprocess.CalledProcessError(1, ["ip"]), Mock(stdout="invalid JSON")):
+            with self.subTest(response=response):
+                fallback = Mock(stdout="127.0.0.1 invalid 10.1.2.3 10.1.2.3\n")
+                with patch.object(install, "command", side_effect=[response, fallback]) as run:
+                    self.assertEqual(install.interface_addresses(), ["10.1.2.3"])
+                run.assert_called_with("hostname", "-I", capture=True)
+
+    def test_interface_detection_keeps_local_mode_when_tools_are_missing(self):
+        self.stack.enter_context(patch("shutil.which", return_value=None))
+        self.stack.enter_context(patch.object(install, "command", side_effect=FileNotFoundError))
+        settings = install.Settings()
+        with patch("builtins.input", return_value=""):
+            settings.edit_address(docker=False)
+        self.assertEqual(settings.address, install.LOCAL)
+        self.assertNotIn("VPS", self.output.getvalue())
 
     @patch.object(install, "interface_addresses", return_value=["8.8.8.8"])
     def test_public_interface_requires_an_explicit_choice(self, _interfaces):
