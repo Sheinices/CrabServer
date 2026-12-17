@@ -20,7 +20,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CRABPLAY_COMMIT: 20375eaaa3ce8801fcb3399bab1e2e7f21f90eca # v1.1.4
+  # Pin the source used to build and sign the Android modules independently of client downloads.
+  CRABPLAY_COMMIT: 20375eaaa3ce8801fcb3399bab1e2e7f21f90eca
 
 jobs:
   version:

@@ -1,6 +1,6 @@
 # Команды установки
 
-[Все руководства](README.md) · [Linux](#linux) · [Windows](#windows-x64) · [Mac](#mac-с-apple-silicon) · [Телефон и ТВ](#телефон-и-телевизор)
+[Все руководства](README.md) · [Linux](#linux) · [VPS](#внешний-адрес-vps) · [Обслуживание](#обслуживание-сервера) · [English](#english) · [Windows](#windows-x64) · [Mac](#mac-с-apple-silicon) · [Телефон и ТВ](#телефон-и-телевизор)
 
 ## Linux
 
@@ -20,6 +20,14 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 скачивает [мастер](https://github.com/Sheinices/CrabServer/blob/main/scripts/install.py)
 с GitHub, сверяет его со встроенной суммой SHA-256 и запрашивает права
 через `sudo`, если они нужны. Можно заранее изучить оба файла.
+
+Первый вопрос — **Язык / Language**. Нажмите Enter для русского языка
+или введите **2** для английского. Чтобы пропустить этот вопрос, передайте
+`--lang ru` или `--lang en` после `sh -s --`. Язык мастера не меняет
+настройки веб-панели. Сообщения apt, systemd и Docker зависят от системы.
+
+Для [обслуживания сервера](#обслуживание-сервера) используйте мастер из
+ветки `main` по команде выше. Он работает и с ранее установленным сервером.
 
 ### Запуск из GitHub Releases
 
@@ -42,7 +50,9 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 
 Блок скачивает мастер и проверяет его SHA-256 во временной папке. Для
 проверки содержимого до запуска можно [скачать мастер](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-install.py)
-отдельно. Сам сервер загружается из стабильного выпуска с архивом для вашей
+отдельно. В старом выпуске могут отсутствовать новые команды мастера.
+Проверьте их через `python3 -I CrabServer-install.py --help`.
+Сам сервер загружается из стабильного выпуска с архивом для вашей
 архитектуры и контрольной суммой. Rust для этого не понадобится.
 
 ### Что выбрать в мастере
@@ -52,17 +62,21 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
    [Docker Engine и Compose](https://docs.docker.com/compose/install/).
    Мастер собирает локальный образ с готовой программой.
 2. **Действие.** При первом запуске выберите установку. Для уже установленной
-   службы можно обновить программу, изменить параметры или сделать всё сразу.
-3. **Адрес, порт и кэш.** На VPS оставьте `127.0.0.1` и используйте
-   [туннель SSH](linux.md#3-запустите-и-откройте-панель). Для телевизора
-   выберите адрес домашней сети. По умолчанию порт `8090`, кэш 128 МиБ.
+   службы можно проверить обновления, обновить программу, изменить параметры,
+   выполнить откат или удалить программу. У systemd можно сменить пользователя.
+3. **Адрес, порт и кэш.** Для доступа только с этого компьютера или через
+   [туннель SSH](linux.md#3-запустите-и-откройте-панель) оставьте локальный
+   режим. Для телевизора дома выберите IP домашней сети. Для прямого подключения
+   извне выберите [внешний адрес VPS](#внешний-адрес-vps).
+   По умолчанию порт `8090`, кэш 128 МиБ.
 4. **Видео.** Для плеера с поддержкой исходного формата подойдёт прямой поток.
    Для HLS с выбором звука и передачей исходного 4K выберите
    [GStreamer](gstreamer.md). Для HLS с перекодированием доступен FFmpeg.
    Для GStreamer нужны glibc 2.36+ и GStreamer 1.22+ (Debian 12+, Ubuntu 24.04+
    или образ мастера). Дополнительные пакеты устанавливаются через apt.
 5. **Вход.** Можно создать логин и пароль, изменить существующую запись,
-   добавить пользователя или отключить вход по паролю. При вводе пароль
+   добавить пользователя или отключить вход по паролю в локальном режиме
+   и домашней сети. В режиме VPS пароль обязателен. При вводе пароль
    не отображается. Он хранится открытым текстом в `accs.db`. Ограничьте
    доступ к этому файлу и резервным копиям. В Docker включите пароль для
    доступа к WAF и другим функциям администратора. Для внешнего доступа нужен
@@ -71,12 +85,81 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
    Enter принимает значение в скобках. В последнем вопросе Enter отменяет
    изменения. После проверки мастер покажет адрес панели.
 
-### Как обновить или сменить пароль
+### Внешний адрес VPS
 
-Повторите команду и выберите тот же способ запуска. При обычном обновлении
-сохраняются параметры, пользователи и библиотека. Чтобы сменить пароль,
-выберите **Изменить параметры или пароль без обновления**, затем **Изменить
-логин или пароль**. Для сохранения логина нажмите Enter в поле логина.
+При новой установке выберите **VPS · внешний адрес, HTTPS и пароль** в
+вопросе о подключении. Если служба уже работает только на `127.0.0.1`,
+измените адрес без переустановки. Для systemd выполните на сервере
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang ru --backend systemd --configure
+```
+
+Для контейнера замените `--backend systemd` на `--backend docker`.
+
+1. Выберите **VPS**. Если доступно несколько интерфейсов, выберите IP,
+   назначенный серверу. Мастер поддерживает публичные IPv4 и IPv6.
+2. Подтвердите предложенный внешний IP или введите домен без `https://`,
+   порта и пути. Если у VPS только частный IP, укажите внешний адрес,
+   выданный провайдером. При NAT направьте тот же порт TCP с внешнего
+   адреса на IP сервера.
+3. Выберите порт HTTPS, например `8091`. Остальные параметры можно оставить
+   через Enter. Для сохранения логина выберите **Использовать сохранённые
+   учётные записи**. Все эти учётные записи получат доступ, поэтому заранее
+   проверьте пароли.
+4. Подтвердите резервную копию и применение. Мастер запустит сервер
+   только по HTTPS, проверит ответ на выбранном интерфейсе, версию и
+   требование пароля. Затем он покажет адрес, например `https://media.example.org:8091`.
+   Скопируйте свой адрес в браузер или плеер.
+
+Для [веб-плеера на другом сайте](access.md#веб-плееры) может потребоваться
+отдельное разрешение источника. Логин и пароль указывайте в настройках
+клиента отдельно от адреса.
+
+Для первого сертификата нужен `openssl`. Если его нет, установите пакет
+`openssl` на хосте. Перед вводом пароля сравните отпечаток SHA-256
+из терминала с отпечатком сертификата в браузере. Самоподписанный
+сертификат могут отклонить браузеры и телевизоры. Для домена установите
+доверенную цепочку и ключ через **Расширенные → Сертификат HTTPS**.
+Файл `crabserver.pem` содержит закрытый ключ. Не передавайте его плееру.
+[Настройка HTTPS](access.md#https).
+
+**Проверка снаружи.** Мастер не меняет правила сети или DNS. Разрешите
+выбранный порт TCP в сетевом экране VPS и панели провайдера только для
+нужных клиентов. Проверьте адрес с другого подключения, например через
+мобильную сеть. Если при смене домена сохранился старый сертификат, загрузите
+сертификат для нового имени. Чтобы закрыть прямой доступ, повторите
+`--configure`, выберите локальный режим и уберите разрешение порта.
+
+### Обслуживание сервера
+
+Выполняйте команды на сервере. В примерах указана служба `--backend systemd`.
+Для установки через Docker Compose замените этот параметр на `--backend docker`.
+Если установлена одна служба, мастер сам определит её при вызове с действием.
+Если установлены обе, укажите нужную явно. Для работы через меню достаточно
+повторить [первую команду](#linux) и выбрать прежний способ запуска.
+
+#### Проверить обновления
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --backend systemd --check-updates
+```
+
+Мастер сравнит установленную версию с доступным стабильным выпуском
+для вашего процессора. Он не скачивает архив сервера, не меняет настройки
+и не перезапускает службу. Проверка работает и при остановленном сервере.
+Параметр `--lang en` переключает вывод на английский.
+
+#### Обновить сервер или сменить пароль
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --backend systemd --update
+```
+
+Если установлена последняя версия, мастер завершит работу без перезапуска.
+При обновлении сохраняются параметры, пользователи и библиотека. Чтобы сменить
+пароль, замените `--update` на `--configure` и выберите **Изменить логин
+или пароль**. Для сохранения логина нажмите Enter в поле логина.
 
 Обновление прерывает просмотр. Мастер предложит записать копию программы и
 данных в `/var/backups/crabserver`. Проверьте свободное место, если используете
@@ -91,11 +174,68 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 Для службы выполните `systemctl status crabserver --no-pager`. Для контейнера
 используйте `sudo docker compose -f /opt/crabserver-docker/compose.yaml ps`.
 При стандартном порте проверка `curl -fsS http://127.0.0.1:8090/echo`
-выведет имя и версию. Если порт другой, подставьте его в адрес.
+выведет имя и версию в режиме HTTP. На VPS используйте HTTPS-адрес мастера
+с добавлением `/echo` и проверьте сертификат.
 
 У службы и контейнера отдельные библиотеки. Мастер не переносит данные
 между ними и не обновляет [проект Compose из исходников](docker.md).
 Для ручной установки с другими путями смотрите [обновление и резервные копии](administration.md).
+
+#### Откатить до выбранной версии
+
+Выберите более старый стабильный [выпуск CrabServer](https://github.com/Sheinices/CrabServer/releases)
+с архивом Linux и файлом `.sha256` для вашего процессора. В этом примере
+целевая версия — `0.2.1`. Замените её на нужный номер.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --backend systemd --downgrade 0.2.1
+```
+
+Мастер отклонит ту же или более новую версию. После подтверждения он
+проверит архив, остановит сервер, сохранит резервную копию в
+`/var/backups/crabserver` и заменит программу. Для GStreamer мастер выберет
+архив `-gst.tar.gz`, если он опубликован отдельно. При отсутствии модуля
+в архиве операция завершится до замены программы.
+
+Откат меняет программу и её модуль, а данные остаются текущими. Старая
+версия может не поддерживать новый формат базы. Сохраните также копию
+данных, сделанную до обновления. [Как восстановить библиотеку](administration.md#восстановление).
+
+#### Удалить CrabServer
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --backend systemd --uninstall
+```
+
+Подтвердите резервную копию и удаление. Для systemd мастер отключит
+автозапуск и удалит файл службы. Для Docker выполнит `docker compose down`
+и удалит `compose.yaml`. В обоих случаях удаляются исполняемые файлы сервера
+и модуля, а каталоги данных, `accs.db` и параметры запуска из таблицы выше
+сохраняются. Образы Docker, пакеты ОС и пользователь Linux тоже остаются.
+Для возврата установите CrabServer тем же способом и проверьте параметры входа.
+
+#### Сменить пользователя службы systemd
+
+Это пользователь Linux, от которого работает процесс. Замените `crabmedia`
+на имя отдельной учётной записи службы.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --backend systemd --service-user crabmedia
+```
+
+Если пользователя нет, после подтверждения мастер создаст системную запись
+без входа в оболочку. Нельзя использовать root. Указанный пользователь
+получит доступ к `/var/lib/crabserver`, включая пароли в `accs.db`.
+При смене мастер сделает резервную копию и обновит `User` и `Group` в службе.
+Работающая служба перезапустится, остановленная останется остановленной.
+Автозапуск и логины панели сохранятся. Права на внешние каталоги, например
+отдельный диск для кэша, проверьте самостоятельно.
+
+```sh
+systemctl show crabserver -p User -p Group -p ActiveState
+```
+
+Контейнер мастера запускается с UID и GID `10001`. Для него этот параметр недоступен.
 
 ### Установка из файлов
 
@@ -112,9 +252,127 @@ sha256sum -c CrabServer-install.py.sha256 &&
 
 При этом архив сервера берётся с диска. Для недостающих пакетов и базового
 образа Docker всё ещё может понадобиться интернет. У сохранённого мастера
-есть и другие параметры. Например, `--backend systemd --version 0.2.2`
+есть и другие параметры. Например, `--backend systemd --version 0.2.3`
 скачает конкретную версию для службы, а `--backend docker` откроет
 меню контейнера. Вопросы о настройке и подтверждении останутся.
+
+## English
+
+### Install CrabServer on Linux
+
+Run this command on the server in an interactive terminal. You need x86-64
+or ARM64 Linux, Python 3.9 or later, `curl`, CA certificates, `sha256sum`
+and root or `sudo` access. On Debian or Ubuntu, install any missing tools
+with `sudo apt update && sudo apt install python3 curl ca-certificates coreutils`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en
+```
+
+1. Choose **systemd** on Debian or Ubuntu, or **Docker Compose** with
+   [Docker Engine and Compose](https://docs.docker.com/compose/install/) installed.
+   The installer downloads a stable Linux build and verifies its SHA-256 checksum.
+2. Select **Install CrabServer**. Choose local access for the server itself
+   or an SSH tunnel, a private IPv4 address for the home network, or
+   [VPS](#public-vps-address) for direct HTTPS access. Set the port and cache limit.
+   Keep plain HTTP off the public internet.
+3. Choose direct streaming, GStreamer for HLS and audio selection, or
+   FFmpeg for video transcoding. The GStreamer worker requires glibc 2.36+
+   and GStreamer 1.22+ on the host or in the container.
+4. Configure sign-in and startup at boot. Enable a password to use admin
+   features in Docker. Protect `accs.db` and backups because they contain
+   plain-text passwords. Review the summary and type `y` to apply.
+5. Open the dashboard URL printed by the installer. If you chose local
+   access on a remote server, run this command on your computer with your SSH
+   username and host. Keep it running and open [the tunnel](http://127.0.0.1:18090/).
+   Replace the last `8090` if you chose a different server port.
+
+```sh
+ssh -N -L 127.0.0.1:18090:127.0.0.1:8090 user@server
+```
+
+### Public VPS address
+
+For an existing service, run the following command on the server. For
+Docker Compose, replace `--backend systemd` with `--backend docker`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en --backend systemd --configure
+```
+
+1. Select **VPS · public address, HTTPS and password** and the interface
+   assigned to the host. Accept the public IPv4 or IPv6 address, or enter
+   your DNS name without a scheme, port or path. Behind NAT, enter the public
+   IP or domain and forward the same TCP port to the selected host IP.
+2. Choose the HTTPS port, for example `8091`. Set a strong password or keep
+   your existing accounts. Back up and apply. The installer checks the
+   listener and the password requirement locally, then prints your URL.
+3. The first self-signed certificate requires `openssl` on the host. Compare
+   the SHA-256 fingerprint with your browser before entering a password.
+   For players that require a trusted certificate, upload a matching chain
+   and key under **Advanced → HTTPS certificate** in the dashboard.
+4. Limit access to the chosen TCP port in the host and provider firewalls.
+   Test the URL from a separate network. The installer does not change
+   DNS, port forwarding or firewall rules.
+
+### Manage the server
+
+Run these commands **on the server**. Replace `--backend systemd` with
+`--backend docker` for a container created by this installer. To change
+your dashboard password, repeat the install command and select
+**Change settings or password only**.
+
+**Check for updates** without restarting the server. This also works while stopped.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en --backend systemd --check-updates
+```
+
+**Update** to the latest stable build for your architecture. Accept the
+backup before restarting. Settings, accounts and the library are kept.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en --backend systemd --update
+```
+
+**Downgrade to a specific version** by replacing `0.2.1` with an older
+[stable release](https://github.com/Sheinices/CrabServer/releases). The installer
+backs up the current installation to `/var/backups/crabserver` before replacing
+the program. The database is kept in place. Keep your pre-upgrade backup
+in case the older build cannot read newer data.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en --backend systemd --downgrade 0.2.1
+```
+
+**Remove / uninstall** the service or container and program files. The
+installer keeps your library, credentials and settings at the paths below.
+It also keeps the Linux account, OS packages and Docker images. Reinstall
+with the same backend to use the saved data.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en --backend systemd --uninstall
+```
+
+| Backend | Library and accounts | Settings |
+| --- | --- | --- |
+| systemd | `/var/lib/crabserver` | `/etc/default/crabserver` |
+| Docker Compose | `/var/lib/crabserver-docker` | `/opt/crabserver-docker/server.env` |
+
+**Change the systemd service user** by replacing `crabmedia` with a dedicated
+non-root Linux username. The installer creates a system account with a
+nologin shell if needed. The chosen user gets access to the data directory
+and passwords. Grant access to any external cache paths separately.
+Dashboard accounts and startup policy are preserved. A running service
+restarts after the backup. A stopped service stays stopped.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en --backend systemd --service-user crabmedia
+systemctl show crabserver -p User -p Group -p ActiveState
+```
+
+**Android and Android TV** users can [download CrabPlay](https://github.com/Sheinices/CrabPlay/releases/latest).
+Under **Assets**, choose the file ending in `-universal.apk`.
 
 ## Windows x64
 
@@ -171,7 +429,8 @@ sha256sum -c CrabServer-install.py.sha256 &&
 
 ## Телефон и телевизор
 
-- **Android и Android TV.** [Скачайте CrabPlay 1.1.4](https://github.com/Sheinices/CrabPlay/releases/download/v1.1.4/CrabPlay-1.1.4-universal.apk).
+- **Android и Android TV.** [Скачайте CrabPlay](https://github.com/Sheinices/CrabPlay/releases/latest).
+  В разделе **Assets** выберите файл с окончанием `-universal.apk`.
   Приложение само подберёт модуль под процессор. Для сведений о дорожках
   добавьте ffprobe через меню [Обновления](crabplay.md#автообновление).
 - **iPhone, iPad и Apple TV.** В плеере укажите адрес домашнего сервера.

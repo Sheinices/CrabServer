@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Interactive Linux installation and upgrade of CrabServer from GitHub Releases."""
+"""Install and manage CrabServer on Linux using systemd or Docker Compose."""
 
 import argparse
 from dataclasses import dataclass, field
 import fcntl
 import getpass
+import grp
 import hashlib
 import http.client
 import ipaddress
@@ -16,6 +17,7 @@ import pwd
 import re
 import shutil
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -30,9 +32,16 @@ import warnings
 REPOSITORY = "Sheinices/CrabServer"
 RELEASES = f"https://github.com/{REPOSITORY}/releases"
 API = f"https://api.github.com/repos/{REPOSITORY}/releases"
-VERSION = re.compile(r"v?(\d+\.\d+\.\d+)")
+VERSION = re.compile(r"v?([0-9]+\.[0-9]+\.[0-9]+)")
+ACCOUNT = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+LANGUAGE = "ru"
 LOCAL = "127.0.0.1"
-MEDIA = {"direct": "Прямой поток", "gst": "GStreamer", "ffmpeg": "FFmpeg"}
+LAN_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
+SHARED_IPV4 = ipaddress.ip_network("100.64.0.0/10")
+MEDIA = {"direct": "Direct streaming", "gst": "GStreamer", "ffmpeg": "FFmpeg"}
 PACKAGES = {
     "direct": [],
     "gst": [
@@ -74,9 +83,30 @@ class InstallError(Exception):
     """An expected problem that can be explained without a traceback."""
 
 
-def require(condition, message):
+def tr(ru, en, **values):
+    """Keep both languages in the single, checksum-verified installer."""
+    template = en if LANGUAGE == "en" else ru
+    return template.format(**values)
+
+
+def say(ru, en, **values):
+    print(tr(ru, en, **values))
+
+
+def require(condition, ru, en, **values):
     if not condition:
-        raise InstallError(message)
+        raise InstallError(tr(ru, en, **values))
+
+
+def choose_language():
+    print("Язык / Language\n  1. Русский\n  2. English")
+    while True:
+        reply = input("Выберите номер / Choose a number [1] ").strip().lower()
+        if reply in ("", "1", "ru"):
+            return "ru"
+        if reply in ("2", "en"):
+            return "en"
+        print("Введите 1 или 2 / Enter 1 or 2.")
 
 
 def command(*args, capture=False, check=True):
@@ -93,16 +123,17 @@ def choose(title, options, default):
         print(f"  {index}. {label}")
     initial = next(i for i, (key, _) in enumerate(options, 1) if key == default)
     while True:
-        reply = input(f"Выберите номер [{initial}] ").strip()
+        prompt = tr("Выберите номер", "Choose a number")
+        reply = input(f"{prompt} [{initial}] ").strip()
         if not reply:
             return default
         if reply.isascii() and reply.isdigit() and 1 <= int(reply) <= len(options):
             return options[int(reply) - 1][0]
-        print("Введите номер из списка.")
+        say("Введите номер из списка.", "Enter a number from the list.")
 
 
 def confirm(question, default=False):
-    hint = "Д/н" if default else "д/Н"
+    hint = tr("Д/н", "Y/n") if default else tr("д/Н", "y/N")
     while True:
         value = input(f"{question} [{hint}] ").strip().lower()
         if not value:
@@ -111,7 +142,7 @@ def confirm(question, default=False):
             return True
         if value in ("нет", "н", "no", "n"):
             return False
-        print("Введите «да» или «нет».")
+        say("Введите «да» или «нет».", "Enter yes or no.")
 
 
 def number(label, default, low, high):
@@ -119,31 +150,100 @@ def number(label, default, low, high):
         value = input(f"{label} [{default}] ").strip() or str(default)
         if value.isascii() and value.isdigit() and low <= int(value) <= high:
             return int(value)
-        print(f"Допустимые значения от {low} до {high}.")
+        say(
+            "Введите число от {low} до {high}.",
+            "Enter a number from {low} to {high}.",
+            low=low, high=high,
+        )
 
 
-def private_addresses():
-    networks = [
-        ipaddress.ip_network(cidr)
-        for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
-    ]
+def is_lan(ip):
+    # Match the IPv4 ranges allowed by the server's --lan mode.
+    address = ipaddress.ip_address(ip)
+    return any(address in network for network in LAN_NETWORKS)
+
+
+def interface_addresses():
     if shutil.which("ip"):
-        raw = command("ip", "-j", "-4", "addr", "show", "up", capture=True).stdout
+        raw = command("ip", "-j", "addr", "show", "up", capture=True).stdout
         candidates = [
             address["local"]
             for interface in json.loads(raw)
             if not interface["ifname"].startswith(("docker", "veth", "br-", "virbr"))
             for address in interface.get("addr_info", [])
             if address["scope"] == "global"
+            and not address.get("tentative")
+            and not address.get("deprecated")
         ]
     else:
         candidates = command("hostname", "-I", capture=True).stdout.split()
     result = []
     for value in candidates:
         address = ipaddress.ip_address(value)
-        if any(address in network for network in networks) and value not in result:
-            result.append(value)
+        if address.is_loopback or address.is_multicast or address.is_link_local or address.is_unspecified:
+            continue
+        if not (address.is_global or is_lan(address) or address in SHARED_IPV4):
+            continue
+        if str(address) not in result:
+            result.append(str(address))
     return result
+
+
+def url_host(host):
+    return f"[{host}]" if ":" in host else host
+
+
+def public_host(value):
+    """Accept an address or DNS name, never a URL, credentials or command arguments."""
+    host = value.strip().lower()
+    if host.startswith("[") and host.endswith("]") and ":" in host:
+        host = host[1:-1]
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        labels = host.split(".")
+        valid = (
+            1 < len(labels) and len(host) <= 253
+            and re.fullmatch(r"[a-z]{2,63}|xn--[a-z0-9-]+", labels[-1])
+            and labels[-1] not in ("localhost", "local")
+            and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+        )
+        if valid:
+            return host
+    else:
+        if address.is_global and not address.is_multicast and "%" not in host:
+            return str(address)
+    raise InstallError(tr(
+        "Введите внешний IP или домен без https://, порта и пути.",
+        "Enter a public IP or domain without https://, a port or a path.",
+    ))
+
+
+def choose_vps(addresses, previous_address, previous_host):
+    public = [ip for ip in addresses if ipaddress.ip_address(ip).is_global]
+    default = previous_address if previous_address in addresses else (public or addresses)[0]
+    address = default
+    if len(addresses) > 1:
+        address = choose(
+            tr("На каком IP сервера принимать HTTPS?", "Which server IP should listen for HTTPS?"),
+            [(ip, ip) for ip in addresses], default,
+        )
+    host = previous_host if address == previous_address else ""
+    if not host and address in public:
+        host = address
+    if address not in public:
+        say(
+            "На сервере выбран {ip}. Для VPS за NAT пробросьте тот же порт TCP на этот адрес.",
+            "The server will listen on {ip}. Behind NAT, forward the same TCP port to this address.",
+            ip=address,
+        )
+    label = tr("Внешний IP или домен VPS", "Public IP or domain of the VPS")
+    while True:
+        reply = input(f"{label} [{host}] " if host else f"{label} ").strip() or host
+        try:
+            return address, public_host(reply)
+        except InstallError as error:
+            print(error)
 
 
 def check_port(address, port):
@@ -151,40 +251,70 @@ def check_port(address, port):
     if address not in (LOCAL, "auto"):
         targets.append(address)
     for target in targets:
-        with socket.socket() as listener:
+        family = socket.AF_INET6 if ":" in target else socket.AF_INET
+        with socket.socket(family) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 listener.bind((target, port))
                 listener.listen(1)
             except OSError as error:
-                raise InstallError(f"Адрес {target}:{port} недоступен. {error.strerror}.") from error
+                message = tr(
+                    "Адрес {ip}:{port} недоступен. {reason}.",
+                    "Cannot listen on {ip}:{port}. {reason}.",
+                    ip=target, port=port, reason=error.strerror,
+                )
+                raise InstallError(message) from error
 
 
 def read_accounts(path):
     if not path.exists():
         return {}
-    require(path.is_file() and not path.is_symlink(), "Проверьте файл accs.db.")
+    require(
+        path.is_file() and not path.is_symlink(),
+        "Проверьте файл accs.db.",
+        "Check the accs.db file.",
+    )
     accounts = json.loads(path.read_text(encoding="utf-8"))
-    require(isinstance(accounts, dict), "В accs.db ожидается объект JSON.")
+    require(
+        isinstance(accounts, dict),
+        "В accs.db ожидается объект JSON.",
+        "Expected a JSON object in accs.db.",
+    )
     for name, password in accounts.items():
         valid = name and name.isprintable() and ":" not in name
-        require(valid and isinstance(password, str) and password, "Проверьте записи в accs.db.")
+        require(
+            valid and isinstance(password, str) and password,
+            "Проверьте записи в accs.db.",
+            "Check the accounts in accs.db.",
+        )
     return accounts
 
 
-def ask_accounts(enabled, accounts, suggest_login=False):
-    options = []
+def ask_accounts(enabled, accounts, suggest_login=False, required=False):
     if accounts:
-        options.append(("keep", "Использовать сохранённые учётные записи"))
-        options.append(("change", "Изменить логин или пароль"))
-    options.append(("create", "Добавить пользователя" if accounts else "Создать логин и пароль"))
-    options.append(("off", "Без пароля" + (" (файл сохранится)" if accounts else "")))
-    if accounts and not enabled:
-        print("При включении входа будут действовать все сохранённые учётные записи.")
-    default = "create" if suggest_login and not accounts else "off"
-    if enabled and accounts:
-        default = "keep"
-    action = choose("Вход в панель и плееры", options, default)
+        options = [
+            ("keep", tr("Использовать сохранённые учётные записи", "Use the saved accounts")),
+            ("change", tr("Изменить логин или пароль", "Change a username or password")),
+            ("create", tr("Добавить пользователя", "Add an account")),
+        ]
+        if not enabled:
+            say(
+                "При включении входа будут действовать все сохранённые учётные записи.",
+                "Enabling sign-in will activate all saved accounts.",
+            )
+        default = "keep" if enabled or required else "off"
+    else:
+        options = [("create", tr("Создать логин и пароль", "Create a username and password"))]
+        default = "create" if suggest_login or required else "off"
+    if not required:
+        off = tr("Без пароля", "No password")
+        if accounts:
+            off = tr("Без пароля (файл сохранится)", "No password (keep the accounts file)")
+        options.append(("off", off))
+    action = default
+    if len(options) > 1:
+        title = tr("Вход в панель и плееры", "Sign-in for the dashboard and players")
+        action = choose(title, options, default)
     if action in ("keep", "off"):
         return action == "keep", None
 
@@ -192,27 +322,27 @@ def ask_accounts(enabled, accounts, suggest_login=False):
     if action == "change":
         current = next(iter(accounts))
         if len(accounts) > 1:
-            current = choose("Учётная запись", [(name, name) for name in accounts], current)
+            current = choose(tr("Учётная запись", "Account"), [(name, name) for name in accounts], current)
     while True:
-        label = f"Логин [{current}] " if current else "Логин "
-        name = input(label).strip() or current
+        label = tr("Логин", "Username")
+        name = input(f"{label} [{current}] " if current else f"{label} ").strip() or current
         if not name or ":" in name or not name.isprintable():
-            print("Введите непустой логин без двоеточия.")
+            say("Введите непустой логин без двоеточия.", "Enter a non-empty username without a colon.")
         elif name != current and name in accounts:
-            print("Такой логин уже есть.")
+            say("Такой логин уже есть.", "That username already exists.")
         else:
             break
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         while True:
-            password = getpass.getpass("Новый пароль (ввод скрыт) ")
+            password = getpass.getpass(tr("Новый пароль (ввод скрыт) ", "New password (hidden) "))
             if not password:
-                print("Введите непустой пароль.")
+                say("Введите непустой пароль.", "Enter a non-empty password.")
                 continue
-            if password == getpass.getpass("Повторите пароль "):
+            if password == getpass.getpass(tr("Повторите пароль ", "Repeat the password ")):
                 break
-            print("Пароли различаются. Попробуйте ещё раз.")
+            say("Пароли различаются. Попробуйте ещё раз.", "Passwords do not match. Try again.")
     updated = dict(accounts)
     if current:
         del updated[current]
@@ -223,7 +353,12 @@ def ask_accounts(enabled, accounts, suggest_login=False):
 def asset_name():
     machine = platform.machine().lower()
     arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}.get(machine)
-    require(arch and sys.maxsize > 2**32, f"Нет 64-битной сборки для {machine}.")
+    require(
+        arch and sys.maxsize > 2**32,
+        "Нет 64-битной сборки для {machine}.",
+        "There is no 64-bit build for {machine}.",
+        machine=machine,
+    )
     return f"CrabServer-linux-{arch}.tar.gz"
 
 
@@ -232,15 +367,25 @@ def open_url(url):
     response = urllib.request.urlopen(request, timeout=60)
     if not response.geturl().startswith("https://"):
         response.close()
-        raise InstallError("Скачивание возможно только по HTTPS.")
+        raise InstallError(tr("Скачивание возможно только по HTTPS.", "Downloads require HTTPS."))
     return response
 
 
 def fetch(url, limit):
     with open_url(url) as response:
         content = response.read(limit + 1)
-    require(0 < len(content) <= limit, "Неожиданный размер ответа GitHub.")
+    require(
+        0 < len(content) <= limit,
+        "Неожиданный размер ответа GitHub.",
+        "Unexpected GitHub response size.",
+    )
     return content
+
+
+def version_number(value):
+    match = VERSION.fullmatch(value)
+    require(match, "Укажите версию в формате X.Y.Z.", "Specify the version as X.Y.Z.")
+    return tuple(int(part) for part in match[1].split("."))
 
 
 def select_release(media, version, local):
@@ -251,69 +396,113 @@ def select_release(media, version, local):
         for candidate in choices:
             if (local / candidate).is_file() and (local / (candidate + ".sha256")).is_file():
                 return None, candidate
-        raise InstallError(f"В {local} нужен {name} или {gst_name} и его файл .sha256.")
+        message = tr(
+            "В {path} нужен {name} или {gst_name} и его файл .sha256.",
+            "Place {name} or {gst_name} and its .sha256 file in {path}.",
+            name=name, gst_name=gst_name, path=local,
+        )
+        raise InstallError(message)
 
-    if version:
-        match = VERSION.fullmatch(version)
-        require(match, "Укажите версию в формате X.Y.Z.")
-        releases = [json.loads(fetch(f"{API}/tags/v{match[1]}", 8 * 1024 * 1024))]
+    if version is not None:
+        version_number(version)
+        target = "v" + version.removeprefix("v")
+        release = json.loads(fetch(f"{API}/tags/{target}", 8 * 1024 * 1024))
+        require(
+            release.get("tag_name") == target,
+            "GitHub вернул другой выпуск.",
+            "GitHub returned a different release.",
+        )
+        releases = [release]
     else:
         releases = json.loads(fetch(API + "?per_page=20", 8 * 1024 * 1024))
 
-    # Some releases only contain CrabPlay. Never mix files from different tags.
+    # A backport can be published after a newer version. Compare version numbers,
+    # and keep the archive and its checksum together even for module-only releases.
+    candidates = []
     for release in releases:
-        if release["draft"] or release["prerelease"]:
-            continue
         tag = release["tag_name"]
+        if release["draft"] or release["prerelease"] or not VERSION.fullmatch(tag):
+            continue
         assets = {item["name"] for item in release["assets"] if item["state"] == "uploaded"}
         for candidate in choices:
-            if VERSION.fullmatch(tag) and {candidate, candidate + ".sha256"} <= assets:
-                return tag, candidate
-    raise InstallError(f"Не найдена стабильная сборка {name} с SHA-256. Проверьте {RELEASES}")
+            if {candidate, candidate + ".sha256"} <= assets:
+                candidates.append((tag, candidate))
+                break
+    require(
+        candidates,
+        "Не найдена стабильная сборка {name} с SHA-256. Проверьте {url}",
+        "No stable {name} build with SHA-256 found. Check {url}",
+        name=name, url=RELEASES,
+    )
+    return max(candidates, key=lambda pair: version_number(pair[0]))
 
 
 def download(directory, tag, name, local, media):
     url = f"{RELEASES}/download/{tag}/{name}"
-    print(f"Проверяю {name} из {local or tag}…")
+    say("Проверяю {name} из {source}…", "Checking {name} from {source}…", name=name, source=local or tag)
     if local:
         with (local / (name + ".sha256")).open("rb") as stream:
             raw = stream.read(1025)
-        require(len(raw) <= 1024, "Слишком большой файл контрольной суммы.")
+        require(
+            len(raw) <= 1024,
+            "Слишком большой файл контрольной суммы.",
+            "The checksum file is too large.",
+        )
     else:
         raw = fetch(url + ".sha256", 1024)
     checksum = raw.decode("ascii").split()
     require(
         len(checksum) == 2 and checksum[1] == name and re.fullmatch("[a-f0-9]{64}", checksum[0]),
         "Неверный формат файла контрольной суммы.",
+        "Invalid checksum file format.",
     )
     archive = directory / name
     digest = hashlib.sha256()
     source = (local / name).open("rb") if local else open_url(url)
     with source, archive.open("xb") as target:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            require(target.tell() + len(chunk) <= 128 * 1024**2, "Архив слишком большой.")
+            require(
+                target.tell() + len(chunk) <= 128 * 1024**2,
+                "Архив слишком большой.",
+                "Archive too large.",
+            )
             digest.update(chunk)
             target.write(chunk)
-    require(digest.hexdigest() == checksum[0], "SHA-256 не совпадает. Установка прервана.")
+    require(
+        digest.hexdigest() == checksum[0],
+        "SHA-256 не совпадает. Установка прервана.",
+        "SHA-256 mismatch. Installation stopped.",
+    )
     with tarfile.open(archive, "r:gz") as bundle:
         for binary in ("CrabServer", "crabserver-gst"):
             matches = [item for item in bundle if item.name in (binary, "./" + binary)]
             if binary == "crabserver-gst" and not matches:
-                require(media != "gst", "В архиве нет crabserver-gst. Выберите сборку с GStreamer.")
+                require(
+                    media != "gst",
+                    "В архиве нет crabserver-gst. Выберите сборку с GStreamer.",
+                    "Missing crabserver-gst. Choose a build with GStreamer.",
+                )
                 continue
             require(
                 len(matches) == 1 and matches[0].isfile() and 0 < matches[0].size <= 256 * 1024**2,
-                f"В архиве отсутствует корректный {binary}.",
+                "В архиве отсутствует корректный {binary}.",
+                "The archive does not contain a valid {binary}.",
+                binary=binary,
             )
             with bundle.extractfile(matches[0]) as source, (directory / binary).open("wb") as target:
                 shutil.copyfileobj(source, target)
             (directory / binary).chmod(0o755)
-    print("Контрольная сумма SHA-256 совпадает.")
+    say("Контрольная сумма SHA-256 совпадает.", "SHA-256 checksum verified.")
 
 
 def atomic_write(path, data, mode=0o600, owner=None):
     """Replace a whole file. A running server may still have the old binary open."""
-    require(not path.is_symlink(), f"Отказ от замены символической ссылки {path}.")
+    require(
+        not path.is_symlink(),
+        "Отказ от замены символической ссылки {path}.",
+        "Refusing to replace symbolic link {path}.",
+        path=path,
+    )
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
         temp = Path(pending.name)
         try:
@@ -359,6 +548,7 @@ def boolean(value):
 class Settings:
     port: int = 8090
     address: str = LOCAL
+    vps_host: str = ""
     memory: int = 128
     media: str = "direct"
     auth: bool = False
@@ -368,8 +558,9 @@ class Settings:
     @classmethod
     def load(cls, env, autostart):
         addresses = env.get("CRAB_IP", "").split(",")
-        private = [ip for ip in addresses if ip and ip != LOCAL]
+        interfaces = [ip for ip in addresses if ip and ip != LOCAL]
         default = "auto" if boolean(env.get("CRAB_LAN", "false")) else LOCAL
+        external = env.get("CRAB_INSTALLER_VPS_HOST", "")
         media = "direct"
         if boolean(env.get("CRAB_GST", "false")):
             media = "gst"
@@ -377,7 +568,8 @@ class Settings:
             media = "ffmpeg"
         return cls(
             port=int(env.get("CRAB_PORT", 8090)),
-            address=private[0] if private else default,
+            address=interfaces[0] if interfaces else default,
+            vps_host=public_host(external) if external else "",
             memory=int(env.get("CRAB_MEMORY_MIB", 128)),
             media=media,
             auth=boolean(env.get("CRAB_HTTPAUTH", "false")),
@@ -393,76 +585,260 @@ class Settings:
         return {
             "CRAB_IP": bind,
             "CRAB_PORT": self.port,
-            "CRAB_LAN": str(self.address != LOCAL).lower(),
+            "CRAB_LAN": str(self.address != LOCAL and not self.vps_host).lower(),
+            "CRAB_INSTALLER_VPS_HOST": self.vps_host or None,
             "CRAB_MEMORY_MIB": self.memory,
             "CRAB_HTTPAUTH": str(self.auth).lower(),
             "CRAB_GST": str(self.media == "gst").lower(),
             "CRAB_HLS": str(self.media == "ffmpeg").lower(),
         }
 
-    def edit(self, accounts, docker, running):
-        options = [(LOCAL, "Только этот сервер и SSH-туннель")]
-        options.extend((ip, f"Домашняя сеть через {ip}") for ip in private_addresses())
+    def listener(self):
+        if self.address != "auto":
+            return self.address
+        # Match the route lookup in CrabServer's automatic LAN mode.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            try:
+                probe.connect(("192.0.2.1", 9))
+                address = probe.getsockname()[0]
+            except OSError:
+                return LOCAL
+            return address if is_lan(address) else LOCAL
+
+    def endpoint(self):
+        if self.vps_host:
+            return f"https://{url_host(self.vps_host)}:{self.port}"
+        return f"http://{url_host(self.listener())}:{self.port}"
+
+    def server_arguments(self, port):
+        if not self.vps_host:
+            return []
+        address = ipaddress.ip_address(self.address) if self.address != "auto" else None
+        require(
+            self.auth and address and not address.is_loopback and not address.is_unspecified
+            and not address.is_multicast and public_host(self.vps_host) == self.vps_host,
+            "Для внешнего доступа нужны пароль и конкретный IP сервера.",
+            "External access requires a password and a specific server IP.",
+        )
+        return ["--ssl", "--https-only", "--sslport", str(port), "--public-url", self.endpoint()]
+
+    def edit_address(self, docker):
+        addresses = interface_addresses()
+        options = [(LOCAL, tr("Только этот сервер и SSH-туннель", "This server and SSH tunnels only"))]
+        for ip in addresses:
+            if is_lan(ip):
+                options.append((ip, tr("Домашняя сеть через {ip}", "Local network via {ip}", ip=ip)))
+        if addresses:
+            label = tr("VPS · внешний адрес, HTTPS и пароль", "VPS · public address, HTTPS and password")
+            options.append(("vps", label))
         if self.address == "auto" and not docker:
-            options.append(("auto", "Автоматический выбор домашней сети"))
-        default = self.address if self.address in dict(options) else LOCAL
-        self.address = choose("Откуда подключаться к панели и плеерам?", options, default)
+            options.append(("auto", tr("Автоматический выбор домашней сети", "Detect the local network")))
+        previous = "vps" if self.vps_host else self.address
+        default = previous if previous in dict(options) else LOCAL
+        selected = choose(
+            tr("Откуда подключаться к панели и плеерам?", "Where will you connect from?"),
+            options, default,
+        )
+        if selected == "vps":
+            self.address, self.vps_host = choose_vps(addresses, self.address, self.vps_host)
+            say(
+                "Внешний доступ включит только HTTPS. Задайте надёжный пароль и ограничьте доступ к порту.",
+                "External access uses HTTPS only. Set a strong password and restrict access to the port.",
+            )
+            say(
+                "Первый сертификат будет самоподписанным. Плееру может понадобиться доверенный.",
+                "The first start creates a self-signed certificate. Your player may require a trusted one.",
+            )
+        else:
+            self.address = selected
+            self.vps_host = ""
+            if not addresses:
+                say(
+                    "Сетевой IP не найден. Для доступа с другого компьютера используйте SSH-туннель.",
+                    "No network IP found. Use an SSH tunnel to connect from another computer.",
+                )
+
+    def edit(self, accounts, docker, running):
+        self.edit_address(docker)
+        label = tr("Порт HTTPS", "HTTPS port") if self.vps_host else tr("Порт HTTP", "HTTP port")
         while True:
-            port = number("Порт HTTP", self.port, 1024, 65535)
+            port = number(label, self.port, 1024, 65535)
             if running and port == self.port:
                 break
             try:
                 check_port(self.address, port)
                 break
             except InstallError as error:
-                print(error, "Выберите свободный порт.")
+                print(error, tr("Выберите свободный порт.", "Choose an available port."))
         self.port = port
-        self.memory = number("Максимум памяти для кэша, МиБ", self.memory, 1, 32768)
+        self.memory = number(
+            tr("Максимум памяти для кэша, МиБ", "Maximum cache memory, MiB"), self.memory, 1, 32768,
+        )
+        gst = tr(
+            "GStreamer для HLS, выбора звука и передачи 4K без перекодирования",
+            "GStreamer for HLS, audio track selection and 4K without video transcoding",
+        )
         self.media = choose(
-            "Как передавать видео?",
+            tr("Как передавать видео?", "How should CrabServer stream video?"),
             [
-                ("direct", "Прямой поток без перекодирования"),
-                ("gst", "GStreamer для HLS, выбора звука и передачи 4K без перекодирования"),
-                ("ffmpeg", "FFmpeg для HLS с перекодированием видео"),
+                ("direct", tr("Прямой поток без перекодирования", "Direct streaming without transcoding")),
+                ("gst", gst),
+                ("ffmpeg", tr("FFmpeg для HLS с перекодированием видео", "FFmpeg for HLS transcoding")),
             ],
             self.media,
         )
-        if docker:
-            print("В Docker для управления WAF и другими функциями администратора нужен пароль.")
+        if docker and not self.vps_host:
+            say(
+                "В Docker для управления WAF и другими функциями администратора нужен пароль.",
+                "In Docker, WAF settings and other admin features require a password.",
+            )
         self.auth, self.accounts = ask_accounts(
             self.auth, accounts, suggest_login=docker or self.address != LOCAL,
+            required=bool(self.vps_host),
         )
-        self.autostart = confirm("Запускать при загрузке системы?", self.autostart)
+        self.autostart = confirm(tr("Запускать при загрузке системы?", "Start at boot?"), self.autostart)
 
     def describe(self):
-        address = "домашняя сеть" if self.address == "auto" else self.address
-        print(f"Доступ: {address}, порт {self.port}, кэш до {self.memory} МиБ")
-        print(f"Видео: {MEDIA[self.media]}")
-        print("Вход по паролю" if self.auth else "Вход без пароля")
-        print("Автозапуск включён" if self.autostart else "Автозапуск выключен")
-        if self.address != LOCAL:
-            print("Используйте только доверенную сеть. HTTP не шифрует трафик.")
+        address = tr("домашняя сеть", "local network") if self.address == "auto" else self.address
+        say(
+            "Доступ: {ip}, порт {port}, кэш до {memory} МиБ",
+            "Access: {ip}, port {port}, cache up to {memory} MiB",
+            ip=address, port=self.port, memory=self.memory,
+        )
+        media = tr("Прямой поток", "Direct streaming") if self.media == "direct" else MEDIA[self.media]
+        say("Видео: {media}", "Video: {media}", media=media)
+        if self.auth:
+            say("Вход по паролю", "Password required")
+        else:
+            say("Вход без пароля", "No password required")
+        if self.autostart:
+            say("Автозапуск включён", "Start at boot enabled")
+        else:
+            say("Автозапуск выключен", "Start at boot disabled")
+        if self.vps_host:
+            say("Внешний адрес: {url}", "Public address: {url}", url=self.endpoint())
+        elif self.address != LOCAL:
+            say(
+                "Используйте только доверенную сеть. HTTP не шифрует трафик.",
+                "Use a trusted network only. HTTP traffic is unencrypted.",
+            )
             if not self.auth:
-                print("Устройства в сети получат доступ без пароля.")
+                say(
+                    "Устройства в сети получат доступ без пароля.",
+                    "Devices on this network can connect without a password.",
+                )
 
 
 def create_backup(paths, destination):
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    require(not destination.parent.is_symlink(), "Проверьте каталог резервных копий.")
+    require(
+        not destination.parent.is_symlink() and not destination.parent.stat().st_mode & 0o022,
+        "Проверьте каталог резервных копий.",
+        "Check the backup directory permissions.",
+    )
     with destination.open("xb") as stream:
         os.fchmod(stream.fileno(), 0o600)
         with tarfile.open(fileobj=stream, mode="w:gz", compresslevel=1) as archive:
             for path in paths:
                 if path.exists():
                     archive.add(path, arcname=str(path.relative_to("/")))
-    print(f"Резервная копия сохранена в {destination}. Храните её в закрытом месте.")
+    say(
+        "Резервная копия сохранена в {path}. Ограничьте доступ к ней.",
+        "Backup saved to {path}. Keep it private.",
+        path=destination,
+    )
 
 
-def verify_server(port, auth, tag=None):
-    for _ in range(30):
-        conn = http.client.HTTPConnection(LOCAL, port, timeout=2)
+def managed_files(service):
+    return [
+        service.unit,
+        service.env,
+        service.directory / "CrabServer",
+        service.directory / "crabserver-gst",
+    ]
+
+
+def backup_service(service):
+    timestamp = time.strftime("%Y%m%d-%H%M%S")
+    name = f"{service.directory.name}-{timestamp}-{time.time_ns() % 10**9:09d}.tar.gz"
+    create_backup([service.data, *managed_files(service)], Path("/var/backups/crabserver") / name)
+
+
+def check_gstreamer(*args):
+    result = command(*args, "--check", capture=True, check=False)
+    require(
+        result.returncode == 0,
+        "Проверка GStreamer не пройдена. {reason}",
+        "GStreamer check failed. {reason}",
+        reason=result.stderr.strip(),
+    )
+    info = json.loads(result.stdout)
+    require(
+        isinstance(info, dict) and isinstance(info.get("version"), str),
+        "Не удалось определить версию GStreamer.",
+        "Could not determine the GStreamer version.",
+    )
+    say("Проверка пройдена · {version}", "Check passed · {version}", version=info["version"])
+
+
+def ensure_vps_certificate(service, settings):
+    # The container only sees its own addresses. Include the advertised DNS name
+    # or NAT address as a subject alternative name on the first installation.
+    path = service.data / "crabserver.pem"
+    if not settings.vps_host or path.exists():
+        return
+    require(
+        shutil.which("openssl"),
+        "Для создания сертификата VPS установите openssl.",
+        "Install openssl to generate the VPS certificate.",
+    )
+    names = ["DNS:localhost", "IP:127.0.0.1", "IP:::1", f"IP:{settings.address}"]
+    if settings.vps_host != settings.address:
         try:
-            conn.request("GET", "/echo")
+            ipaddress.ip_address(settings.vps_host)
+            prefix = "IP"
+        except ValueError:
+            prefix = "DNS"
+        names.append(f"{prefix}:{settings.vps_host}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        key = Path(tmp) / "key.pem"
+        cert = Path(tmp) / "cert.pem"
+        command(
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256",
+            "-days", "365", "-subj", "/CN=CrabServer",
+            "-addext", "basicConstraints=critical,CA:FALSE",
+            "-addext", "extendedKeyUsage=serverAuth",
+            "-addext", "subjectAltName=" + ",".join(names),
+            "-keyout", key, "-out", cert, capture=True,
+        )
+        pair = cert.read_text(encoding="ascii") + key.read_text(encoding="ascii")
+        atomic_write(path, pair, owner=service.owner)
+
+
+def check_listener(address, port, auth, tag, vps_host):
+    headers = {}
+    context = None
+    if vps_host:
+        # Only probe this machine's listeners without credentials. A new server
+        # can use a self-signed leaf. Compare it to loopback in verify_server.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        headers["Host"] = f"{url_host(vps_host)}:{port}"
+
+    for _ in range(30):
+        fingerprint = None
+        if context:
+            conn = http.client.HTTPSConnection(address, port, timeout=2, context=context)
+        else:
+            conn = http.client.HTTPConnection(address, port, timeout=2)
+        try:
+            if context:
+                conn.connect()
+                cert = conn.sock.getpeercert(binary_form=True)
+                fingerprint = hashlib.sha256(cert).digest()
+            conn.request("GET", "/echo", headers=headers)
             reply = conn.getresponse()
             # /echo can have a player-specific prefix. Its header always identifies the build.
             reported = reply.getheader("X-CrabServer-Version", "")
@@ -471,19 +847,90 @@ def verify_server(port, auth, tag=None):
                 if tag:
                     require(
                         version == tag.removeprefix("v"),
-                        f"Ожидался выпуск {tag}, но запущен {reported}.",
+                        "Ожидался выпуск {tag}, но запущен {reported}.",
+                        "Expected {tag}, but {reported} is running.",
+                        tag=tag, reported=reported,
                     )
                 conn.close()
-                conn.request("GET", "/version")
+                conn.request("GET", "/version", headers=headers)
                 status = conn.getresponse().status
-                require(status == (401 if auth else 200), "Проверьте параметры авторизации.")
-                return reported
+                require(
+                    status == (401 if auth else 200),
+                    "Проверьте параметры авторизации.",
+                    "Check the authentication settings.",
+                )
+                return reported, fingerprint
         except (OSError, http.client.HTTPException):
             pass
         finally:
             conn.close()
         time.sleep(0.5)
-    raise InstallError(f"Нет ответа от CrabServer на порту {port}.")
+    endpoint = f"{url_host(address)}:{port}"
+    raise InstallError(tr(
+        "Нет ответа от CrabServer на {endpoint}.",
+        "No response from CrabServer on {endpoint}.",
+        endpoint=endpoint,
+    ))
+
+
+def verify_server(port, auth, tag=None, *, address=LOCAL, vps_host=""):
+    reported, fingerprint = check_listener(LOCAL, port, auth, tag, vps_host)
+    if address not in (LOCAL, "auto"):
+        listener = check_listener(address, port, auth, tag, vps_host)
+        require(
+            listener == (reported, fingerprint),
+            "На сетевом адресе отвечает другой сервер или сертификат.",
+            "The network listener returned a different server version or certificate.",
+        )
+    if fingerprint:
+        say(
+            "Отпечаток сертификата SHA-256: {fingerprint}",
+            "Certificate SHA-256 fingerprint: {fingerprint}",
+            fingerprint=fingerprint.hex(":").upper(),
+        )
+    return reported
+
+
+def service_account(name, *, create=False):
+    """Resolve a real, non-privileged Linux identity before writing a unit."""
+    require(
+        ACCOUNT.fullmatch(name) and name not in ("root", "nobody"),
+        "Укажите отдельного пользователя Linux. Допустимы a–z, цифры, дефис и подчёркивание.",
+        "Specify a dedicated Linux user. Use a–z, digits, hyphens and underscores.",
+    )
+    try:
+        user = pwd.getpwnam(name)
+    except KeyError:
+        if not create:
+            return None
+        command(
+            "useradd", "--system", "--user-group", "--no-create-home",
+            "--home-dir", Systemd.data, "--shell", "/usr/sbin/nologin", name,
+        )
+        user = pwd.getpwnam(name)
+
+    group = grp.getgrgid(user.pw_gid).gr_name
+    require(
+        user.pw_uid not in (0, 65534)
+        and user.pw_gid != 0
+        and 0 not in os.getgrouplist(name, user.pw_gid)
+        and ACCOUNT.fullmatch(group),
+        "Выберите пользователя без прав root с отдельной основной группой.",
+        "Choose a non-root user with a non-root primary group.",
+    )
+    return user
+
+
+def systemd_unit(user, settings=None):
+    group = grp.getgrgid(user.pw_gid).gr_name
+    unit = UNIT.replace("User=crabserver", f"User={user.pw_name}").replace(
+        "Group=crabserver", f"Group={group}",
+    )
+    if settings and settings.vps_host:
+        arguments = " ".join(settings.server_arguments(settings.port))
+        start = "ExecStart=/opt/crabserver/CrabServer --path /var/lib/crabserver"
+        unit = unit.replace(start, f"{start} {arguments}")
+    return unit
 
 
 class Systemd:
@@ -492,23 +939,46 @@ class Systemd:
     data = Path("/var/lib/crabserver")
     env = Path("/etc/default/crabserver")
     unit = SERVICE
+    username = "crabserver"
 
     def check(self):
-        require(Path("/run/systemd/system").is_dir(), "На этой машине не запущен systemd.")
+        require(
+            Path("/run/systemd/system").is_dir(),
+            "На этой машине не запущен systemd.",
+            "systemd is not running on this machine.",
+        )
         require(
             shutil.which("apt-get") and shutil.which("dpkg-query"),
             "Для systemd нужны Debian или Ubuntu.",
+            "The systemd installer requires Debian or Ubuntu.",
         )
         if self.unit.exists():
             text = self.unit.read_text(encoding="utf-8")
-            require(
-                "User=crabserver" in text.splitlines()
-                and "ExecStart=/opt/crabserver/CrabServer --path /var/lib/crabserver" in text.splitlines()
-                and "/etc/default/crabserver" in text,
-                "Обнаружена нестандартная служба. Используйте ручное обновление.",
+            match = re.search(r"^User=(.+)$", text, re.MULTILINE)
+            user = service_account(match[1]) if match else None
+            settings = None
+            if self.env.exists():
+                settings = Settings.load(read_env(self.env.read_text(encoding="utf-8")), self.enabled())
+            overrides = command(
+                "systemctl", "show", "crabserver.service", "-p", "DropInPaths", "--value", capture=True,
             )
+            require(
+                user
+                and text.strip() == systemd_unit(user, settings).strip()
+                and not overrides.stdout.strip(),
+                "Обнаружена нестандартная служба или переопределение systemd. Проверьте конфигурацию.",
+                "Found a custom systemd unit or override. Check the configuration before proceeding.",
+            )
+            self.username = user.pw_name
         elif self.control("cat", check=False, capture=True).returncode == 0:
-            raise InstallError("Обнаружена другая служба crabserver. Проверьте её конфигурацию.")
+            raise InstallError(tr(
+                "Обнаружена другая служба crabserver. Проверьте её конфигурацию.",
+                "Another crabserver service exists. Check its configuration.",
+            ))
+        elif self.data.is_dir() and self.env.is_file():
+            # Reinstall after an uninstall that retained data and the environment.
+            self.username = pwd.getpwuid(self.data.stat().st_uid).pw_name
+            service_account(self.username)
 
     def control(self, action, **kwargs):
         return command("systemctl", action, "crabserver.service", **kwargs)
@@ -520,19 +990,13 @@ class Systemd:
         return self.control("is-active", capture=True, check=False).returncode == 0
 
     def prepare(self, binaries, settings):
-        try:
-            user = pwd.getpwnam("crabserver")
-        except KeyError:
-            command(
-                "useradd", "--system", "--user-group", "--home-dir", self.data,
-                "--shell", "/usr/sbin/nologin", "crabserver",
-            )
-            user = pwd.getpwnam("crabserver")
+        self.user = service_account(self.username, create=True)
         require(
-            user.pw_uid != 0 and user.pw_dir == str(self.data),
-            "Проверьте пользователя crabserver.",
+            self.username != "crabserver" or self.user.pw_dir == str(self.data),
+            "Проверьте домашний каталог пользователя crabserver.",
+            "Check the home directory of the crabserver account.",
         )
-        self.owner = (user.pw_uid, user.pw_gid)
+        self.owner = (self.user.pw_uid, self.user.pw_gid)
 
         missing = []
         for package in PACKAGES[settings.media]:
@@ -547,13 +1011,15 @@ class Systemd:
             require(
                 " libx264 " in codecs and " aac " in codecs and shutil.which("ffprobe"),
                 "Нужны FFmpeg с libx264 и AAC, а также ffprobe.",
+                "FFmpeg with libx264 and AAC, and ffprobe are required.",
             )
 
     def configure(self, binaries, settings):
-        if not self.unit.exists():
-            atomic_write(self.unit, UNIT, 0o644)
+        unit = systemd_unit(self.user, settings)
+        if not self.unit.exists() or self.unit.read_text(encoding="utf-8") != unit:
+            atomic_write(self.unit, unit, 0o644)
         if settings.media == "gst":
-            command("runuser", "-u", "crabserver", "--", self.directory / "crabserver-gst", "--check")
+            check_gstreamer("runuser", "-u", self.username, "--", self.directory / "crabserver-gst")
         command("systemctl", "daemon-reload")
         if self.enabled() != settings.autostart:
             self.control("enable" if settings.autostart else "disable")
@@ -563,6 +1029,12 @@ class Systemd:
 
     def stop(self):
         self.control("stop")
+
+    def remove(self):
+        if self.enabled():
+            self.control("disable")
+        self.unit.unlink()
+        command("systemctl", "daemon-reload")
 
     def undo_start(self, existing):
         self.control("stop", check=False)
@@ -592,17 +1064,19 @@ ENTRYPOINT ["/usr/local/bin/CrabServer"]
 def compose_yaml(settings, image):
     ports = [LOCAL]
     if settings.address != LOCAL:
-        ports.append(str(ipaddress.IPv4Address(settings.address)))
+        ports.append(url_host(str(ipaddress.ip_address(settings.address))))
     mappings = "\n".join(f'      - "{ip}:{settings.port}:8090"' for ip in ports)
+    args = settings.server_arguments(8090)
+    command_line = f"\n    command: {json.dumps(args)}" if args else ""
     return f"""# CrabServer installer
 services:
   crabserver:
-    image: {image}
+    image: {image}{command_line}
     restart: "{'unless-stopped' if settings.autostart else 'no'}"
     ports:
 {mappings}
     environment:
-      CRAB_LAN: "true"
+      CRAB_LAN: "{str(not settings.vps_host).lower()}"
       CRAB_MEMORY_MIB: "{settings.memory}"
       CRAB_HTTPAUTH: "{str(settings.auth).lower()}"
       CRAB_GST: "{str(settings.media == 'gst').lower()}"
@@ -622,13 +1096,28 @@ class Compose:
     owner = (10001, 10001)
 
     def check(self):
-        require(shutil.which("docker"), "Сначала установите Docker Engine с Docker Compose.")
-        command("docker", "compose", "version")
+        require(
+            shutil.which("docker"),
+            "Сначала установите Docker Engine с Docker Compose.",
+            "Install Docker Engine and Docker Compose first.",
+        )
+        command("docker", "compose", "version", capture=True)
         command("docker", "info", capture=True)
         if self.unit.exists():
             text = self.unit.read_text(encoding="utf-8")
-            require(text.startswith("# CrabServer installer\n"), "Этот проект Compose создан вручную.")
-            require(self.env.is_file(), f"Восстановите {self.env} из резервной копии.")
+            require(
+                self.env.is_file(),
+                "Восстановите {path} из резервной копии.",
+                "Restore {path} from a backup.",
+                path=self.env,
+            )
+            image = re.search(r"^    image: (crabserver-local:[0-9a-f]{16})$", text, re.MULTILINE)
+            settings = Settings.load(read_env(self.env.read_text(encoding="utf-8")), self.enabled())
+            require(
+                image and text == compose_yaml(settings, image[1]),
+                "Проект Compose создан или изменён вручную. Проверьте конфигурацию.",
+                "The Compose project was created or modified manually. Check the configuration.",
+            )
 
     def compose(self, *args, **kwargs):
         return command("docker", "compose", "-f", self.unit, *args, **kwargs)
@@ -660,9 +1149,9 @@ class Compose:
             if image.returncode != 0:
                 command("docker", "build", "--tag", self.image, context)
         if settings.media == "gst":
-            command(
+            check_gstreamer(
                 "docker", "run", "--rm", "--network=none",
-                "--entrypoint", "/usr/local/bin/crabserver-gst", self.image, "--check",
+                "--entrypoint", "/usr/local/bin/crabserver-gst", self.image,
             )
 
     def configure(self, binaries, settings):
@@ -674,6 +1163,10 @@ class Compose:
 
     def stop(self):
         self.compose("stop", "crabserver")
+
+    def remove(self):
+        self.compose("down")
+        self.unit.unlink()
 
     def undo_start(self, existing):
         if existing:
@@ -687,14 +1180,26 @@ class Compose:
 
 
 def protected_paths(service):
-    for path in (
-        service.directory, service.data, service.env, service.unit,
-        service.data / "accs.db", service.directory / "CrabServer", service.directory / "crabserver-gst",
-    ):
-        require(not path.is_symlink(), f"Обнаружена символическая ссылка {path}.")
-    if service.directory.exists():
-        info = service.directory.stat()
-        require(info.st_uid == 0 and not info.st_mode & 0o022, f"Проверьте права на {service.directory}.")
+    files = managed_files(service)
+    data_files = [service.data / "accs.db", service.data / "crabserver.pem"]
+    for path in [service.directory, service.data, *data_files, *files]:
+        require(
+            not path.is_symlink(),
+            "Обнаружена символическая ссылка {path}.",
+            "Found symbolic link {path}.",
+            path=path,
+        )
+    for path in [service.directory, *files]:
+        if not path.exists():
+            continue
+        info = path.stat()
+        expected = stat.S_ISDIR if path == service.directory else stat.S_ISREG
+        require(
+            expected(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+            "Проверьте тип и права на {path}.",
+            "Check the file type and permissions of {path}.",
+            path=path,
+        )
 
 
 def remember(files, tmp):
@@ -702,7 +1207,12 @@ def remember(files, tmp):
     for path in files:
         if path.exists():
             info = path.lstat()
-            require(stat.S_ISREG(info.st_mode), f"Ожидался обычный файл {path}.")
+            require(
+                stat.S_ISREG(info.st_mode),
+                "Ожидался обычный файл {path}.",
+                "Expected a regular file at {path}.",
+                path=path,
+            )
             source = tmp / str(len(previous))
             shutil.copyfile(path, source)
             previous[path] = (source, stat.S_IMODE(info.st_mode), (info.st_uid, info.st_gid))
@@ -733,10 +1243,17 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
     if not service.data.exists():
         service.data.mkdir(mode=0o700, parents=True)
         os.chown(service.data, *service.owner)
-    require(service.data.stat().st_uid == service.owner[0], f"Проверьте владельца {service.data}.")
-    paths = [service.unit, service.env, binary, worker]
+    require(
+        service.data.stat().st_uid == service.owner[0],
+        "Проверьте владельца {path}.",
+        "Check the owner of {path}.",
+        path=service.data,
+    )
+    paths = managed_files(service)
     if settings.accounts:
         paths.append(accounts)
+    if settings.vps_host and not (service.data / "crabserver.pem").exists():
+        paths.append(service.data / "crabserver.pem")
 
     with tempfile.TemporaryDirectory() as tmp:
         previous = remember(paths, Path(tmp))
@@ -745,9 +1262,7 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
                 service.stop()
             check_port(settings.address, settings.port)
             if backup:
-                timestamp = time.strftime("%Y%m%d-%H%M%S")
-                name = f"{service.directory.name}-{timestamp}-{time.time_ns() % 10**9:09d}.tar.gz"
-                create_backup([service.data, *paths[:4]], Path("/var/backups/crabserver") / name)
+                backup_service(service)
             if binaries != service.directory:
                 atomic_write(binary, binaries / binary.name, 0o755)
                 if (binaries / worker.name).exists():
@@ -759,13 +1274,24 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
             if settings.accounts:
                 text = json.dumps(settings.accounts, ensure_ascii=False, indent=2) + "\n"
                 atomic_write(accounts, text, owner=service.owner)
+            ensure_vps_certificate(service, settings)
             service.configure(binaries, settings)
             service.start()
-            reported = verify_server(settings.port, settings.auth, tag)
-            require(service.running(), "Процесс сервера завершился после запуска.")
+            reported = verify_server(
+                settings.port, settings.auth, tag,
+                address=settings.listener(), vps_host=settings.vps_host,
+            )
+            require(
+                service.running(),
+                "Процесс сервера завершился после запуска.",
+                "The server process exited after startup.",
+            )
             return reported
         except (Exception, KeyboardInterrupt):
-            print("Запуск не завершён. Возвращаю прежние файлы программы и параметры.")
+            say(
+                "Запуск не завершён. Возвращаю прежние файлы программы и параметры.",
+                "Startup failed. Restoring the previous program files and settings.",
+            )
             if service.unit.exists():
                 service.undo_start(existing)
             restore_files(previous)
@@ -775,128 +1301,560 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
             raise
 
 
-def wizard(backend, version, local):
-    if not backend:
-        backend = choose(
-            "Как запустить CrabServer?",
-            [("systemd", "Служба systemd"), ("docker", "Docker Compose")],
-            "docker" if Compose.unit.exists() and not SERVICE.exists() else "systemd",
+def installed_version(service):
+    # Both backends keep a root-owned copy on the host. This works even when
+    # the service is stopped, without a password, a container or a restart.
+    result = subprocess.run(
+        [service.directory / "CrabServer", "--version"],
+        user=65534, group=65534, extra_groups=[], cwd="/", env={},
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+    )
+    product, _, version = result.stdout.strip().partition(" ")
+    require(
+        result.returncode == 0 and product == "CrabServer" and VERSION.fullmatch(version),
+        "Не удалось узнать установленную версию CrabServer.",
+        "Could not determine the installed CrabServer version.",
+    )
+    return version.removeprefix("v")
+
+
+def check_updates(service, settings):
+    current = installed_version(service)
+    say("Установлен CrabServer {version}.", "Installed CrabServer {version}.", version=current)
+    tag, _ = select_release(settings.media, None, None)
+    if version_number(current) < version_number(tag):
+        say(
+            "Доступно обновление до {tag}. Для установки запустите мастер с --update.",
+            "Update available to {tag}. Run the installer with --update to install it.",
+            tag=tag,
         )
-    docker = backend == "docker"
-    service = Compose() if docker else Systemd()
-    protected_paths(service)
-    service.check()
-    binary = service.directory / "CrabServer"
-    existing = service.unit.exists()
-    if existing:
-        require(binary.is_file() and not binary.is_symlink(), f"Проверьте программу {binary}.")
-        action = choose(
-            "CrabServer установлен. Что сделать?",
-            [
-                ("update", "Обновить сервер, оставить параметры и учётные записи"),
-                ("settings", "Изменить параметры или пароль без обновления"),
-                ("both", "Обновить сервер и изменить параметры"),
-                ("exit", "Выйти"),
-            ],
-            "update",
+    elif version_number(current) > version_number(tag):
+        say(
+            "Установленная версия новее стабильного выпуска {tag}.",
+            "The installed version is newer than the stable release {tag}.",
+            tag=tag,
         )
     else:
-        require(not binary.exists(), "Нашёл ручную установку. Сначала проверьте её каталог.")
-        action = choose(
-            "Новая установка",
-            [("install", "Установить CrabServer"), ("exit", "Выйти")],
-            "install",
-        )
-    if action == "exit":
+        say("Обновлений нет.", "CrabServer is up to date.")
+
+
+def confirm_change(question):
+    if confirm(question):
+        return True
+    say("Отменено. Файлы и служба не изменены.", "Cancelled. Files and service are unchanged.")
+    return False
+
+
+def uninstall(service):
+    print(f"\n{service.title} · {service.unit}")
+    say(
+        "Мастер остановит CrabServer и удалит службу и программы из {path}.",
+        "This will stop CrabServer and remove its service and binaries from {path}.",
+        path=service.directory,
+    )
+    say(
+        "Библиотека и учётные записи останутся в {data}, параметры в {env}.",
+        "The library and accounts will stay in {data}. Settings will stay in {env}.",
+        data=service.data, env=service.env,
+    )
+    if isinstance(service, Compose):
+        say("Образы Docker останутся на диске.", "Docker images will stay on disk.")
+    else:
+        say("Пользователь Linux и пакеты ОС сохранятся.", "The Linux user and OS packages will be kept.")
+    backup = confirm(tr("Сделать резервную копию перед удалением?", "Back up before removal?"), True)
+    if not confirm_change(tr("Удалить CrabServer?", "Uninstall CrabServer?")):
         return
 
+    running = service.running()
+    enabled = service.enabled()
+    binaries = [service.directory / "CrabServer", service.directory / "crabserver-gst"]
+    with tempfile.TemporaryDirectory() as tmp:
+        previous = remember([service.unit, *binaries], Path(tmp))
+        try:
+            if running:
+                service.stop()
+            if backup:
+                backup_service(service)
+            service.remove()
+            for binary in binaries:
+                binary.unlink(missing_ok=True)
+        except (Exception, KeyboardInterrupt):
+            say("Возвращаю прежнюю установку.", "Restoring the previous installation.")
+            restore_files(previous)
+            service.restore(enabled)
+            if running:
+                service.start()
+            raise
+    if service.directory.is_dir() and not any(service.directory.iterdir()):
+        service.directory.rmdir()
+    say("CrabServer удалён. Данные сохранены.", "CrabServer uninstalled. Data retained.")
+
+
+def assign_state_directory(user):
+    # Let systemd handle StateDirectory ownership even for a stopped service.
+    # This applies the same policy as startup without opening any server ports.
+    command(
+        "systemd-run", "--wait", "--collect", "--quiet",
+        f"--property=User={user.pw_name}",
+        f"--property=Group={grp.getgrgid(user.pw_gid).gr_name}",
+        "--property=StateDirectory=crabserver",
+        "--property=StateDirectoryMode=0700",
+        "/usr/bin/true",
+    )
+
+
+def change_service_user(service, settings, name):
+    require(
+        isinstance(service, Systemd),
+        "Смена пользователя доступна только для systemd.",
+        "Changing the service user requires systemd.",
+    )
+    say(
+        "Служба работает от {user}. Логины панели не изменятся.",
+        "The service runs as {user}. Dashboard accounts will stay the same.",
+        user=service.username,
+    )
+    if name is None:
+        name = input(tr("Новый пользователь Linux ", "New Linux user ")).strip()
+    if name == service.username:
+        say("Этот пользователь уже выбран.", "This user is already selected.")
+        return
+    target = service_account(name)
+    if target is None:
+        say(
+            "Мастер создаст системного пользователя {user} без входа в оболочку.",
+            "The installer will create the system account {user} with a nologin shell.",
+            user=name,
+        )
+    say(
+        "Пользователь {user} получит доступ к {path}, включая пароли в accs.db.",
+        "The user {user} will own {path}, including passwords in accs.db.",
+        user=name, path=service.data,
+    )
+    running = service.running()
+    if running:
+        say("Служба перезапустится. Просмотр прервётся.", "The service will restart and interrupt playback.")
+    else:
+        say("Служба останется остановленной.", "The service will remain stopped.")
+    say("Перед сменой мастер создаст резервную копию.", "A backup will be created before the change.")
+    if not confirm_change(tr("Сменить пользователя службы?", "Change the systemd service user?")):
+        return
+
+    old_user = pwd.getpwnam(service.username)
+    with tempfile.TemporaryDirectory() as tmp:
+        previous = remember([service.unit], Path(tmp))
+        try:
+            if running:
+                service.stop()
+            backup_service(service)
+            new_user = service_account(name, create=True)
+            atomic_write(service.unit, systemd_unit(new_user, settings), 0o644)
+            command("systemctl", "daemon-reload")
+            if running:
+                service.start()
+                verify_server(
+                    settings.port, settings.auth,
+                    address=settings.listener(), vps_host=settings.vps_host,
+                )
+            else:
+                assign_state_directory(new_user)
+            info = service.data.stat()
+            require(
+                (info.st_uid, info.st_gid) == (new_user.pw_uid, new_user.pw_gid)
+                and service.running() == running,
+                "Проверьте владельца данных и состояние службы.",
+                "Check the data owner and service status.",
+            )
+        except (Exception, KeyboardInterrupt):
+            say("Возвращаю прежнего пользователя службы.", "Restoring the previous service user.")
+            if running:
+                service.control("stop", check=False)
+            restore_files(previous)
+            command("systemctl", "daemon-reload")
+            if running:
+                service.start()
+            else:
+                assign_state_directory(old_user)
+            raise
+    say("Пользователь службы systemd теперь {user}.", "The systemd service user is now {user}.", user=name)
+
+
+def select_backend(backend, action):
+    if action == "user":
+        require(
+            backend != "docker",
+            "Смена пользователя доступна только для systemd.",
+            "Changing the service user requires systemd.",
+        )
+        return Systemd()
+    if not backend:
+        installed = [kind for kind in (Systemd, Compose) if kind.unit.exists()]
+        if action and len(installed) == 1:
+            return installed[0]()
+        if action == "check":
+            require(
+                installed,
+                "CrabServer не установлен.",
+                "CrabServer is not installed.",
+            )
+            raise InstallError(tr(
+                "Укажите --backend systemd или --backend docker.",
+                "Specify --backend systemd or --backend docker.",
+            ))
+        backend = choose(
+            tr("Как запустить CrabServer?", "How should CrabServer run?"),
+            [("systemd", tr("Служба systemd", "systemd service")), ("docker", "Docker Compose")],
+            "docker" if installed == [Compose] else "systemd",
+        )
+    return Compose() if backend == "docker" else Systemd()
+
+
+def choose_action(service, existing):
+    if not existing:
+        return choose(
+            tr("Новая установка", "New installation"),
+            [("install", tr("Установить CrabServer", "Install CrabServer")), ("exit", tr("Выйти", "Exit"))],
+            "install",
+        )
+
+    options = [
+        ("update", tr("Обновить сервер и сохранить настройки", "Update and keep settings and accounts")),
+        ("settings", tr("Изменить параметры или пароль без обновления", "Change settings or password only")),
+        ("both", tr("Обновить сервер и изменить параметры", "Update the server and change settings")),
+        ("check", tr("Проверить обновления", "Check for updates")),
+        ("downgrade", tr("Откатить до указанной версии", "Downgrade to a specific version")),
+    ]
+    if isinstance(service, Systemd):
+        options.append(("user", tr("Сменить пользователя службы systemd", "Change the systemd service user")))
+    options.extend([
+        ("uninstall", tr("Удалить CrabServer, сохранить данные", "Uninstall CrabServer and keep data")),
+        ("exit", tr("Выйти", "Exit")),
+    ])
+    return choose(
+        tr("CrabServer установлен. Что сделать?", "CrabServer is installed. What would you like to do?"),
+        options, "update",
+    )
+
+
+def plan_release(service, settings, action, existing, args):
+    version = args.version
+    current = None
+    if existing and not args.local:
+        current = installed_version(service)
+    if action == "downgrade":
+        require(
+            not args.local,
+            "Для отката запустите мастер без --local.",
+            "Run without --local to downgrade from GitHub.",
+        )
+        if args.downgrade is not None:
+            version = args.downgrade
+        if version is None:
+            say("Установлена версия {current}.", "Installed version {current}.", current=current)
+            print(RELEASES)
+            version = input(tr("Версия для отката (X.Y.Z) ", "Version to downgrade to (X.Y.Z) ")).strip()
+        require(
+            version_number(version) < version_number(current),
+            "Для отката укажите версию ниже {current}.",
+            "To downgrade, specify a version older than {current}.",
+            current=current,
+        )
+
+    package = select_release(settings.media, version, args.local)
+    if current is None:
+        return package, False
+    tag = package[0]
+    older = version_number(tag) < version_number(current)
+    if older and version is None:
+        raise InstallError(tr(
+            "Установленная версия новее {tag}. Для отката используйте --downgrade.",
+            "The installed version is newer than {tag}. Use --downgrade to roll back.",
+            tag=tag,
+        ))
+    if action == "update" and version is None and version_number(tag) == version_number(current):
+        say(
+            "Уже установлен CrabServer {version}. Перезапуск не нужен.",
+            "CrabServer {version} is up to date. No restart needed.",
+            version=current,
+        )
+        return None, False
+    if older:
+        say(
+            "Откат с {current} до {tag}. Старая версия может не открыть новые данные.",
+            "Downgrade from {current} to {tag}. The older version may not support newer data.",
+            current=current, tag=tag,
+        )
+        say(
+            "Перед заменой программы мастер сохранит копию в /var/backups/crabserver.",
+            "The installer will back up the installation to /var/backups/crabserver before replacing it.",
+        )
+    return package, older
+
+
+def show_result(reported, service, settings):
+    say("\n{server} запущен.", "\n{server} is running.", server=reported)
+    if settings.vps_host:
+        say("Адрес для подключения: {url}", "Connection address: {url}", url=settings.endpoint())
+        say(
+            "HTTPS и вход по паролю проверены на сервере. Проверьте доступ извне к порту TCP {port}.",
+            "HTTPS and sign-in were checked on the server. Check external access to TCP port {port}.",
+            port=settings.port,
+        )
+        if settings.vps_host != settings.address:
+            say(
+                "Проверьте, что DNS или проброс порта ведёт на {address}.",
+                "Check that DNS or port forwarding points to {address}.",
+                address=settings.address,
+            )
+        say(
+            "До ввода пароля сверьте отпечаток. Для плееров используйте доверенный сертификат.",
+            "Check the certificate fingerprint before signing in. Use a trusted certificate for players.",
+        )
+    elif settings.listener() != LOCAL:
+        say(
+            "Адрес для панели и плееров в домашней сети: {url}",
+            "Dashboard and players on the local network: {url}",
+            url=settings.endpoint(),
+        )
+    else:
+        say(
+            "Только на самом сервере: {url}. Внешний доступ выключен.",
+            "On this server only: {url}. External access is off.",
+            url=settings.endpoint(),
+        )
+        say(
+            "Для подключения по IP выберите домашнюю сеть или VPS в настройках мастера.",
+            "For access by IP, choose a local network or VPS in the installer settings.",
+        )
+    say("Управление: {path}", "Service file: {path}", path=service.unit)
+
+
+def wizard(args):
+    action = args.action
+    if args.downgrade is not None:
+        action = "downgrade"
+    elif args.service_user is not None:
+        action = "user"
+    service = select_backend(args.backend, action)
+    docker = isinstance(service, Compose)
+    protected_paths(service)
+    service.check()
+    existing = service.unit.exists()
+    require(
+        existing or not action,
+        "Установка {backend} не найдена. Запустите мастер без действия.",
+        "No {backend} installation found. Run the installer without an action.",
+        backend=service.title,
+    )
+    binary = service.directory / "CrabServer"
+    if not existing:
+        require(
+            not binary.exists() and not (service.directory / "crabserver-gst").exists(),
+            "Нашёл ручную установку. Сначала проверьте её каталог.",
+            "Found a manual installation. Check its directory first.",
+        )
+    if not action:
+        action = choose_action(service, existing)
+    if action == "exit":
+        return
+    if action == "uninstall":
+        return uninstall(service)
+    require(
+        not existing or binary.is_file(),
+        "Проверьте программу {path}.",
+        "Check the executable at {path}.",
+        path=binary,
+    )
     text = service.env.read_text(encoding="utf-8") if service.env.exists() else ""
     env = read_env(text)
     settings = Settings.load(env, service.enabled() if existing else True)
+    if action == "check":
+        return check_updates(service, settings)
+    if action == "user":
+        return change_service_user(service, settings, args.service_user)
+
     accounts = read_accounts(service.data / "accs.db")
     new_env = None
-    if action != "update":
+    if action not in ("update", "downgrade"):
         settings.edit(accounts, docker, existing and service.running())
-        if settings.media != "gst" and env.get("CRAB_GST_WORKER"):
-            raise InstallError(f"Сначала уберите пользовательский CRAB_GST_WORKER из {service.env}.")
+        require(
+            settings.media == "gst" or not env.get("CRAB_GST_WORKER"),
+            "Сначала уберите пользовательский CRAB_GST_WORKER из {path}.",
+            "Remove the custom CRAB_GST_WORKER from {path} first.",
+            path=service.env,
+        )
         new_env = update_env(text, settings.environment())
-    require(not settings.auth or settings.accounts or accounts, "Для авторизации нужен accs.db.")
+    require(
+        not settings.auth or settings.accounts or accounts,
+        "Для авторизации нужен accs.db.",
+        "Authentication requires accs.db.",
+    )
     if action == "settings" and settings.media == "gst":
         require(
             (service.directory / "crabserver-gst").is_file(),
             "Для установки модуля выберите «Обновить сервер и изменить параметры».",
+            "To install the worker, choose “Update the server and change settings”.",
         )
     backup = False
-    if existing or service.data.exists():
-        backup = confirm("Сделать закрытую резервную копию программы и данных?", True)
     package = None
-    source = "установленная версия"
+    source = tr("установленная версия", "installed version")
     if action != "settings":
-        package = select_release(settings.media, version, local)
-        source = f"{local.resolve() if local else package[0]} · {package[1]}"
+        package, backup = plan_release(service, settings, action, existing, args)
+        if not package:
+            return
+        source = f"{args.local.resolve() if args.local else package[0]} · {package[1]}"
+    if not backup and (existing or service.data.exists()):
+        backup = confirm(tr(
+            "Сделать закрытую резервную копию программы и данных?",
+            "Create a private backup of the program and data?",
+        ), True)
+
     print(f"\n{service.title} · {source} · {service.directory}")
     settings.describe()
-    print(f"Данные и настройки входа хранятся в {service.data}.")
+    if not docker:
+        say("Пользователь службы: {user}", "Service user: {user}", user=service.username)
+    say(
+        "Данные и настройки входа хранятся в {path}.",
+        "Data and accounts are stored in {path}.",
+        path=service.data,
+    )
     if settings.accounts:
-        print("Запишу логин и пароль в accs.db. Файл будет доступен только владельцу и root.")
+        say(
+            "Логин и пароль сохранятся в accs.db. Файл будет доступен только владельцу и root.",
+            "Credentials will be saved in accs.db. Only the owner and root can read the file.",
+        )
     if PACKAGES[settings.media]:
-        target = "в образе" if docker else "через apt"
-        print(f"Зависимости {target}: " + ", ".join(PACKAGES[settings.media]))
+        target = tr("в образе", "in the image") if docker else tr("через apt", "via apt")
+        say(
+            "Зависимости {target}: {packages}",
+            "Dependencies {target}: {packages}",
+            target=target, packages=", ".join(PACKAGES[settings.media]),
+        )
     if existing:
-        print("При применении сервер будет перезапущен, текущий просмотр прервётся.")
-    if not confirm("Применить изменения и запустить сервер?"):
-        print("Отменено. Файлы и служба не изменены.")
+        say(
+            "При применении сервер будет перезапущен, текущий просмотр прервётся.",
+            "Applying changes will restart the server and interrupt playback.",
+        )
+    prompt = tr("Применить изменения и запустить сервер?", "Apply changes and start the server?")
+    if not confirm_change(prompt):
         return
 
     with tempfile.TemporaryDirectory() as tmp:
         binaries = service.directory
         if package:
             binaries = Path(tmp)
-            download(binaries, *package, local, settings.media)
+            download(binaries, *package, args.local, settings.media)
         tag = package[0] if package else None
         reported = apply(service, settings, binaries, new_env, backup, existing, tag)
+    show_result(reported, service, settings)
 
-    print(f"\n{reported} отвечает на http://{LOCAL}:{settings.port}/")
-    if settings.address == LOCAL:
-        print(f"Туннель с вашего ПК: ssh -N -L 127.0.0.1:18090:127.0.0.1:{settings.port} user@server")
-        print("После подключения откройте http://127.0.0.1:18090/ на своём компьютере.")
-    elif settings.address != "auto":
-        print(f"Адрес для плееров в домашней сети: http://{settings.address}:{settings.port}")
-    print(f"Управление: {service.unit}")
+
+def parse_args(argv=None):
+    global LANGUAGE
+    language = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    lang_option = language.add_argument("--lang", choices=["ru", "en"])
+    LANGUAGE = language.parse_known_args(argv)[0].lang or "ru"
+    lang_option.help = tr("Язык мастера", "Installer language")
+    parser = argparse.ArgumentParser(
+        parents=[language],
+        description=tr("Установка и обслуживание CrabServer на Linux.", __doc__),
+        allow_abbrev=False,
+    )
+    parser.add_argument("--backend", choices=["systemd", "docker"], help=tr("Способ запуска", "Service type"))
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument(
+        "--check-updates", "--check", dest="action", action="store_const", const="check",
+        help=tr("Проверить обновления без установки", "Check for updates without installing"),
+    )
+    options.add_argument(
+        "--update", dest="action", action="store_const", const="update",
+        help=tr("Обновить сервер с сохранением настроек", "Update the server and keep settings"),
+    )
+    options.add_argument(
+        "--configure", dest="action", action="store_const", const="settings",
+        help=tr("Изменить адрес, параметры или пароль", "Change the address, settings or password"),
+    )
+    options.add_argument(
+        "--downgrade", metavar="X.Y.Z",
+        help=tr("Откатить до указанной версии", "Downgrade to a specific version"),
+    )
+    options.add_argument(
+        "--uninstall", "--remove", dest="action", action="store_const", const="uninstall",
+        help=tr("Удалить сервер с сохранением данных", "Uninstall and keep data"),
+    )
+    options.add_argument(
+        "--service-user", "--change-user", metavar="USER",
+        help=tr("Сменить пользователя службы systemd", "Change the systemd service user"),
+    )
+    options.add_argument(
+        "--version", metavar="X.Y.Z",
+        help=tr("Конкретная версия из GitHub Releases", "Use a specific GitHub release"),
+    )
+    options.add_argument(
+        "--local", type=Path, metavar="DIR",
+        help=tr("Папка с архивом Linux и файлом .sha256", "Folder with the Linux archive and .sha256 file"),
+    )
+    return parser.parse_args(argv)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", choices=["systemd", "docker"], help="Способ установки")
-    source = parser.add_mutually_exclusive_group()
-    source.add_argument("--version", metavar="X.Y.Z", help="Конкретная версия из GitHub Releases")
-    source.add_argument("--local", type=Path, help="Папка с архивом Linux и файлом .sha256")
-    args = parser.parse_args()
-    require(sys.platform == "linux", "Запустите установщик на Linux.")
-    require(sys.stdin.isatty(), "Скачайте файл и запустите в интерактивном терминале.")
-    require(os.geteuid() == 0, "Используйте sudo или запустите установщик от root.")
+    global LANGUAGE
+    args = parse_args()
+    require(sys.platform == "linux", "Запустите установщик на Linux.", "Run the installer on Linux.")
+    interactive = args.action != "check"
+    if interactive:
+        require(
+            sys.stdin.isatty(),
+            "Запустите мастер в интерактивном терминале.",
+            "Run the installer in an interactive terminal.",
+        )
+        if not args.lang:
+            LANGUAGE = choose_language()
+    require(
+        os.geteuid() == 0,
+        "Используйте sudo или запустите установщик от root.",
+        "Use sudo or run the installer as root.",
+    )
     os.umask(0o077)
     os.environ["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    print("CrabServer · Установка и обновление")
-    print("Enter оставляет предложенное значение. Для отмены нажмите Ctrl+C.")
-    with open("/run/crabserver-install.lock", "w") as lock:
+    say("CrabServer · Установка и обслуживание", "CrabServer · Installation and maintenance")
+    if interactive:
+        say(
+            "Enter оставляет предложенное значение. Для отмены нажмите Ctrl+C.",
+            "Press Enter to accept the default or Ctrl+C to cancel.",
+        )
+    with open("/run/crabserver-install.lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise InstallError("Уже запущен другой установщик.") from None
-        wizard(args.backend, args.version, args.local)
+            raise InstallError(tr(
+                "Уже запущен другой установщик.",
+                "Another installer is already running.",
+            )) from None
+        wizard(args)
 
 
 if __name__ == "__main__":
     try:
         main()
     except (KeyboardInterrupt, EOFError):
-        sys.exit("\nОперация прервана.")
+        sys.exit(tr("\nОперация прервана.", "\nOperation cancelled."))
     except getpass.GetPassWarning:
-        sys.exit("Терминал не поддерживает скрытый ввод пароля.")
+        sys.exit(tr("Терминал не поддерживает скрытый ввод пароля.", "This terminal cannot hide passwords."))
     except urllib.error.HTTPError as error:
-        sys.exit(f"GitHub вернул HTTP {error.code}. Проверьте релиз или повторите позже. {RELEASES}")
+        sys.exit(tr(
+            "GitHub вернул HTTP {code}. Проверьте релиз или повторите позже. {url}",
+            "GitHub returned HTTP {code}. Check the release or retry later. {url}",
+            code=error.code, url=RELEASES,
+        ))
     except subprocess.CalledProcessError as error:
-        sys.exit(f"Не удалось выполнить {error.cmd[0]}. Код завершения {error.returncode}.")
-    except (InstallError, OSError, KeyError, ValueError, tarfile.TarError, http.client.HTTPException) as error:
-        sys.exit(f"Установка не завершена. {error}")
+        sys.exit(tr(
+            "Не удалось выполнить {cmd}. Код завершения {code}.",
+            "{cmd} failed with exit code {code}.",
+            cmd=error.cmd[0], code=error.returncode,
+        ))
+    except (
+        InstallError, OSError, KeyError, ValueError, tarfile.TarError,
+        http.client.HTTPException, subprocess.TimeoutExpired,
+    ) as error:
+        sys.exit(tr("Операция не завершена. {error}", "Operation failed. {error}", error=error))

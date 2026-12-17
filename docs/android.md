@@ -224,7 +224,7 @@ python3 scripts/package-android.py
 
 ## Источник обновлений CrabPlay
 
-С версии 1.1.4 клиент обновляется из [релизов CrabPlay](https://github.com/Sheinices/CrabPlay/releases),
+Клиент обновляется из [репозитория CrabPlay](https://github.com/Sheinices/CrabPlay/releases/latest),
 а сервер и ffprobe — из [релизов CrabServer](https://github.com/Sheinices/CrabServer/releases).
 У каждого репозитория свой `updates.json`. Черновики и предварительные
 версии пропускаются. Для перехода с 1.1.3 установите APK клиента вручную
@@ -233,9 +233,12 @@ python3 scripts/package-android.py
 
 | Проект Gradle | Пакет Android | `versionCode` | Файл для публикации |
 | --- | --- | --- | --- |
-| `:app` | `org.crabplay` | 6 | `CrabPlay-1.1.4-universal.apk` |
-| `:serverkit` | `org.crabplay.serverkit` | 2 | `CrabServer-0.2.2-<abi>.apk` |
+| `:app` | `org.crabplay` | из `app/build.gradle` | `CrabPlay-<версия>-universal.apk` |
+| `:serverkit` | `org.crabplay.serverkit` | 3 | `CrabServer-0.2.3-<abi>.apk` |
 | `:probe` | `org.crabplay.ffprobe` | 1 | `ffprobe-9.1-<abi>.apk` |
+
+Для APK клиента подставьте `versionName` из `app/build.gradle` вместо
+`<версия>`. Перед публикацией увеличьте `versionCode` клиента.
 
 Для сборки нужны исходники отдельного проекта **CrabPlay**, Python 3.8+,
 JDK 17, Android SDK Platform 36 и Build Tools 36.0.0. Укажите путь к SDK
@@ -269,7 +272,7 @@ python3 scripts/update_manifest.py --github --dist dist/CrabServer > dist/CrabSe
 и SHA-256. В каждом репозитории создайте публичный стабильный выпуск.
 Сохраните имена файлов.
 
-- В [CrabPlay](https://github.com/Sheinices/CrabPlay/releases) загрузите
+- В [репозиторий CrabPlay](https://github.com/Sheinices/CrabPlay) загрузите
   APK клиента и `updates.json` из `dist/CrabPlay`. Поля клиента находятся
   в корне JSON.
 - В [CrabServer](https://github.com/Sheinices/CrabServer/releases) загрузите

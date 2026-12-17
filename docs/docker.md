@@ -2,7 +2,11 @@
 
 [Все руководства](README.md) · [Мастер с готовой сборкой](install.md) · [Linux без контейнера](linux.md) · [Доступ](access.md)
 
-Этот вариант собирает образ из исходников CrabServer. Нужны Docker с
+Если вы устанавливали готовую сборку через мастер, используйте
+[команды обслуживания](install.md#обслуживание-сервера) с `--backend docker`.
+Мастер хранит данные в `/var/lib/crabserver-docker`.
+
+Вариант ниже собирает образ из исходников CrabServer. Нужны Docker с
 [Compose](https://docs.docker.com/compose/install/), доступ к сети при сборке
 и исходники проекта. Если у вас `CrabServer-source.tar.gz`, распакуйте архив.
 Откройте папку, где лежат `compose.yaml`, `Dockerfile`, `Cargo.lock`, `src`,
