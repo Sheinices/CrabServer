@@ -234,7 +234,7 @@ python3 scripts/package-android.py
 | Проект Gradle | Пакет Android | `versionCode` | Файл для публикации |
 | --- | --- | --- | --- |
 | `:app` | `org.crabplay` | 6 | `CrabPlay-1.1.4-universal.apk` |
-| `:serverkit` | `org.crabplay.serverkit` | 1 | `CrabServer-0.2.1-<abi>.apk` |
+| `:serverkit` | `org.crabplay.serverkit` | 2 | `CrabServer-0.2.2-<abi>.apk` |
 | `:probe` | `org.crabplay.ffprobe` | 1 | `ffprobe-9.1-<abi>.apk` |
 
 Для сборки нужны исходники отдельного проекта **CrabPlay**, Python 3.8+,

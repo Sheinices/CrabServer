@@ -39,7 +39,7 @@
 **При удалении CrabPlay вы потеряете локальную библиотеку и настройки.**
 
 Если переносите модули вручную, откройте [релизы CrabServer](https://github.com/Sheinices/CrabServer/releases).
-Выберите `CrabServer-0.2.1-<abi>.apk` и, при необходимости, `ffprobe-9.1-<abi>.apk`
+Выберите `CrabServer-0.2.2-<abi>.apk` и, при необходимости, `ffprobe-9.1-<abi>.apk`
 с одинаковым окончанием имени. Архив `CrabServer-android.zip` содержит
 [библиотеку для разработчиков](android.md).
 
