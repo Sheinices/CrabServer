@@ -28,6 +28,19 @@ GStreamer в трёх `Cargo.toml` и трёх `Cargo.lock`. Он также о�
 тела ответа для VoKino обозначает совместимость с протоколом плеера.
 Его не меняют при выпуске новой версии.
 
+## Сборка для iOS и tvOS
+
+На Mac с [настроенными Xcode и Rust](../docs/apple.md#сборка-из-исходников) выполните
+`python3 scripts/package-apple.py --both`. Команда соберёт четыре библиотеки
+ARM64 для устройств и симуляторов, проверит их линковку со Swift и создаст
+в `dist/` два архива с интерфейсами CrabServerKit и TSBridge.
+
+В GitHub Actions четыре цели Rust собираются параллельно на отдельных Mac.
+Итоговое задание загружает их в `target/apple-slices/<цель>/libcrabserver_kit.a`
+и запускает `python3 scripts/package-apple.py --from-slices target/apple-slices --both`.
+Если не прошла только упаковка, повторите неудавшиеся задания, пока хранятся
+промежуточные библиотеки. Срок их хранения составляет один день.
+
 ## Изменения мастера Linux
 
 После правок `scripts/install.py` обновите значение `installer_sha256`

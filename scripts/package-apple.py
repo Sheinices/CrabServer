@@ -2,22 +2,15 @@
 """Build a four-slice ARM64 XCFramework with the CrabServerKit and TSBridge APIs."""
 
 import argparse
-import os
 from pathlib import Path
 import plistlib
 import shutil
 import tempfile
 
-from mobile_build import DIST, MOBILE, archive, build, documents, output, publish, run
+from apple_build import SLICES, build_slice
+from mobile_build import DIST, MOBILE, archive, documents, output, publish, run
 
 
-# Each simulator slice needs a separate target triple even when both CPUs are ARM64.
-SLICES = [
-    ("aarch64-apple-ios", "iphoneos", "ios", "17.0", False),
-    ("aarch64-apple-ios-sim", "iphonesimulator", "ios", "17.0", True),
-    ("aarch64-apple-tvos", "appletvos", "tvos", "15.0", False),
-    ("aarch64-apple-tvos-sim", "appletvsimulator", "tvos", "15.0", True),
-]
 SYMBOLS = {
     "_TSStart", "_TSStop", "_TSGetPort",
     "_CrabServerStart", "_CrabServerStartForPlayer",
@@ -51,20 +44,20 @@ def verify(library, headers, sdk, platform, version, simulator):
     print(f"Swift and C symbols verified for {triple}", flush=True)
 
 
-def package(tsbridge):
-    env = dict(os.environ, IPHONEOS_DEPLOYMENT_TARGET="17.0", TVOS_DEPLOYMENT_TARGET="15.0")
-    env.pop("SDKROOT", None)
-    # Native dependencies in the static libraries can retain Cargo's path in DWARF.
-    cargo = Path(env.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
-    flags = (
-        f"-ffile-prefix-map={cargo}=/cargo -fdebug-prefix-map={cargo}=/cargo "
-        "-fdebug-compilation-dir=/cargo"
-    )
-    for target, *_ in SLICES:
-        for prefix in ("CFLAGS", "CXXFLAGS"):
-            key = prefix + "_" + target.replace("-", "_")
-            env[key] = (env.get(key, env.get(prefix, "")) + " " + flags).strip()
+def libraries(directory):
+    if directory is None:
+        return {target: build_slice(target) for target, *_ in SLICES}
 
+    result = {}
+    for target, *_ in SLICES:
+        library = directory / target / "libcrabserver_kit.a"
+        if not library.is_file() or library.is_symlink():
+            raise FileNotFoundError(f"Missing static library for {target}: {library}")
+        result[target] = library
+    return result
+
+
+def package(tsbridge, products):
     framework = "TSBridge" if tsbridge else "CrabServerKit"
     name = "tsbridge" if tsbridge else "CrabServerKit"
     DIST.mkdir(exist_ok=True)
@@ -79,11 +72,10 @@ def package(tsbridge):
             module.write_text(text, encoding="utf-8")
         command = ["xcodebuild", "-create-xcframework"]
         for target, sdk, platform, version, simulator in SLICES:
-            products = build(target, "staticlib", env)
             folder = work / target
             folder.mkdir()
             library = folder / f"lib{name}.a"
-            shutil.copyfile(products / "libcrabserver_kit.a", library)
+            shutil.copyfile(products[target], library)
             verify(library, headers, sdk, platform, version, simulator)
             command.extend(["-library", library, "-headers", headers])
 
@@ -106,8 +98,17 @@ def package(tsbridge):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--tsbridge", action="store_true", help="Build TSBridge.xcframework for existing clients"
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tsbridge", action="store_true", help="Build TSBridge.xcframework")
+    mode.add_argument("--prisma", dest="tsbridge", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument(
+        "--both", action="store_true", help="Build both interfaces from the same libraries"
     )
-    parser.add_argument("--prisma", dest="tsbridge", action="store_true", help=argparse.SUPPRESS)
-    package(parser.parse_args().tsbridge)
+    parser.add_argument(
+        "--from-slices", type=Path, metavar="DIR", help="Reuse static libraries in DIR/<target>/"
+    )
+    args = parser.parse_args()
+    products = libraries(args.from_slices)
+    package(args.tsbridge, products)
+    if args.both:
+        package(True, products)

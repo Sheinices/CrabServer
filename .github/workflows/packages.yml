@@ -213,8 +213,46 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  apple-slice:
+    name: Rust for ${{ matrix.target }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - aarch64-apple-ios
+          - aarch64-apple-ios-sim
+          - aarch64-apple-tvos
+          - aarch64-apple-tvos-sim
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      - name: Compile ${{ matrix.target }}
+        if: hashFiles('scripts/apple_build.py') != ''
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
+          export PATH="$(dirname "$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" cargo)"):$PATH"
+          python3 scripts/apple_build.py "$TARGET"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: hashFiles('scripts/apple_build.py') != ''
+        with:
+          name: ${{ matrix.target }}
+          path: target/mobile/${{ matrix.target }}/release/libcrabserver_kit.a
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+
   apple:
     name: iOS and tvOS XCFrameworks
+    needs: apple-slice
     runs-on: macos-15
     timeout-minutes: 180
     env:
@@ -225,21 +263,35 @@ jobs:
           ref: ${{ inputs.commit }}
           persist-credentials: false
 
-      - name: Check Xcode SDKs and install Rust device and simulator targets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: hashFiles('scripts/apple_build.py') != ''
+        with:
+          pattern: aarch64-apple-*
+          path: target/apple-slices
+
+      - name: Check Xcode SDKs and prepare Cargo metadata
         run: |
           xcodebuild -version
           for sdk in iphoneos iphonesimulator appletvos appletvsimulator; do
             xcrun --sdk "$sdk" --show-sdk-path
           done
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
-            --target aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-tvos,aarch64-apple-tvos-sim
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          # Old tags have no separate slice builder. Keep their original build path.
+          if [[ ! -f scripts/apple_build.py ]]; then
+            rustup target add --toolchain "$RUSTUP_TOOLCHAIN" \
+              aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-tvos aarch64-apple-tvos-sim
+          fi
           dirname "$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" cargo)" >> "$GITHUB_PATH"
 
       - name: Build and verify both framework interfaces
         run: |
           cargo fetch --locked --manifest-path mobile/Cargo.toml
-          python3 scripts/package-apple.py
-          python3 scripts/package-apple.py --tsbridge
+          if [[ -f scripts/apple_build.py ]]; then
+            python3 scripts/package-apple.py --from-slices target/apple-slices --both
+          else
+            python3 scripts/package-apple.py
+            python3 scripts/package-apple.py --tsbridge
+          fi
           unzip -tq dist/CrabServer-CrabServerKit.xcframework.zip
           unzip -tq dist/CrabServer-TSBridge.xcframework.zip
 
