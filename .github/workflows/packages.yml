@@ -1,0 +1,238 @@
+name: Build CrabServer packages
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Existing release tag to build
+        required: true
+        type: string
+      commit:
+        description: Resolved commit of the release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: '1.95.0'
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: Linux x86-64 and ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      - name: Install Rust and musl targets
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
+            --target aarch64-unknown-linux-musl,x86_64-unknown-linux-musl
+          # The license collector runs cargo metadata --offline.
+          cargo fetch --locked
+
+      - name: Verify and install Zig and cargo-zigbuild
+        working-directory: ${{ runner.temp }}
+        env:
+          ZIG_VERSION: '0.16.0'
+          ZIG_SHA256: 70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+          ZIGBUILD_VERSION: '0.22.3'
+          ZIGBUILD_SHA256: 6a014d41ba41ca4b69ca4c4819b9f78a41b0197b5d486904e31c1244e3686190
+        run: |
+          curl --fail --location --retry 4 --output zig.tar.xz \
+            "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz"
+          curl --fail --location --retry 4 --output zigbuild.tar.xz \
+            "https://github.com/rust-cross/cargo-zigbuild/releases/download/v$ZIGBUILD_VERSION/cargo-zigbuild-x86_64-unknown-linux-gnu.tar.xz"
+          echo "$ZIG_SHA256  zig.tar.xz" | sha256sum --check
+          echo "$ZIGBUILD_SHA256  zigbuild.tar.xz" | sha256sum --check
+
+          mkdir zig zigbuild
+          tar -xJf zig.tar.xz -C zig --strip-components=1
+          tar -xJf zigbuild.tar.xz -C zigbuild
+          tool="$(find zigbuild -type f -name cargo-zigbuild -print -quit)"
+          install -m 755 "$tool" zig/cargo-zigbuild
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+
+      - name: Package both Linux architectures
+        run: |
+          zig version
+          cargo zigbuild --version
+          ./scripts/package-linux.sh
+          tar -tzf dist/CrabServer-linux-amd64.tar.gz > /dev/null
+          tar -tzf dist/CrabServer-linux-arm64.tar.gz > /dev/null
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-linux
+          path: |
+            dist/CrabServer-linux-amd64.tar.gz
+            dist/CrabServer-linux-arm64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    name: Windows x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      - name: Install Rust and the Windows target
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
+            --target x86_64-pc-windows-gnullvm
+          cargo fetch --locked
+          if ! command -v nasm > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends nasm
+          fi
+
+      - name: Verify and unpack LLVM-MinGW
+        working-directory: ${{ runner.temp }}
+        env:
+          LLVM_MINGW_VERSION: '20261215'
+          LLVM_MINGW_SHA256: 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
+        run: |
+          file="llvm-mingw-$LLVM_MINGW_VERSION-ucrt-ubuntu-22.04-x86_64.tar.xz"
+          curl --fail --location --retry 4 --output "$file" \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VERSION/$file"
+          echo "$LLVM_MINGW_SHA256  $file" | sha256sum --check
+          mkdir llvm-mingw
+          tar -xJf "$file" -C llvm-mingw --strip-components=1
+
+      - name: Cross-compile and verify the Windows executable
+        run: |
+          python3 scripts/package-windows.py --llvm-mingw "$RUNNER_TEMP/llvm-mingw"
+          unzip -tq dist/CrabServer-windows-amd64.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-windows
+          path: dist/CrabServer-windows-amd64.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  macos:
+    name: macOS ARM64
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      - name: Select ARM64 Rust and Xcode
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          dirname "$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" cargo)" >> "$GITHUB_PATH"
+
+      - name: Build and verify the macOS archive
+        run: |
+          cargo fetch --locked
+          ./scripts/package-macos.sh
+          unzip -tq dist/CrabServer-macos-arm64.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-macos
+          path: dist/CrabServer-macos-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  apple:
+    name: iOS and tvOS XCFrameworks
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      - name: Check Xcode SDKs and install Rust device and simulator targets
+        run: |
+          xcodebuild -version
+          for sdk in iphoneos iphonesimulator appletvos appletvsimulator; do
+            xcrun --sdk "$sdk" --show-sdk-path
+          done
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
+            --target aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-tvos,aarch64-apple-tvos-sim
+          dirname "$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" cargo)" >> "$GITHUB_PATH"
+
+      - name: Build and verify both framework interfaces
+        run: |
+          cargo fetch --locked --manifest-path mobile/Cargo.toml
+          python3 scripts/package-apple.py
+          python3 scripts/package-apple.py --tsbridge
+          unzip -tq dist/CrabServer-CrabServerKit.xcframework.zip
+          unzip -tq dist/CrabServer-TSBridge.xcframework.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-apple
+          path: |
+            dist/CrabServer-CrabServerKit.xcframework.zip
+            dist/CrabServer-TSBridge.xcframework.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  docs:
+    name: Documentation and tagged sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Build the standalone handbook and examples
+        run: |
+          npm install --prefix target/docs-tools --no-save --no-package-lock --ignore-scripts \
+            markdown-it@14.3.4 github-slugger@2.0.0
+          python3 scripts/package-docs.py
+          test -s dist/CrabServer-Guide.html
+          unzip -tq dist/CrabServer-Documentation.zip
+
+      - name: Archive only files from the release commit
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          git archive --format=tar.gz --prefix="CrabServer-${RELEASE_TAG#v}/" \
+            --output=dist/CrabServer-source.tar.gz HEAD
+          tar -tzf dist/CrabServer-source.tar.gz > /dev/null
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-docs
+          path: |
+            dist/CrabServer-Guide.html
+            dist/CrabServer-Documentation.zip
+            dist/CrabServer-source.tar.gz
+          if-no-files-found: error
+          compression-level: 0
