@@ -231,14 +231,21 @@ python3 scripts/package-android.py
 поверх предыдущей версии с той же подписью. Автообновление 1.1.3 проверяет
 прежний репозиторий и не увидит выпуск в CrabPlay.
 
+При [выпуске CrabServer через GitHub Actions](rust.md#выпуск-через-github-actions)
+достаточно нового тега. Сборка подставляет номер в сервер и модуль
+`:serverkit`, вычисляет `versionCode` и публикует подписанные APK
+вместе с `updates.json`. Для своей сборки вручную используйте инструкции ниже.
+
+### Локальная сборка модулей
+
 | Проект Gradle | Пакет Android | `versionCode` | Файл для публикации |
 | --- | --- | --- | --- |
 | `:app` | `org.crabplay` | из `app/build.gradle` | `CrabPlay-<версия>-universal.apk` |
 | `:serverkit` | `org.crabplay.serverkit` | 3 | `CrabServer-0.2.3-<abi>.apk` |
 | `:probe` | `org.crabplay.ffprobe` | 1 | `ffprobe-9.1-<abi>.apk` |
 
-Для APK клиента подставьте `versionName` из `app/build.gradle` вместо
-`<версия>`. Перед публикацией увеличьте `versionCode` клиента.
+Вместо `<версия>` подставьте `versionName` собранного APK клиента.
+Для установки обновления поверх предыдущей версии нужен больший `versionCode`.
 
 Для сборки нужны исходники отдельного проекта **CrabPlay**, Python 3.8+,
 JDK 17, Android SDK Platform 36 и Build Tools 36.0.0. Укажите путь к SDK
@@ -280,8 +287,10 @@ python3 scripts/update_manifest.py --github --dist dist/CrabServer > dist/CrabSe
   находятся в объектах `server` и `ffprobe`. В каждом модуле
   `org.crabplay.MODULE_API` и поле `api` равны `1`.
 
-Для отдельного обновления сервера увеличьте `versionCode` в `serverkit/build.gradle`,
-задайте нужный `versionName` и соберите `:serverkit:assembleRelease`. Положите
+Для отдельной сборки сервера передайте в Gradle `-PserverVersion=X.Y.Z` и
+`-PserverVersionCode=N` при запуске `:serverkit:assembleRelease`. Подставьте
+номер выпуска вместо `X.Y.Z`. Значение `N` получите в корне CrabServer
+командой `python3 scripts/version.py --android-code X.Y.Z`. Положите
 в чистый каталог `dist/CrabServer` три новых подписанных APK сервера, выполните
 вторую команду генерации JSON и опубликуйте файлы в CrabServer. Так же
 можно выпустить только ffprobe.

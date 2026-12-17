@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 import install
 
@@ -130,6 +131,28 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(install.select_release("direct", "v0.2.1", None), ("v0.2.1", NAME))
             with self.assertRaises(install.InstallError):
                 install.select_release("direct", "v0.2.1/../file", None)
+
+    @patch("platform.machine", return_value="aarch64")
+    def test_numeric_tag_for_pinned_release(self, _machine):
+        tagged = install.API + "/tags/v0.2.4"
+        numeric = install.API + "/tags/0.2.4"
+        missing = HTTPError(tagged, 404, "Not Found", {}, io.BytesIO())
+        with patch.object(install, "fetch", side_effect=[missing, json.dumps(release("0.2.4"))]) as fetch:
+            self.assertEqual(install.select_release("gst", "0.2.4", None), ("0.2.4", NAME))
+            self.assertEqual([call.args[0] for call in fetch.call_args_list], [tagged, numeric])
+
+    def test_pinned_release_does_not_retry_other_errors_or_accept_another_tag(self):
+        denied = HTTPError(install.API, 403, "Forbidden", {}, io.BytesIO())
+        self.addCleanup(denied.close)
+        with patch.object(install, "fetch", side_effect=denied) as fetch:
+            with self.assertRaises(HTTPError):
+                install.select_release("gst", "0.2.4", None)
+            fetch.assert_called_once()
+
+        missing = HTTPError(install.API, 404, "Not Found", {}, io.BytesIO())
+        with patch.object(install, "fetch", side_effect=[missing, json.dumps(release("0.2.5"))]):
+            with self.assertRaises(install.InstallError):
+                install.select_release("gst", "0.2.4", None)
 
     @patch("platform.machine", return_value="aarch64")
     def test_local_install_does_not_contact_github(self, machine):

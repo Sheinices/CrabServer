@@ -3747,6 +3747,11 @@ python3 scripts/package-android.py
 версии пропускаются. Для перехода с 1.1.3 установите APK клиента вручную
 поверх предыдущей версии с той же подписью. Автообновление 1.1.3 проверяет
 прежний репозиторий и не увидит выпуск в CrabPlay.</p>
+<p>При <a href="#rust--выпуск-через-github-actions">выпуске CrabServer через GitHub Actions</a>
+достаточно нового тега. Сборка подставляет номер в сервер и модуль
+<code>:serverkit</code>, вычисляет <code>versionCode</code> и публикует подписанные APK
+вместе с <code>updates.json</code>. Для своей сборки вручную используйте инструкции ниже.</p>
+<h3 id="android--локальная-сборка-модулей">Локальная сборка модулей</h3>
 <table>
 <thead>
 <tr>
@@ -3777,8 +3782,8 @@ python3 scripts/package-android.py
 </tr>
 </tbody>
 </table>
-<p>Для APK клиента подставьте <code>versionName</code> из <code>app/build.gradle</code> вместо
-<code>&lt;версия&gt;</code>. Перед публикацией увеличьте <code>versionCode</code> клиента.</p>
+<p>Вместо <code>&lt;версия&gt;</code> подставьте <code>versionName</code> собранного APK клиента.
+Для установки обновления поверх предыдущей версии нужен больший <code>versionCode</code>.</p>
 <p>Для сборки нужны исходники отдельного проекта <strong>CrabPlay</strong>, Python 3.8+,
 JDK 17, Android SDK Platform 36 и Build Tools 36.0.0. Укажите путь к SDK
 в <code>ANDROID_HOME</code>. В <code>app/libs/</code> положите <code>CrabServerKit.aar</code> для <code>:serverkit</code>
@@ -3812,8 +3817,10 @@ APK модулей и <code>updates.json</code> из <code>dist/CrabServer</code
 находятся в объектах <code>server</code> и <code>ffprobe</code>. В каждом модуле
 <code>org.crabplay.MODULE_API</code> и поле <code>api</code> равны <code>1</code>.</li>
 </ul>
-<p>Для отдельного обновления сервера увеличьте <code>versionCode</code> в <code>serverkit/build.gradle</code>,
-задайте нужный <code>versionName</code> и соберите <code>:serverkit:assembleRelease</code>. Положите
+<p>Для отдельной сборки сервера передайте в Gradle <code>-PserverVersion=X.Y.Z</code> и
+<code>-PserverVersionCode=N</code> при запуске <code>:serverkit:assembleRelease</code>. Подставьте
+номер выпуска вместо <code>X.Y.Z</code>. Значение <code>N</code> получите в корне CrabServer
+командой <code>python3 scripts/version.py --android-code X.Y.Z</code>. Положите
 в чистый каталог <code>dist/CrabServer</code> три новых подписанных APK сервера, выполните
 вторую команду генерации JSON и опубликуйте файлы в CrabServer. Так же
 можно выпустить только ffprobe.</p>
@@ -3906,6 +3913,18 @@ async fn main() -&gt; anyhow::Result&lt;()&gt; {
 Путь <code>./data</code> в примере зависит от рабочей директории программы.</li>
 </ul>
 <h2 id="rust--собрать-комплекты-для-распространения">Собрать комплекты для распространения</h2>
+<h3 id="rust--выпуск-через-github-actions">Выпуск через GitHub Actions</h3>
+<p>Отправьте изменения в <code>main</code>. На странице <a href="https://github.com/Sheinices/CrabServer/releases/new" target="_blank" rel="noopener noreferrer">нового выпуска</a>
+создайте тег <code>vX.Y.Z</code> или <code>X.Y.Z</code> с новым номером, выберите нужный коммит
+и нажмите <strong>Publish release</strong>. Номер берётся из тега. Вручную менять Cargo,
+Gradle и статьи перед выпуском не требуется.</p>
+<p><a href="https://github.com/Sheinices/CrabServer/actions/workflows/release.yml" target="_blank" rel="noopener noreferrer">CrabServer release</a>
+подставит версию во все сборки, пересоберёт встроенное руководство и
+создаст <code>updates.json</code> для Android. После завершения задания <strong>publish</strong>
+файлы доступны в <strong>Assets</strong>. Чтобы повторить сборку с тем же номером,
+используйте <code>CrabServer-source.tar.gz</code>. В автоматических архивах GitHub
+<strong>Source code</strong> сохранены исходные файлы коммита.</p>
+<h3 id="rust--локальная-сборка">Локальная сборка</h3>
 <p>Команды выполняйте из корня CrabServer. Для скриптов упаковки нужен Python 3.
 Поскольку состав зависимостей различается по платформам, сохраняйте лицензии
 и уведомления из созданных архивов.</p>

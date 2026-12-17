@@ -110,11 +110,22 @@ def synchronize(version, check):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", nargs="?", help="Номер выпуска X.Y.Z или vX.Y.Z")
-    parser.add_argument("--check", action="store_true", help="Только проверить, без записи")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Только проверить, без записи")
+    mode.add_argument(
+        "--android-code",
+        action="store_true",
+        help="Проверить тег и вывести только versionCode для GitHub Actions",
+    )
     args = parser.parse_args()
-    version = args.version.removeprefix("v") if args.version else project_version()
+    if args.android_code and args.version is None:
+        parser.error("Укажите тег выпуска для --android-code")
+    version = args.version.removeprefix("v") if args.version is not None else project_version()
     if not re.fullmatch(VERSION, version):
         parser.error("Укажите версию в формате X.Y.Z или vX.Y.Z")
+    if args.android_code:
+        print(android_code(version))
+        return
     synchronize(version, check=args.check or not args.version)
     print(f"CrabServer {version} · Android versionCode {android_code(version)}")
 

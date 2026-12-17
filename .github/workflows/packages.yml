@@ -2,15 +2,6 @@ name: Build CrabServer packages
 
 on:
   workflow_call:
-    inputs:
-      tag:
-        description: Existing release tag to build
-        required: true
-        type: string
-      commit:
-        description: Resolved commit of the release tag
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -38,10 +29,15 @@ jobs:
     # Keep the optional worker compatible with glibc 2.36 and GStreamer 1.22.
     container: rust:1.95-bookworm@sha256:6258907abe69656e41cd992e0b705cdcfabcbbe3db374f92ed2d47121282d4a1
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &download-sources
+        name: Download versioned sources
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
+          name: packages-source
+          path: ${{ runner.temp }}/sources
+      - &unpack-sources
+        name: Unpack the release archive
+        run: tar -xzf "$RUNNER_TEMP/sources/CrabServer-source.tar.gz" --strip-components=1
       - name: Build and verify the native worker
         env:
           TARGET: ${{ matrix.target }}
@@ -67,10 +63,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
+      - *download-sources
+      - *unpack-sources
 
       - name: Install Rust and musl targets
         run: |
@@ -141,10 +135,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
+      - *download-sources
+      - *unpack-sources
 
       - name: Install Rust and the Windows target
         run: |
@@ -188,10 +180,8 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
+      - *download-sources
+      - *unpack-sources
 
       - name: Select ARM64 Rust and Xcode
         run: |
@@ -229,10 +219,8 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
+      - *download-sources
+      - *unpack-sources
 
       - name: Compile ${{ matrix.target }}
         if: hashFiles('scripts/apple_build.py') != ''
@@ -258,10 +246,8 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
+      - *download-sources
+      - *unpack-sources
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: hashFiles('scripts/apple_build.py') != ''
@@ -301,51 +287,5 @@ jobs:
           path: |
             dist/CrabServer-CrabServerKit.xcframework.zip
             dist/CrabServer-TSBridge.xcframework.zip
-          if-no-files-found: error
-          compression-level: 0
-
-  docs:
-    name: Documentation and tagged sources
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          package-manager-cache: false
-
-      - name: Build the standalone handbook and examples
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          if [[ -f scripts/version.py ]]; then
-            python3 scripts/version.py --check "$RELEASE_TAG"
-          fi
-          npm install --prefix target/docs-tools --no-save --no-package-lock --ignore-scripts \
-            markdown-it@14.3.4 github-slugger@2.0.0
-          python3 scripts/package-docs.py
-          test -s dist/CrabServer-Guide.html
-          unzip -tq dist/CrabServer-Documentation.zip
-
-      - name: Archive only files from the release commit
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          git archive --format=tar.gz --prefix="CrabServer-${RELEASE_TAG#v}/" \
-            --output=dist/CrabServer-source.tar.gz HEAD
-          tar -tzf dist/CrabServer-source.tar.gz > /dev/null
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: packages-docs
-          path: |
-            dist/CrabServer-Guide.html
-            dist/CrabServer-Documentation.zip
-            dist/CrabServer-source.tar.gz
           if-no-files-found: error
           compression-level: 0

@@ -405,8 +405,18 @@ def select_release(media, version, local):
 
     if version is not None:
         version_number(version)
-        target = "v" + version.removeprefix("v")
-        release = json.loads(fetch(f"{API}/tags/{target}", 8 * 1024 * 1024))
+        number = version.removeprefix("v")
+        target = "v" + number
+        try:
+            response = fetch(f"{API}/tags/{target}", 8 * 1024 * 1024)
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            error.close()
+            # GitHub Releases also accepts a numeric tag without the v prefix.
+            target = number
+            response = fetch(f"{API}/tags/{target}", 8 * 1024 * 1024)
+        release = json.loads(response)
         require(
             release.get("tag_name") == target,
             "GitHub вернул другой выпуск.",

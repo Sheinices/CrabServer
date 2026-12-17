@@ -2,21 +2,25 @@ name: CrabServer release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '[0-9]+.[0-9]+.[0-9]+']
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag (vX.Y.Z)
+        description: Release tag (vX.Y.Z or X.Y.Z)
         required: true
         type: string
+      preview:
+        description: Check version and prepare sources only, without creating a tag or publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+  group: ${{ inputs.preview && 'preview' || 'release' }}-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
   cancel-in-progress: false
 
 env:
@@ -30,74 +34,143 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       number: ${{ steps.version.outputs.number }}
       commit: ${{ steps.version.outputs.commit }}
-      android_code: ${{ steps.android.outputs.code }}
+      android_code: ${{ steps.version.outputs.android_code }}
+      build: ${{ steps.version.outputs.build }}
     steps:
-      - name: Validate release tag and resolve its commit
+      # Take the version rules from the workflow, even when rebuilding an old tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/version.py
+      - name: Resolve release tag and Android versionCode
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+          PREVIEW: ${{ inputs.preview }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+          code=$(python3 scripts/version.py --android-code -- "$TAG")
+          number=${TAG#v}
+          if [[ "$PREVIEW" == true ]]; then
+            commit=$GITHUB_SHA
+          else
+            commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+          fi
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          echo "CrabServer $number, Android versionCode $code, source $commit"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "number=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "android_code=$code" >> "$GITHUB_OUTPUT"
+
+          # Publishing from Releases can deliver both a tag push and a release
+          # event. Concurrency serializes them. A manual rebuild stays possible.
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && \
+              gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+                --jq '(.isDraft | not) and ([.assets[].name] | contains(["SHA256SUMS","updates.json"]))' \
+                | grep -qx true; then
+            echo "Release $TAG already has checksums and the update manifest."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  sources:
+    name: Apply the tag to release sources and documentation
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.version.outputs.commit }}
+          ref: ${{ needs.version.outputs.commit }}
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /Cargo.toml
-            /mobile/Cargo.toml
-      - name: Check both crate versions and calculate Android versionCode
-        id: android
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Set the version before any platform starts compiling
         env:
-          VERSION: ${{ steps.version.outputs.number }}
+          RELEASE_VERSION: ${{ needs.version.outputs.number }}
         run: |
-          python3 - <<'PY'
+          set -euo pipefail
+          npm install --prefix target/docs-tools --no-save --no-package-lock --ignore-scripts \
+            markdown-it@14.3.4 github-slugger@2.0.0
+          python3 -m unittest discover -s scripts -p 'test_version.py'
+          if [[ -f scripts/version.py ]]; then
+            python3 scripts/version.py "$RELEASE_VERSION"
+            python3 scripts/version.py --check "$RELEASE_VERSION"
+          else
+            # Tags from before the version tool already contained the release number.
+            python3 - <<'PY'
           import os
           import tomllib
           from pathlib import Path
 
-          version = os.environ["VERSION"]
-          for manifest in ("Cargo.toml", "mobile/Cargo.toml"):
-              package = tomllib.loads(Path(manifest).read_text())["package"]
-              if package["version"] != version:
-                  raise SystemExit(f"{manifest} does not match v{version}")
-
-          major, minor, patch = map(int, version.split("."))
-          # The first standalone module (0.2.1) shipped with versionCode 1.
-          code = major * 1_000_000 + minor * 1_000 + patch - 2_000
-          if minor >= 1000 or patch >= 1000 or not 1 <= code <= 2_100_000_000:
-              raise SystemExit(f"Unsupported Android version: {version}")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print(f"code={code}", file=out)
+          for path in ("Cargo.toml", "gst/Cargo.toml", "mobile/Cargo.toml"):
+              package = tomllib.loads(Path(path).read_text())["package"]
+              if package["version"] != os.environ["RELEASE_VERSION"]:
+                  raise SystemExit(f"Legacy release version does not match {path}")
           PY
+          fi
+          python3 scripts/package-docs.py
+          test -s dist/CrabServer-Guide.html
+          unzip -tq dist/CrabServer-Documentation.zip
+
+      - name: Archive the tracked release files without changing the branch or tag
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          set -euo pipefail
+          git add -u -- Cargo.toml Cargo.lock gst/Cargo.toml gst/Cargo.lock \
+            mobile/Cargo.toml mobile/Cargo.lock docs web/guide.html web/guide.csp
+          git diff --cached --check
+          git archive --format=tar.gz --prefix="CrabServer-$RELEASE_VERSION/" \
+            --output=dist/CrabServer-source.tar.gz "$(git write-tree)"
+          tar -tzf dist/CrabServer-source.tar.gz > /dev/null
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-source
+          path: dist/CrabServer-source.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-docs
+          path: |
+            dist/CrabServer-Guide.html
+            dist/CrabServer-Documentation.zip
+          if-no-files-found: error
+          compression-level: 0
 
   packages:
-    needs: version
+    needs: sources
+    if: ${{ !inputs.preview }}
     uses: ./.github/workflows/packages.yml
-    with:
-      tag: ${{ needs.version.outputs.tag }}
-      commit: ${{ needs.version.outputs.commit }}
 
   android:
     name: Android AAR and unsigned modules
-    needs: version
+    needs: [version, sources]
+    if: ${{ !inputs.preview }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       RUSTUP_TOOLCHAIN: '1.95.0'
       NDK_VERSION: '29.0.14206865'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download versioned sources
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          ref: ${{ needs.version.outputs.commit }}
-          persist-credentials: false
+          name: packages-source
+          path: ${{ runner.temp }}/sources
+      - name: Unpack the release archive
+        run: tar -xzf "$RUNNER_TEMP/sources/CrabServer-source.tar.gz" --strip-components=1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -183,6 +256,7 @@ jobs:
 
   publish:
     needs: [version, packages, sign]
+    if: ${{ !inputs.preview }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
