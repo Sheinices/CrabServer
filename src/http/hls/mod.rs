@@ -218,9 +218,10 @@ impl Hls {
         Ok(info.clone())
     }
 
-    async fn open(&self, app: &App, hash: &str, query: &Options) -> Result<Arc<Session>> {
+    async fn open(&self, app: &App, hash: &str, query: &Options, viewer: bool) -> Result<Arc<Session>> {
         let config = self.config.read().clone();
-        let (active, file) = source(app, hash, query, config.source).await?;
+        let mode = if viewer { settings::Source::Play } else { config.source };
+        let (active, file) = source(app, hash, query, mode).await?;
         let info = self.analyze(app, &active, &file).await?;
         if query.audio >= info.audio_count().max(1) {
             return Err(ApiError::bad("invalid audio index"));
@@ -347,11 +348,12 @@ async fn source(
 
 pub async fn inspect(
     State(app): State<App>,
+    axum::Extension(access): axum::Extension<super::security::Access>,
     Path(hash): Path<String>,
     Query(query): Query<Options>,
 ) -> Result<Json<Value>> {
     let hls = service(&app)?;
-    let mode = hls.config.read().source;
+    let mode = if access.viewer() { settings::Source::Play } else { hls.config.read().source };
     let (active, file) = source(&app, &hash, &query, mode).await?;
     let info = hls.analyze(&app, &active, &file).await?;
     Ok(Json(json!(info)))

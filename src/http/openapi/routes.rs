@@ -3,6 +3,13 @@
 
 pub(super) type Route = (&'static str, &'static str, &'static str, &'static str);
 
+pub(super) const SECURITY: &[Route] = &[
+    ("post", "/auth/login", "Безопасность", "Создать сеанс веб-панели"),
+    ("post", "/auth/logout", "Безопасность", "Завершить текущий сеанс"),
+    ("get", "/security", "Безопасность", "Пользователи, устройства, сеансы и история входов"),
+    ("post", "/security", "Безопасность", "Изменить доступ или настроить второй фактор"),
+];
+
 pub(super) const COMMON: &[Route] = &[
     (
         "get",

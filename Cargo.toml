@@ -15,6 +15,7 @@ msx-files = ["dep:cap-std"]
 
 [dependencies]
 anyhow = "1"
+argon2 = { version = "0.5.3", features = ["zeroize"] }
 async-stream = "0.3"
 axum = { version = "0.8", features = ["multipart"] }
 axum-server = { version = "0.9", features = ["tls-rustls"] }
@@ -39,6 +40,7 @@ num-bigint = "0.4"
 parking_lot = "0.12"
 pem = "4"
 percent-encoding = "2"
+qrcode = { version = "0.14", default-features = false }
 quick-xml = { version = "0.41", features = ["serialize"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs", "zeroize"] }
 redb = "3"
@@ -66,6 +68,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 x509-parser = "0.18"
+zeroize = "1"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 fuser = { version = "0.20", default-features = false }

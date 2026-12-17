@@ -151,9 +151,13 @@ pub struct Args {
     #[arg(short = 'd', long, env = "CRAB_PATH", default_value = "data")]
     pub path: PathBuf,
 
-    /// Require HTTP Basic authentication using accs.db.
+    /// Require a sign-in or a player credential from accs.db.
     #[arg(short = 'a', long, env = "CRAB_HTTPAUTH")]
     pub httpauth: bool,
+
+    /// Hash a password from standard input with Argon2id and exit.
+    #[arg(long, exclusive = true)]
+    pub hash_password: bool,
 
     /// Serve only the saved library, without writing the database.
     #[arg(short = 'r', long)]

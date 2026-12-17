@@ -117,6 +117,10 @@ pub(super) fn playback(route: &str) -> bool {
 }
 
 impl<'a> Trace<'a> {
+    pub(in crate::http) fn client_name(&self) -> &'static str {
+        self.client.name
+    }
+
     pub(in crate::http) fn begin(
         filter: &'a Filter,
         request: &mut Request,

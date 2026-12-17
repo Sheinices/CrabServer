@@ -142,17 +142,21 @@ function action(handler) {
 }
 
 async function request(path, body, signal) {
-  const options = { cache: 'no-store', signal }
+  const options = { cache: 'no-store', signal, headers: { 'X-CrabServer-Panel': '1' } }
   if (body !== undefined) {
     options.method = 'POST'
     if (body instanceof FormData) {
       options.body = body
     } else {
-      options.headers = { 'Content-Type': 'application/json' }
+      options.headers['Content-Type'] = 'application/json'
       options.body = JSON.stringify(body)
     }
   }
   const response = await fetch(path, options)
+  if (response.status === 401 && path !== '/security' && !securityPanel.holdingSecret) {
+    location.replace('/login' + (location.hash.startsWith('#settings') ? location.hash : ''))
+    throw new Error(tr('Сеанс завершён'))
+  }
   const data = await response.text()
   const json = (response.headers.get('content-type') || '').includes('application/json')
   const result = json && data ? JSON.parse(data) : data
@@ -720,6 +724,10 @@ function updateTelemetry() {
 
   $('paused-banner').hidden = enabled
   const canControl = server.admin && !server.read_only
+  $('nav-logout').hidden = server.session !== 'browser'
+  $('nav-drop-active').hidden = server.role === 'viewer'
+  $('nav-add').hidden = server.role === 'viewer'
+  $('nav-power').hidden = Boolean(server.role && !server.admin)
   $('banner-enable').hidden = !canControl
 
   const powerLabel = enabled ? tr('Выключить сервер') : tr('Включить сервер')
@@ -950,7 +958,7 @@ function updateTorrentCard(card, item) {
   }
 
   card.querySelector('.edit-action').hidden = Boolean(server && server.read_only)
-  card.querySelector('.stop-action').hidden = !active
+  card.querySelector('.stop-action').hidden = !active || server?.role === 'viewer'
   card.querySelector('.remove-action').hidden = Boolean((server && server.read_only) || !item.saved)
 }
 
@@ -1477,7 +1485,7 @@ async function drawDetail(hash, id) {
   else transferStats.reset()
 
   $('toggle-edit').hidden = Boolean(server.read_only)
-  $('drop').hidden = !isActive(current)
+  $('drop').hidden = !isActive(current) || server.role === 'viewer'
   $('remove').hidden = Boolean(server.read_only || !current.saved)
   $('single').href = '/playlist?hash=' + hash
 
@@ -1634,6 +1642,7 @@ async function refresh() {
   try {
     const [info, list] = await Promise.all([request('/version'), request('/torrents', { action: 'summary' })])
     if (id !== generation) return
+    if (info.role === 'viewer') info.read_only = true
     server = info
     items = list
     loadedOnce = true
@@ -1679,7 +1688,10 @@ function navigate() {
     return
   }
   if (routeState.view === 'add' && next.view !== 'add') posterPickers.add?.reset()
-  if (routeState.view === 'settings') firewall.activate(false)
+  if (routeState.view === 'settings') {
+    firewall.activate(false)
+    securityPanel.activate(false)
+  }
   routeState = next
   setSidebarOpen(false)
   stopPlayer()

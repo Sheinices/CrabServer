@@ -704,6 +704,18 @@ const englishStrings = Object.freeze({
   'В настройках остались изменения. При выходе они будут потеряны.':
     'Leaving this page will discard your unsaved settings.',
   'Выйти': 'Leave',
+  'Логин': 'Username',
+  'Пароль': 'Password',
+  'Закрыть': 'Close',
+  'Сеанс завершён': 'Session ended',
+  'Выйти из аккаунта': 'Sign out',
+  'Безопасность': 'Security',
+  'Разделы безопасности': 'Access controls',
+  'Пользователи': 'Users',
+  'Устройства': 'Devices',
+  'Второй фактор': 'Two-step sign-in',
+  'Входы': 'Sign-ins',
+  'Изменять настройки сервера может администратор.': 'Only administrators can change server settings.',
   'Режим изменён до закрытия страницы': 'This choice lasts until you close the page',
   'Сервер запущен в режиме чтения. Сохранение отключено.': 'This server is read only. Saving is disabled.',
   'Для управления трекерами, поиском и WAF откройте панель на самом сервере.':

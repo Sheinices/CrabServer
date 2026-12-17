@@ -1,12 +1,14 @@
 use serde_json::{Value, json};
 
 use super::{App, body, routes};
+use crate::http::security::{sessions::cookie_name, secure_cookie};
 
 pub(super) fn document(app: &App) -> Value {
     let args = &app.library.args;
     let mut paths = json!({});
     let groups = [
         (true, routes::COMMON),
+        (args.httpauth, routes::SECURITY),
         (args.msx && !args.offline, routes::IMDB),
         (!args.msx_proxy_origin.is_empty(), routes::PROXY),
         #[cfg(feature = "msx-files")]
@@ -41,9 +43,21 @@ pub(super) fn document(app: &App) -> Value {
     });
     if args.httpauth {
         spec["components"] = json!({
-            "securitySchemes": {"basicAuth": {"type": "http", "scheme": "basic"}}
+            "securitySchemes": {
+                "basicAuth": {"type": "http", "scheme": "basic"},
+                "deviceKey": {"type": "http", "scheme": "bearer"},
+                "panelSession": {
+                    "type": "apiKey",
+                    "in": "cookie",
+                    "name": cookie_name(secure_cookie(app))
+                }
+            }
         });
-        spec["security"] = json!([{"basicAuth": []}]);
+        spec["security"] = json!([{"basicAuth": []}, {"deviceKey": []}, {"panelSession": []}]);
+        spec["paths"]["/auth/login"]["post"]["security"] = json!([]);
+        for verb in ["get", "post"] {
+            spec["paths"]["/security"][verb]["security"] = json!([{"basicAuth": []}, {"panelSession": []}]);
+        }
         spec["paths"]["/echo"]["get"]["security"] = json!([]);
         if args.public_media {
             for path in [
@@ -52,7 +66,7 @@ pub(super) fn document(app: &App) -> Value {
                 "/subs/{hash}/{id}",
                 "/playlist",
             ] {
-                spec["paths"][path]["get"]["security"] = json!([{}, {"basicAuth": []}]);
+                spec["paths"][path]["get"]["security"] = json!([{}, {"basicAuth": []}, {"deviceKey": []}, {"panelSession": []}]);
             }
         }
         if args.searchwa {

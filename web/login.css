@@ -1,0 +1,169 @@
+:root {
+  color-scheme: dark;
+  --bg: oklch(0.172 0.012 245);
+  --surface: oklch(0.219 0.014 245);
+  --ink: oklch(0.956 0.007 245);
+  --muted: oklch(0.76 0.016 245);
+  --border: oklch(0.42 0.02 245);
+  --accent: oklch(0.74 0.166 42);
+  --button-text: oklch(0.16 0.015 40);
+  --error: oklch(0.8 0.134 29);
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: oklch(0.96 0.005 240);
+  --surface: oklch(0.992 0.002 240);
+  --ink: oklch(0.21 0.016 245);
+  --muted: oklch(0.44 0.018 245);
+  --border: oklch(0.74 0.014 245);
+  --accent: oklch(0.54 0.18 38);
+  --button-text: oklch(0.99 0.004 42);
+  --error: oklch(0.5 0.18 24);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  display: grid;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 36px 22px;
+  place-items: center;
+}
+
+main {
+  width: min(100%, 24rem);
+  min-width: 0;
+}
+
+header,
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+header {
+  margin-bottom: 42px;
+}
+
+.brand {
+  gap: 12px;
+  font-size: 1.21rem;
+  font-weight: 680;
+  letter-spacing: -0.035em;
+}
+
+h1 {
+  font-size: 1.8rem;
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  margin: 0;
+}
+
+#address {
+  margin: 8px 0 28px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+label {
+  display: block;
+  margin-bottom: 18px;
+  font-weight: 540;
+}
+
+input {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+input:focus,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+#code {
+  letter-spacing: 0.12em;
+}
+
+#address,
+small,
+#language,
+#back {
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+
+small {
+  display: block;
+  margin-top: 10px;
+}
+
+button {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  min-height: 44px;
+  padding: 0;
+}
+
+#language:hover,
+#back:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+#submit {
+  width: 100%;
+  height: 48px;
+  margin-top: 8px;
+  border-radius: 8px;
+  font-weight: 660;
+  background: var(--accent);
+  color: var(--button-text);
+}
+
+#submit:hover {
+  filter: brightness(1.07);
+}
+
+#back {
+  width: 100%;
+  margin-top: 6px;
+}
+
+#problem {
+  color: var(--error);
+  margin: 4px 0 12px;
+}
+
+[hidden] {
+  display: none;
+}
+
+button:disabled {
+  opacity: 0.67;
+  cursor: wait;
+}

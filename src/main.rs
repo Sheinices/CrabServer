@@ -19,6 +19,13 @@ fn log_filter(debug: bool) -> EnvFilter {
 #[tokio::main(worker_threads = 4)]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    if args.hash_password {
+        use std::io::Read;
+        let mut password = zeroize::Zeroizing::new(Vec::new());
+        std::io::stdin().take(4097).read_to_end(&mut password)?;
+        println!("{}", crabserver::http::hash_password(&password)?);
+        return Ok(());
+    }
     let (filter, logging) = reload::Layer::new(log_filter(false));
     tracing_subscriber::registry()
         .with(filter)

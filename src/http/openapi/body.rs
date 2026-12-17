@@ -66,6 +66,25 @@ pub(super) fn request(path: &str) -> Option<Value> {
     let index = json!({"type": "integer", "minimum": 1});
     let config = json!({"type": "object", "additionalProperties": true});
     let schema = match path {
+        "/auth/login" => object(&["name","password"], json!({
+            "name": text,
+            "password": {"type":"string","format":"password","writeOnly":true},
+            "code": {"type":"string","writeOnly":true}
+        })),
+        "/auth/logout" => object(&[], json!({})),
+        "/security" => object(&["action"], json!({
+            "action": actions(&["create", "update", "remove", "issue", "revoke", "disconnect",
+                "begin_totp", "enable_totp", "disable_totp"]),
+            "name": text,
+            "role": actions(&["admin", "user", "viewer"]),
+            "max_streams": {"type":"integer","minimum":0,"maximum":100},
+            "disabled": flag,
+            "password": {"type":"string","format":"password","writeOnly":true},
+            "current_password": {"type":"string","format":"password","writeOnly":true},
+            "code": {"type":"string","writeOnly":true},
+            "label": text,
+            "id": text
+        })),
         "/torrents" => object(
             &["action"],
             json!({

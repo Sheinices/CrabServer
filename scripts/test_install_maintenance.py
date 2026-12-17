@@ -75,7 +75,7 @@ class MaintenanceTests(unittest.TestCase):
         self.stack.enter_context(patch.object(install, "interface_addresses", return_value=[]))
         self.stack.enter_context(patch.object(install, "check_port"))
         prompts = self.stack.enter_context(patch("builtins.input", side_effect=answers))
-        passwords = self.stack.enter_context(patch("getpass.getpass", return_value="private"))
+        passwords = self.stack.enter_context(patch("getpass.getpass", return_value="private-password"))
         settings.edit({}, docker=False, running=False)
         settings.describe()
         transcript = self.output.getvalue() + str(prompts.call_args_list) + str(passwords.call_args_list)
@@ -246,7 +246,7 @@ class MaintenanceTests(unittest.TestCase):
         settings = install.Settings(port=8091, memory=64, media="gst", auth=True)
         self.stack.enter_context(patch("shutil.which", return_value="/usr/bin/ip"))
         self.stack.enter_context(patch.object(install, "command", return_value=result))
-        answers = ["2", "", "", "", "", "", ""]
+        answers = ["2", "3", "", "", "", "", "", ""]
         with patch("builtins.input", side_effect=answers):
             settings.edit({"viewer": "secret"}, docker=False, running=True)
         self.assertIn("VPS · внешний адрес, HTTPS и пароль", self.output.getvalue())
@@ -281,7 +281,7 @@ class MaintenanceTests(unittest.TestCase):
             settings.edit_address(docker=False)
         self.assertEqual(settings.address, install.LOCAL)
         self.assertFalse(settings.vps_host)
-        with patch("builtins.input", side_effect=["2", ""]):
+        with patch("builtins.input", side_effect=["2", "3", ""]):
             settings.edit_address(docker=False)
         self.assertEqual(settings.vps_host, "8.8.8.8")
         self.assertEqual(settings.endpoint(), "https://8.8.8.8:8090")
@@ -292,8 +292,9 @@ class MaintenanceTests(unittest.TestCase):
     @patch.object(install, "check_port")
     def test_vps_behind_nat_never_binds_a_nonlocal_address_or_allows_no_password(self, _port, _interfaces):
         settings = install.Settings()
-        answers = ["3", "https://bad", "VPS.EXAMPLE.ORG", "8091", "", "2", "viewer", ""]
-        with patch("builtins.input", side_effect=answers), patch("getpass.getpass", return_value="secret"):
+        answers = ["3", "3", "https://bad", "VPS.EXAMPLE.ORG", "8091", "", "2", "viewer", ""]
+        password = "secret-phrase"
+        with patch("builtins.input", side_effect=answers), patch("getpass.getpass", return_value=password):
             settings.edit({}, docker=False, running=False)
         self.assertTrue(settings.auth)
         self.assertEqual(settings.address, "10.2.3.4")
@@ -302,7 +303,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertNotIn("secret", self.output.getvalue())
         self.assertEqual(settings.environment()["CRAB_IP"], "127.0.0.1,10.2.3.4")
         self.assertEqual(settings.environment()["CRAB_LAN"], "false")
-        self.assertEqual(settings.accounts, {"viewer": "secret"})
+        self.assertEqual(settings.accounts, {"viewer": password})
 
     def test_bad_public_host_input_cannot_become_a_unit_argument(self):
         for value in (

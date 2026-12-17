@@ -133,7 +133,10 @@ pub async fn stream(
     } else if save {
         action.record("save");
     }
-    let active = if access.guest || app.library.args.rdb {
+    if access.viewer() && (save || !(play || m3u || query.contains_key("stat") || query.contains_key("preload"))) {
+        access.require_library()?;
+    }
+    let active = if access.guest || access.viewer() || app.library.args.rdb {
         if access.guest && (save || query.contains_key("stat") || (!play && !m3u)) {
             return Ok(challenge());
         }

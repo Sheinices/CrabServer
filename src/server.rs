@@ -40,7 +40,7 @@ impl CrabServer {
     /// and opening a browser remain the caller's responsibility.
     pub async fn start(args: Args) -> Result<Self> {
         ensure!(
-            !args.reset_waf && args.import_torrserver.is_none(),
+            !args.reset_waf && !args.hash_password && args.import_torrserver.is_none(),
             "maintenance commands cannot start a server"
         );
         let app = open_app(args).await?;

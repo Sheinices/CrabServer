@@ -185,10 +185,11 @@ class InstallerTests(unittest.TestCase):
     def test_account_edit_preserves_other_users(self):
         accounts = {"alice": "old", "bob": "keep"}
         with patch("builtins.input", side_effect=["2", "1", "bad:name", "bob", "new"]):
-            with patch("getpass.getpass", side_effect=["", "x", "y", "match", "match"]):
+            replies = ["", "short", "not matching", "not the same", "matches now!", "matches now!"]
+            with patch("getpass.getpass", side_effect=replies):
                 enabled, updated = install.ask_accounts(True, accounts)
         self.assertTrue(enabled)
-        self.assertEqual(updated, {"new": "match", "bob": "keep"})
+        self.assertEqual(updated, {"new": "matches now!", "bob": "keep"})
         self.assertEqual(accounts["alice"], "old")
         self.assertNotIn("match", repr(install.Settings(accounts=updated)))
 
@@ -254,7 +255,8 @@ class InstallerTests(unittest.TestCase):
         (self.downloads / "CrabServer").write_bytes(b"replacement")
         settings = install.Settings(auth=True, accounts={"user": "replacement"}, port=0)
         error = install.InstallError("failed")
-        with patch.object(install, "verify_server", side_effect=error):
+        prepare = patch.object(install, "prepare_accounts", return_value=settings.accounts)
+        with prepare, patch.object(install, "verify_server", side_effect=error):
             with self.assertRaisesRegex(install.InstallError, "failed"):
                 install.apply(service, settings, self.downloads, "new", False, True)
         for file in [app, accounts, service.unit, service.env, marker]:

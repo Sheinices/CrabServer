@@ -76,6 +76,7 @@ function selectSettingsTab(key, changeHash = false) {
   currentTab = active
   if (active !== $('tab-general')) lastProTab = null
   firewall.activate(active === $('tab-waf'))
+  securityPanel.activate(active === $('tab-security'))
   const name = active.dataset.tab
   if (changeHash || requested?.disabled) {
     history.replaceState(null, '', name === 'general' ? '#settings' : '#settings/' + name)
@@ -175,7 +176,7 @@ function changeProMode() {
 }
 
 // On phones the title bar has room for the switch, leaving two full
-// rows for all six tabs without a horizontal scroll gesture.
+// rows for the settings tabs without a horizontal scroll gesture.
 const phoneSettings = matchMedia('(max-width: 680px)')
 const proSwitch = preferences.querySelector('.pro-switch')
 function placeProSwitch() {
@@ -218,7 +219,9 @@ function showPreferences({ defaults, gst, echo, storage, waf, tls }) {
   lastProTab = null
   updateProMode()
   $('settings-access').hidden = server.admin && !server.read_only
-  $('settings-access').textContent = server.read_only
+  $('settings-access').textContent = server.role && !server.admin
+    ? tr('Изменять настройки сервера может администратор.')
+    : server.read_only
     ? tr('Сервер запущен в режиме чтения. Сохранение отключено.')
     : tr('Для управления трекерами, поиском и WAF откройте панель на самом сервере.')
   $('discovery-note').textContent = server.offline
@@ -742,7 +745,7 @@ function fillForm(form, values, remember = true) {
   for (const field of form.elements) {
     if (form === $('waf-settings') && !field.closest('#waf-access, #waf-protection')) continue
     if (field.tagName !== 'FIELDSET' && field !== languageChoice) {
-      field.disabled = server.read_only || (!server.admin && Boolean(field.closest('[data-admin]')))
+      field.disabled = server.read_only || (!server.admin && Boolean(server.role || field.closest('[data-admin]')))
     }
   }
   for (const field of controls(form)) {
@@ -805,7 +808,7 @@ function updateDraft(form) {
   markTab(form)
   if (form === $('waf-settings')) firewall.toggleDraft()
   const busy = form.hasAttribute('aria-busy')
-  const locked = server.read_only || busy
+  const locked = server.read_only || (server.role && !server.admin) || busy
   if (form === storageForm) {
     $('storage-save').disabled = $('storage-cancel').disabled = locked || !dirty
     return

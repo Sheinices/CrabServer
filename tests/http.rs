@@ -140,6 +140,8 @@ mod playback;
 mod players;
 #[path = "http/preload.rs"]
 mod preload;
+#[path = "http/security.rs"]
+mod security;
 #[path = "http/storage.rs"]
 mod storage;
 #[path = "http/tls.rs"]

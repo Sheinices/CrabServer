@@ -35,10 +35,11 @@ fn render(text: String) -> Response {
 
 pub async fn master(
     State(app): State<App>,
+    axum::Extension(access): axum::Extension<crate::http::security::Access>,
     Path(hash): Path<String>,
     Query(query): Query<Options>,
 ) -> Result<Response> {
-    let session = service(&app)?.open(&app, &hash, &query).await?;
+    let session = service(&app)?.open(&app, &hash, &query, access.viewer()).await?;
     let id = &session.id;
     let mut list = String::from("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n");
     let mut has_subtitles = false;

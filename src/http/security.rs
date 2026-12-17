@@ -1,32 +1,44 @@
-use std::{
-    collections::BTreeMap,
-    net::{IpAddr, SocketAddr},
-};
+mod accounts;
+pub(super) mod control;
+mod factor;
+pub(super) mod sessions;
+mod streams;
 
-use anyhow::{Context, Result, ensure};
+use std::net::{IpAddr, SocketAddr};
+
 use axum::{
     extract::{ConnectInfo, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, uri::Authority},
     middleware::Next,
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use subtle::ConstantTimeEq;
 
 use super::{App, body, waf::Trace};
-use crate::library::Library;
-
-pub struct Security {
-    accounts: Vec<(String, String)>,
-}
+pub(super) use accounts::Role;
+pub(super) use accounts::hash_password;
+use sessions::{Client, Kind};
+pub(super) use sessions::Security;
 
 #[derive(Clone, Copy)]
 pub struct Access {
     pub guest: bool,
     pub admin: bool,
+    pub role: Option<Role>,
 }
 
 impl Access {
+    pub fn viewer(self) -> bool {
+        self.role == Some(Role::Viewer)
+    }
+
+    pub fn require_library(self) -> super::Result<()> {
+        if self.viewer() {
+            Err(sessions::forbidden())
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn require_admin(self) -> super::Result<()> {
         if self.admin {
             Ok(())
@@ -36,59 +48,6 @@ impl Access {
                 "local administration required".into(),
             ))
         }
-    }
-}
-
-impl Security {
-    pub fn new(library: &Library) -> Result<Self> {
-        if let Some(url) = &library.args.public_url {
-            ensure!(
-                matches!(url.scheme(), "http" | "https")
-                    && url.has_host()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.query().is_none()
-                    && url.fragment().is_none(),
-                "--public-url requires an HTTP(S) base URL without credentials or a query"
-            );
-        }
-        let mut accounts = Vec::new();
-        if library.args.httpauth {
-            let users: BTreeMap<String, String> = if let Some(account) =
-                &library.args.embedded_account
-            {
-                BTreeMap::from([(account.0.clone(), account.1.clone())])
-            } else {
-                let path = library.args.path.join("accs.db");
-                let data = std::fs::read(path).context("--httpauth requires a readable accs.db")?;
-                serde_json::from_slice(&data)?
-            };
-            ensure!(!users.is_empty(), "empty accs.db");
-            for (name, password) in users {
-                ensure!(
-                    !name.is_empty() && !name.contains(':') && !password.is_empty(),
-                    "invalid accs.db entry"
-                );
-                let expected = STANDARD.encode(format!("{name}:{password}"));
-                accounts.push((name, expected));
-            }
-        }
-        Ok(Self { accounts })
-    }
-
-    fn account(&self, request: &Request) -> Option<&str> {
-        let (scheme, token) = request
-            .headers()
-            .get(header::AUTHORIZATION)?
-            .to_str()
-            .ok()?
-            .split_once(' ')?;
-        if !scheme.eq_ignore_ascii_case("basic") {
-            return None;
-        }
-        self.accounts.iter().find_map(|(name, expected)| {
-            bool::from(expected.as_bytes().ct_eq(token.as_bytes())).then_some(name.as_str())
-        })
     }
 }
 
@@ -230,13 +189,38 @@ fn waf_path(path: &str) -> bool {
     path == "/waf" || path.starts_with("/waf/")
 }
 
+pub(super) fn secure_cookie(app: &App) -> bool {
+    app.secure || app.library.args.public_url.as_ref().is_some_and(|url| url.scheme() == "https")
+}
+
+fn login_asset(path: &str) -> bool {
+    matches!(path, "/login" | "/login.css" | "/login.js" | "/login/logo.png" | "/auth/login")
+}
+
+fn login_required(request: &Request) -> Response {
+    let headers = request.headers();
+    if matches!(request.uri().path(), "/" | "/index.html")
+        && request.method() == Method::GET
+        && headers.get(header::ACCEPT).is_some_and(|v| v.to_str().is_ok_and(|s| s.contains("text/html")))
+    {
+        return Redirect::to("/login").into_response();
+    }
+    if headers.contains_key("x-crabserver-panel") {
+        return sessions::unauthorized().into_response();
+    }
+    challenge()
+}
+
 pub async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Response {
     // Use the actual socket peer, never a caller-provided forwarding header.
     let remote = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|addr| addr.0.ip().to_canonical());
-    let private = waf_path(request.uri().path());
+    let path = request.uri().path();
+    let private = waf_path(path) || login_asset(path)
+        || matches!(path, "/auth/logout" | "/security" | "/version")
+        || (app.security.enabled && matches!(path, "/" | "/index.html"));
     let (mut trace, denial) = Trace::begin(&app.filter, &mut request, remote);
     let mut response = match denial {
         Some(denied) => denied,
@@ -323,38 +307,51 @@ async fn authorize(
             return (StatusCode::FORBIDDEN, "origin is not allowed").into_response();
         }
     }
-    let account = app.security.account(&request);
-    let guest = !app.security.accounts.is_empty() && account.is_none();
-    trace.account = account.map(|name| {
-        name.chars()
-            .filter(|ch| !ch.is_control())
-            .take(64)
-            .collect()
+    let client = Client { ip: remote, agent: trace.client_name() };
+    let own_origin = origin.as_ref().is_none_or(|value| {
+        value.as_bytes() == app.origin(headers).as_bytes()
+            || args.public_url.as_ref().is_some_and(|url| {
+                value.as_bytes() == url.origin().ascii_serialization().as_bytes()
+            })
     });
-    let public = path == "/echo"
+    let cross_site = headers.get("sec-fetch-site").is_some_and(|v| v == "cross-site");
+    let security_path = matches!(path, "/security" | "/auth/login" | "/auth/logout");
+    if security_path && (!own_origin || cross_site) {
+        trace.reason = Some("origin");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if security_path && request.method() == Method::POST && !headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(';').next().is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json")))
+    {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    let identity = if preflight || login_asset(path) {
+        None
+    } else {
+        match app.security.authenticate(headers, client, secure_cookie(app)).await {
+            Ok(value) => value,
+            Err(error) => return error.into_response(),
+        }
+    };
+    let role = identity.as_ref().map(|id| id.role);
+    let guest = app.security.enabled && identity.is_none();
+    trace.account = identity.as_ref().map(|id| id.name.chars().take(64).collect());
+    let public = login_asset(path) || path == "/echo"
         || path == "/robots.txt"
         || (args.public_media && (dlna || media(path)))
         || (args.searchwa
             && (matches!(path, "/search" | "/torznab/search")
                 || path.starts_with("/search/")
                 || path.starts_with("/torznab/search/")));
-    let management = path.starts_with("/shutdown")
+    let management = path == "/security"
+        || path.starts_with("/shutdown")
         || path == "/power"
         || (path.starts_with("/ssl/") && path != "/ssl/cert")
         || waf_path(path)
         || matches!(path, "/torznab/test" | "/mcp");
-    let cross_site = headers
-        .get("sec-fetch-site")
-        .is_some_and(|value| value == "cross-site");
-    let admin = (local || args.httpauth)
-        && !guest
-        && origin.as_ref().is_none_or(|value| {
-            value.as_bytes() == app.origin(headers).as_bytes()
-                || args.public_url.as_ref().is_some_and(|url| {
-                    value.as_bytes() == url.origin().ascii_serialization().as_bytes()
-                })
-        })
-        && !cross_site;
+    let admin = ((local && !args.httpauth) || role == Some(Role::Admin)) && own_origin && !cross_site;
     trace.admin = admin;
     // Cross-site media tags may omit Origin. Allow playback of a known
     // hash, but never let such a tag import a URL or save a new magnet.
@@ -368,11 +365,24 @@ async fn authorize(
         StatusCode::NO_CONTENT.into_response()
     } else if guest && !public {
         if headers.contains_key(header::AUTHORIZATION) {
+            let bearer = headers.get(header::AUTHORIZATION)
+                .and_then(|h| h.to_str().ok()).is_some_and(|v| v.to_ascii_lowercase().starts_with("bearer "));
+            app.security.failure(client, if bearer { Kind::Device } else { Kind::Basic });
             trace.bad_credentials();
         }
-        challenge()
+        login_required(&request)
     } else if management && !admin {
         trace.reason = Some("admin_required");
+        StatusCode::FORBIDDEN.into_response()
+    } else if role == Some(Role::User) && path == "/gst/settings" && request.method() == Method::POST {
+        trace.reason = Some("admin_required");
+        StatusCode::FORBIDDEN.into_response()
+    } else if role == Some(Role::Viewer)
+        && ((request.method() == Method::POST
+            && !matches!(path, "/settings" | "/torrents" | "/viewed" | "/cache" | "/auth/logout"))
+            || matches!(path, "/gst/remove" | "/msx/proxy"))
+    {
+        trace.reason = Some("viewer");
         StatusCode::FORBIDDEN.into_response()
     } else {
         let slots = if matches!(path, "/torrent/upload" | "/ssl/upload") {
@@ -384,15 +394,39 @@ async fn authorize(
             trace.reason = Some("busy");
             return (StatusCode::SERVICE_UNAVAILABLE, "server busy").into_response();
         };
+        let lease = if let Some(id) = &identity {
+            match app.security.streams.reserve(id, &request) {
+                Ok(lease) => lease,
+                Err(error) => {
+                    trace.reason = Some("stream_limit");
+                    return ([(header::RETRY_AFTER, "5")], error).into_response();
+                }
+            }
+        } else {
+            None
+        };
+        request.extensions_mut().insert(client);
+        if let Some(id) = identity {
+            request.extensions_mut().insert(id);
+        }
         request.extensions_mut().insert(Access {
             guest: guest || unverified_embed,
             admin,
+            role,
         });
-        if request.method() == Method::POST {
+        let response = if request.method() == Method::POST {
             body::command(next.run(request), slot).await
         } else {
             // Seeking must cancel an in-flight media read immediately.
             body::with_permit(next.run(request).await, slot)
+        };
+        if security_path && response.status() == StatusCode::UNAUTHORIZED {
+            app.security.failure(client, Kind::Browser);
+            trace.bad_credentials();
+        }
+        match lease {
+            Some(lease) => lease.hold(response),
+            None => response,
         }
     };
     let headers = response.headers_mut();

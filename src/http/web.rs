@@ -22,6 +22,26 @@ pub async fn index() -> Response {
     )
 }
 
+pub async fn login() -> Response {
+    asset("text/html; charset=utf-8", include_bytes!("../../web/login.html"))
+}
+
+pub async fn login_css() -> Response {
+    asset("text/css; charset=utf-8", include_bytes!("../../web/login.css"))
+}
+
+pub async fn login_js() -> Response {
+    asset("text/javascript; charset=utf-8", include_bytes!("../../web/login.js"))
+}
+
+pub async fn security_css() -> Response {
+    asset("text/css; charset=utf-8", include_bytes!("../../web/security.css"))
+}
+
+pub async fn security_js() -> Response {
+    asset("text/javascript; charset=utf-8", include_bytes!("../../web/security.js"))
+}
+
 pub async fn guide() -> Response {
     let mut response = asset(
         "text/html; charset=utf-8",

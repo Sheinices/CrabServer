@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/app.css" />
     <link rel="stylesheet" href="/settings.css" />
     <link rel="stylesheet" href="/waf.css" />
+    <link rel="stylesheet" href="/security.css" />
     <link rel="stylesheet" href="/stats.css" />
     <link rel="stylesheet" href="/posters.css" />
     <script defer src="/i18n.js"></script>
@@ -17,6 +18,7 @@
     <script defer src="/stats.js"></script>
     <script defer src="/player.js"></script>
     <script defer src="/waf.js"></script>
+    <script defer src="/security.js"></script>
     <script defer src="/settings.js"></script>
   </head>
   <body>
@@ -125,6 +127,10 @@
               <svg aria-hidden="true"><use href="#ic-info" /></svg>
               <span class="nav-label">О сервере</span>
             </a>
+            <button id="nav-logout" type="button" class="nav-item" hidden>
+              <svg aria-hidden="true"><use href="#ic-logout" /></svg>
+              <span class="nav-label">Выйти из аккаунта</span>
+            </button>
             <button id="nav-power" type="button" class="nav-item nav-power">
               <svg aria-hidden="true"><use href="#ic-power" /></svg>
               <span id="power-label" class="nav-label">Выключить сервер</span>
@@ -633,6 +639,19 @@
                   tabindex="-1"
                 >
                   Приложение
+                </button>
+                <button
+                  type="button"
+                  id="tab-security"
+                  class="settings-tab"
+                  data-tab="security"
+                  data-admin
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="security-settings"
+                  tabindex="-1"
+                >
+                  Безопасность
                 </button>
                 <button
                   type="button"
@@ -1268,6 +1287,25 @@
                 </div>
               </fieldset>
             </form>
+
+            <section id="security-settings" class="settings-form" role="tabpanel" aria-labelledby="tab-security" data-admin hidden>
+              <div class="security-toolbar">
+                <div id="security-views" role="group" aria-label="Разделы безопасности">
+                  <button type="button" data-section="users" aria-pressed="true">Пользователи</button>
+                  <button type="button" data-section="devices" aria-pressed="false">Устройства</button>
+                  <button type="button" data-section="factor" aria-pressed="false">Второй фактор</button>
+                  <button type="button" data-section="history" aria-pressed="false">Входы</button>
+                </div>
+                <button type="button" id="security-reload" class="btn small-btn">
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
+                    <path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 14.5.5L20 11M4 13l.5 2.5A8 8 0 0 0 19 16" />
+                  </svg>
+                  <span>Обновить</span>
+                </button>
+              </div>
+              <div id="security-content" class="pref-panel"></div>
+              <p id="security-error" role="alert" hidden></p>
+            </section>
 
             <form id="waf-settings" class="settings-form" role="tabpanel" aria-labelledby="tab-waf" data-admin hidden>
               <div class="waf-heading">
@@ -2042,6 +2080,9 @@
       <symbol id="ic-info" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="9" />
         <path d="M12 16v-4M12 8h.01" />
+      </symbol>
+      <symbol id="ic-logout" viewBox="0 0 24 24">
+        <path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5" />
       </symbol>
       <symbol id="ic-power" viewBox="0 0 24 24">
         <path d="M12 3v8M6.6 6.6a8 8 0 1 0 10.8 0" />

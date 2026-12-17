@@ -29,6 +29,11 @@ mod web;
 pub use listeners::Servers;
 pub use waf::reset as reset_waf;
 
+/// Offline hash generation for the installer. No server or database is opened.
+pub fn hash_password(password: &[u8]) -> anyhow::Result<String> {
+    security::hash_password(password)
+}
+
 use std::{
     net::IpAddr,
     ops::Deref,
@@ -147,6 +152,7 @@ impl App {
 
     pub async fn maintain(&self) {
         self.filter.maintain();
+        self.security.maintain(&self.library).await;
         self.expire_hls();
         self.library.expire().await;
         if let Some(tls) = self.tls.get() {
@@ -213,6 +219,16 @@ impl App {
             .merge(openapi::routes())
             .route("/", get(web::index))
             .route("/index.html", get(web::index))
+            .route("/login", get(web::login))
+            .route("/login.css", get(web::login_css))
+            .route("/login.js", get(web::login_js))
+            .route("/security.css", get(web::security_css))
+            .route("/security.js", get(web::security_js))
+            .route("/login/logo.png", get(web::logo))
+            .route("/auth/login", post(security::sessions::login).layer(DefaultBodyLimit::max(16 * 1024)))
+            .route("/auth/logout", post(security::sessions::logout))
+            .route("/security", get(security::control::status)
+                .post(security::control::modify).layer(DefaultBodyLimit::max(16 * 1024)))
             .route("/docs", get(web::guide))
             .route("/docs/", get(web::guide))
             .route("/dav", any(dav::handle))
@@ -375,6 +391,7 @@ impl App {
 async fn version(
     State(app): State<App>,
     Extension(access): Extension<security::Access>,
+    identity: Option<Extension<security::sessions::Identity>>,
 ) -> Json<Value> {
     let args = &app.library.args;
     let settings = app.library.settings();
@@ -387,6 +404,10 @@ async fn version(
         "friendly_name": settings.friendly_name,
         "read_only": args.rdb,
         "admin": access.admin,
+        "auth": args.httpauth,
+        "role": access.role,
+        "account": identity.as_ref().map(|id| &id.name),
+        "session": identity.as_ref().map(|id| id.kind),
         "cast": access.admin && !args.httpauth && args.embedded.is_none(),
         "lan": args.lan,
         "prisma": args.player_access(),

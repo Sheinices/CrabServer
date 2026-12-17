@@ -1,0 +1,207 @@
+use super::*;
+use std::fs;
+
+const OWNER: &str = "owner";
+const PASSWORD: &str = "legacy-password";
+const NEW: &str = "only-used-in-this-test";
+
+async fn protected(dir: &tempfile::TempDir, options: &[&str]) -> Result<Server> {
+    let path = dir.path().join("accs.db");
+    if !path.exists() {
+        fs::write(&path, serde_json::to_vec(&json!({(OWNER): PASSWORD}))?)?;
+    }
+    let mut args = vec!["--httpauth"];
+    args.extend_from_slice(options);
+    Server::start(dir.path(), &args).await
+}
+
+fn manage(server: &Server, body: Value) -> reqwest::RequestBuilder {
+    server.client.post(server.url("/security")).basic_auth(OWNER, Some(PASSWORD)).json(&body)
+}
+
+async fn change(server: &Server, body: Value) -> Result<Value> {
+    let response = manage(server, body).send().await?.error_for_status()?;
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    Ok(response.json().await?)
+}
+
+async fn status(server: &Server) -> Result<Value> {
+    let response = server.client.get(server.url("/security")).basic_auth(OWNER, Some(PASSWORD))
+        .send().await?.error_for_status()?;
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    Ok(response.json().await?)
+}
+
+async fn login(server: &Server, code: &str) -> Result<Response> {
+    Ok(server.client.post(server.url("/auth/login")).json(&json!({
+        "name": OWNER, "password": PASSWORD, "code": code,
+    })).send().await?)
+}
+
+fn cookie(response: &Response) -> String {
+    let value = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(value.contains("HttpOnly") && value.contains("SameSite=Strict"));
+    value.split(';').next().unwrap().into()
+}
+
+#[tokio::test]
+async fn migration_preserves_access_and_invalid_files_stay_untouched() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("accs.db");
+    let bad = r#"{"alice":"old","bob":""}"#;
+    fs::write(&path, bad)?;
+    assert!(protected(&dir, &[]).await.is_err());
+    assert_eq!(fs::read_to_string(&path)?, bad);
+    fs::write(&path, serde_json::to_vec(&json!({(OWNER): PASSWORD, "two": PASSWORD}))?)?;
+    let server = protected(&dir, &[]).await?;
+    let text = fs::read_to_string(&path)?;
+    assert!(!text.contains(PASSWORD));
+    let db: Value = serde_json::from_str(&text)?;
+    assert!(db[OWNER]["password_hash"].as_str().unwrap().starts_with("$argon2id$"));
+    assert_ne!(db[OWNER]["password_hash"], db["two"]["password_hash"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
+    }
+    assert_eq!(status(&server).await?["accounts"].as_array().unwrap().len(), 2);
+    server.stop().await?;
+    let server = protected(&dir, &["--rdb"]).await?;
+    assert_eq!(status(&server).await?["writable"], false);
+    assert_eq!(manage(&server, json!({"action":"remove","name":"two"})).send().await?.status(), StatusCode::FORBIDDEN);
+    assert_eq!(fs::read_to_string(path)?, text);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn roles_token_compatibility_and_immediate_revocation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let server = protected(&dir, &[]).await?;
+    let admin = |path| server.client.get(server.url(path)).basic_auth(OWNER, Some(PASSWORD));
+    let result = manage(&server, json!({"action":"remove","name":OWNER})).send().await?;
+    assert_eq!(result.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(admin("/security").header("Sec-Fetch-Site", "cross-site").send().await?.status(), StatusCode::FORBIDDEN);
+    change(&server, json!({"action":"create","name":"tv","password":NEW})).await?;
+    let issued = change(&server, json!({"action":"issue","name":"tv","label":"Зал"})).await?;
+    let token = issued["token"].as_str().unwrap();
+    let file = fs::read_to_string(dir.path().join("accs.db"))?;
+    assert!(!file.contains(token) && !file.contains(NEW));
+    let read = |path| server.client.get(server.url(path)).bearer_auth(token);
+    let version = read("/version").send().await?.error_for_status()?.json::<Value>().await?;
+    assert_eq!(version["role"], "viewer");
+    assert_eq!(version["admin"], false);
+    let basic = || server.client.get(server.url("/version")).basic_auth("tv", Some(token));
+    basic().send().await?.error_for_status()?;
+    for path in ["/security", "/waf", "/shutdown", "/ssl/status"] {
+        assert_eq!(read(path).send().await?.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    for (path, action) in [("/torrents","add"),("/torrents","rem"),("/settings","set"),("/viewed","set")] {
+        let response = server.client.post(server.url(path)).bearer_auth(token)
+            .json(&json!({"action":action})).send().await?;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let report = status(&server).await?;
+    for private in [token, NEW, PASSWORD, "$argon2id$"] {
+        assert!(!report.to_string().contains(private));
+    }
+    assert_eq!(manage(&server, json!({"action":"issue","name":"tv","role":"admin","label":"admin"})).send().await?.status(), StatusCode::FORBIDDEN);
+    change(&server, json!({"action":"revoke","name":"tv","id":issued["id"]})).await?;
+    assert_eq!(read("/version").send().await?.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(basic().send().await?.status(), StatusCode::UNAUTHORIZED);
+    change(&server, json!({"action":"update","name":"tv","role":"user","max_streams":1,"disabled":false})).await?;
+    let get = || server.client.get(server.url("/version")).basic_auth("tv", Some(NEW));
+    let info: Value = get().send().await?.error_for_status()?.json().await?;
+    assert_eq!(info["role"], "user");
+    change(&server, json!({"action":"update","name":"tv","role":"user","max_streams":1,"disabled":true})).await?;
+    assert_eq!(get().send().await?.status(), StatusCode::UNAUTHORIZED);
+    change(&server, json!({"action":"remove","name":"tv"})).await?;
+    server.app.maintain().await;
+    server.stop().await?;
+    let server = protected(&dir, &[]).await?;
+    let report = status(&server).await?;
+    assert!(report["history"].as_array().unwrap().iter().any(|e| e["success"] == false));
+    assert_eq!(report["accounts"].as_array().unwrap().len(), 1);
+    server.stop().await
+}
+
+fn current_code(secret: &str) -> String {
+    use ring::hmac;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let counter = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 30;
+    let secret = data_encoding::BASE32_NOPAD.decode(secret.as_bytes()).unwrap();
+    let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &secret);
+    let bytes = hmac::sign(&key, &counter.to_be_bytes());
+    let offset = (bytes.as_ref()[19] & 15) as usize;
+    let value = u32::from_be_bytes(bytes.as_ref()[offset..offset + 4].try_into().unwrap());
+    format!("{:06}", (value & 0x7fff_ffff) % 1_000_000)
+}
+
+#[tokio::test]
+async fn second_factor_protects_basic_and_sessions_across_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let server = protected(&dir, &[]).await?;
+    let old = cookie(&login(&server, "").await?);
+    let get = |value| server.client.get(server.url("/security")).header(header::COOKIE, value);
+    get(&old).send().await?.error_for_status()?;
+    let setup = change(&server, json!({"action":"begin_totp","password":PASSWORD})).await?;
+    assert!(setup["qr"].as_array().unwrap().len() > 20);
+    let code = current_code(setup["secret"].as_str().unwrap());
+    let activated = change(&server, json!({"action":"enable_totp","code":code})).await?;
+    let recovery = activated["recovery_codes"][0].as_str().unwrap();
+    assert_eq!(get(&old).send().await?.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(server.client.get(server.url("/version")).basic_auth(OWNER,Some(PASSWORD)).send().await?.status(),StatusCode::UNAUTHORIZED);
+    let prompt = login(&server, "").await?;
+    assert!(!prompt.headers().contains_key(header::SET_COOKIE));
+    assert_eq!(prompt.json::<Value>().await?["second_factor"],true);
+    assert_eq!(login(&server, &code).await?.status(), StatusCode::UNAUTHORIZED);
+    let new = cookie(&login(&server, recovery).await?);
+    get(&new).send().await?.error_for_status()?;
+    let cross = server.client.post(server.url("/auth/logout"))
+        .header(header::COOKIE, &new).header("Origin","https://wrong.example.org")
+        .json(&json!({})).send().await?;
+    assert_eq!(cross.status(), StatusCode::FORBIDDEN);
+    get(&new).send().await?.error_for_status()?;
+    server.client.post(server.url("/auth/logout")).header(header::COOKIE, &new)
+        .json(&json!({})).send().await?.error_for_status()?;
+    assert_eq!(get(&new).send().await?.status(), StatusCode::UNAUTHORIZED);
+    server.stop().await?;
+    let server = protected(&dir, &[]).await?;
+    assert_eq!(login(&server, recovery).await?.status(), StatusCode::UNAUTHORIZED);
+    let db = fs::read_to_string(dir.path().join("accs.db"))?;
+    assert!(!db.contains(recovery));
+    let unused = activated["recovery_codes"][1].as_str().unwrap();
+    let active = cookie(&login(&server, unused).await?);
+    let report = server.client.get(server.url("/security")).header(header::COOKIE, &active)
+        .send().await?.error_for_status()?.text().await?;
+    assert!(!report.contains(unused) && !report.contains(setup["secret"].as_str().unwrap()));
+    server.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stream_limit_groups_ranges_and_revocation_releases_the_slot() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let seed = Seeder::new(16 * MIB as usize + 457).await?;
+    let peer = seed.addr.to_string();
+    let server = protected(&dir, &["--memory-mib", "2", "--peer", &peer]).await?;
+    let form = Form::new()
+        .part("file", Part::bytes(seed.torrent.to_vec()).file_name("test.torrent"))
+        .text("save", "true");
+    let torrent: Value = server.client.post(server.url("/torrent/upload"))
+        .basic_auth(OWNER, Some(PASSWORD)).multipart(form)
+        .send().await?.error_for_status()?.json().await?;
+    let hash = torrent["hash"].as_str().unwrap();
+    change(&server, json!({"action":"create","name":"family","password":NEW,"max_streams":1})).await?;
+    let a = change(&server, json!({"action":"issue","name":"family","label":"A"})).await?;
+    let b = change(&server, json!({"action":"issue","name":"family","label":"B"})).await?;
+    let url = server.url(&format!("/play/{hash}/1"));
+    let get = |device: &Value| server.client.get(&url).bearer_auth(device["token"].as_str().unwrap());
+    let first = get(&a).send().await?.error_for_status()?;
+    assert_eq!(get(&a).header("Range","bytes=0-31").send().await?.status(),StatusCode::PARTIAL_CONTENT);
+    assert_eq!(get(&b).send().await?.status(),StatusCode::TOO_MANY_REQUESTS);
+    change(&server, json!({"action":"revoke","name":"family","id":a["id"]})).await?;
+    let next = get(&b).header("Range","bytes=0-31").send().await?.error_for_status()?;
+    assert_eq!(next.bytes().await?.len(), 32);
+    assert!(first.bytes().await.is_err(), "revoked stream must stop early");
+    server.stop().await
+}

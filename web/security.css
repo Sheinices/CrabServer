@@ -1,0 +1,280 @@
+/* Security follows the same horizontal edges as the other settings. */
+.security-toolbar,
+.security-heading,
+.security-copy,
+.security-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--prefs-row);
+}
+
+#security-views {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  border-radius: var(--radius-md);
+  padding: 4px;
+  background: var(--sidebar-bg);
+}
+
+#security-views button {
+  min-height: 36px;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 6px 14px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  font-size: var(--prefs-label);
+  font-weight: 550;
+}
+
+#security-views button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+#security-views button:hover:enabled {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+#security-views button:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+#security-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--prefs-section);
+  overflow-wrap: anywhere;
+}
+
+#security-content > :not(.btn) {
+  width: 100%;
+  min-width: 0;
+}
+
+#security-content .hint {
+  margin: 0;
+}
+
+#security-content .security-heading > div {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+#security-content .security-heading .hint {
+  margin-top: 6px;
+  max-width: 66ch;
+}
+
+.security-heading:not(:first-child) {
+  margin-top: 18px;
+}
+
+.security-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.78fr) minmax(126px, auto);
+  align-items: center;
+  gap: var(--prefs-row);
+  border-top: 1px solid var(--line);
+  padding-top: var(--prefs-row);
+  font-size: var(--prefs-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.security-line > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.security-line > :last-child:not(div) {
+  justify-self: end;
+}
+
+.security-edit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--prefs-section) var(--prefs-gap);
+}
+
+.security-edit.narrow {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 460px;
+}
+
+.security-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  font-size: var(--prefs-label);
+}
+
+.security-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: var(--prefs-row);
+  border-top: 1px solid var(--line);
+}
+
+.security-actions .danger-btn {
+  margin-right: auto;
+}
+
+.security-credentials {
+  display: grid;
+  gap: var(--prefs-row);
+}
+
+.security-copy {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.security-copy > div {
+  flex: 1 1 240px;
+}
+
+.security-copy code,
+.security-secret {
+  display: block;
+  font-size: 0.95rem;
+  margin-top: 4px;
+  user-select: all;
+}
+
+.security-codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  padding: var(--prefs-row);
+  gap: 12px;
+  background: var(--input-bg);
+  border-radius: var(--radius-sm);
+}
+
+.security-codes code {
+  font-size: 0.96rem;
+  letter-spacing: 0.025em;
+}
+
+.security-enroll {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--prefs-gap);
+}
+
+.security-enroll canvas {
+  width: min(230px, 100%);
+  height: auto;
+  border-radius: var(--radius-sm);
+  image-rendering: pixelated;
+}
+
+.security-enroll form {
+  flex: 1 1 310px;
+  min-width: 0;
+}
+
+.security-ok {
+  color: var(--ok);
+}
+
+.security-failed,
+.security-line.inactive strong,
+#security-error {
+  color: var(--danger);
+}
+
+.security-empty {
+  color: var(--ink-soft);
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+
+@container (max-width: 740px) {
+  .security-toolbar {
+    gap: 10px;
+  }
+
+  #security-views {
+    flex-grow: 1;
+    justify-content: space-around;
+  }
+
+  #security-views button {
+    flex-grow: 1;
+    padding-inline: 8px;
+  }
+
+  .security-line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.88fr) auto;
+    gap: 12px;
+  }
+}
+
+@container (max-width: 580px) {
+  #security-views {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  #security-views button {
+    min-height: 40px;
+    font-size: 0.91rem;
+  }
+
+  #security-reload {
+    margin-left: auto;
+  }
+
+  .security-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 12px;
+  }
+
+  .security-line > div {
+    grid-column: 1;
+  }
+
+  .security-line > :last-child:not(div) {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    max-width: 102px;
+    text-align: right;
+  }
+
+  .security-line > .btn,
+  .security-edit .btn,
+  .security-heading .btn {
+    min-height: 40px;
+  }
+
+  .security-edit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .security-actions {
+    gap: 8px;
+  }
+
+  .security-actions .danger-btn {
+    width: 100%;
+    margin-bottom: 4px;
+  }
+
+  .security-field input {
+    font-size: 16px;
+  }
+}

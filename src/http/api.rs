@@ -63,6 +63,9 @@ pub async fn torrents(
     let req: Request = decode(&body)?;
     action.record(&req.action);
     let library = &app.library;
+    if !matches!(req.action.as_str(), "list" | "summary" | "get" | "magnet") {
+        access.require_library()?;
+    }
     match req.action.as_str() {
         "list" => return export::render(&app, Format::Full).await,
         "summary" => return export::render(&app, Format::Summary).await,
@@ -193,6 +196,7 @@ pub async fn upload(State(app): State<App>, mut form: Multipart) -> Result<Respo
 
 pub async fn viewed(
     State(app): State<App>,
+    Extension(access): Extension<Access>,
     Extension(action): Extension<Action>,
     body: Bytes,
 ) -> Result<Response> {
@@ -207,6 +211,7 @@ pub async fn viewed(
         };
         return Ok(Json(store.viewed(filter.as_deref())?).into_response());
     }
+    access.require_library()?;
     app.writable()?;
     let hash = req.hash()?;
     match req.action.as_str() {
@@ -240,6 +245,11 @@ pub async fn settings(
 ) -> Result<Response> {
     let req: Request = decode(&body)?;
     action.record(&req.action);
+    if matches!(access.role, Some(super::security::Role::User | super::security::Role::Viewer))
+        && !matches!(req.action.as_str(), "get" | "defaults")
+    {
+        return Err(ApiError(StatusCode::FORBIDDEN, "administrator required".into()));
+    }
     let mut patch = match req.action.as_str() {
         "get" | "defaults" => {
             let values = if req.action == "defaults" {

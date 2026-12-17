@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Вход в CrabServer</title>
+    <link rel="icon" href="/login/logo.png" />
+    <link rel="stylesheet" href="/login.css" />
+    <script defer src="/login.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <img src="/login/logo.png" alt="" width="58" height="39" />
+          <span>CrabServer</span>
+        </div>
+        <button type="button" id="language" lang="en">English</button>
+      </header>
+      <form method="post" action="/auth/login">
+        <h1 id="heading">Вход в панель</h1>
+        <p id="address" dir="ltr"></p>
+        <div id="credentials">
+          <label>
+            <span data-en="Username">Логин</span>
+            <input id="username" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus />
+          </label>
+          <label>
+            <span data-en="Password">Пароль</span>
+            <input id="password" type="password" autocomplete="current-password" required />
+          </label>
+        </div>
+        <label id="factor" hidden>
+          <span data-en="Verification code">Код подтверждения</span>
+          <input id="code" type="text" autocomplete="one-time-code" maxlength="16" autocapitalize="off" spellcheck="false" />
+          <small data-en="Enter six digits from your authenticator app or one of your recovery codes.">
+            Введите шесть цифр из приложения-аутентификатора или запасной код.
+          </small>
+        </label>
+        <p id="problem" role="alert" hidden></p>
+        <button id="submit" type="submit" data-en="Sign in">Войти</button>
+        <button id="back" type="button" hidden data-en="Use another account">Сменить учётную запись</button>
+      </form>
+      <noscript>Для входа в панель включите JavaScript. Enable JavaScript to sign in.</noscript>
+    </main>
+  </body>
+</html>

@@ -246,7 +246,28 @@ def public_host(value):
     ))
 
 
-def choose_vps(addresses, previous_address, previous_host):
+def domain_name(value):
+    domain = public_host(value)
+    require(
+        re.search(r"[a-z]", domain) and ":" not in domain,
+        "Укажите домен, например media.example.org.",
+        "Enter a domain such as media.example.org.",
+    )
+    return domain
+
+
+def public_ip(value):
+    host = public_host(value)
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        raise InstallError(tr(
+            "Для сертификата на IP нужен публичный IP. Для домена выберите обратный прокси.",
+            "An IP certificate requires a public IP. For a domain, choose the reverse proxy option.",
+        )) from None
+
+
+def choose_vps(addresses, previous_address, previous_host, *, ip_only=False):
     public = [ip for ip in addresses if ipaddress.ip_address(ip).is_global]
     default = previous_address if previous_address in addresses else (public or addresses)[0]
     address = default
@@ -256,6 +277,11 @@ def choose_vps(addresses, previous_address, previous_host):
             [(ip, ip) for ip in addresses], default,
         )
     host = previous_host if address == previous_address else ""
+    if ip_only and host:
+        try:
+            public_ip(host)
+        except InstallError:
+            host = ""
     if not host and address in public:
         host = address
     if address not in public:
@@ -264,11 +290,47 @@ def choose_vps(addresses, previous_address, previous_host):
             "The server will listen on {ip}. Behind NAT, forward the same TCP port to this address.",
             ip=address,
         )
-    label = tr("Внешний IP или домен VPS", "Public IP or domain of the VPS")
+    if ip_only:
+        label = tr("Внешний IP VPS", "Public IP of the VPS")
+    else:
+        label = tr("Внешний IP или домен VPS", "Public IP or domain of the VPS")
     while True:
         reply = input(f"{label} [{host}] " if host else f"{label} ").strip() or host
         try:
-            return address, public_host(reply)
+            return address, public_ip(reply) if ip_only else public_host(reply)
+        except InstallError as error:
+            print(error)
+
+
+def valid_webroot(value):
+    path = Path(value)
+    require(
+        re.fullmatch(r"/[A-Za-z0-9._/-]+", value)
+        and ".." not in path.parts and path != Path("/") and path.is_dir()
+        and path.resolve() == path,
+        "Укажите существующий абсолютный каталог без пробелов и символических ссылок.",
+        "Enter an existing absolute directory without spaces or symlinks.",
+    )
+    return str(path)
+
+
+def choose_webroot(previous):
+    say(
+        "Для выпуска и продления откройте снаружи TCP 80. Если порт свободен, нажмите Enter. "
+        "Если занят веб-сервером, укажите корень сайта, который отдаёт /.well-known/acme-challenge/.",
+        "Allow public TCP 80 for issuance and renewal. Press Enter if it is free. If a web server "
+        "uses it, enter the document root serving /.well-known/acme-challenge/.",
+    )
+    label = tr("Каталог сайта", "Webroot directory")
+    while True:
+        if previous:
+            reply = input(f"{label} [{previous}] (- = standalone) ").strip() or previous
+        else:
+            reply = input(f"{label} [standalone] ").strip()
+        if reply in ("", "-"):
+            return ""
+        try:
+            return valid_webroot(reply)
         except InstallError as error:
             print(error)
 
@@ -297,7 +359,7 @@ def read_accounts(path):
     if not path.exists():
         return {}
     require(
-        path.is_file() and not path.is_symlink(),
+        path.is_file() and not path.is_symlink() and path.stat().st_size <= 8 * 1024**2,
         "Проверьте файл accs.db.",
         "Check the accs.db file.",
     )
@@ -307,10 +369,18 @@ def read_accounts(path):
         "В accs.db ожидается объект JSON.",
         "Expected a JSON object in accs.db.",
     )
-    for name, password in accounts.items():
+    for name, record in accounts.items():
         valid = name and name.isprintable() and ":" not in name
+        legacy = isinstance(record, str) and 0 < len(record.encode()) <= 4096
+        current = (
+            isinstance(record, dict)
+            and isinstance(record.get("password_hash"), str)
+            and record["password_hash"].startswith("$argon2id$")
+            and record.get("role") in ("admin", "user", "viewer")
+            and "password" not in record
+        )
         require(
-            valid and isinstance(password, str) and password,
+            valid and (legacy or current),
             "Проверьте записи в accs.db.",
             "Check the accounts in accs.db.",
         )
@@ -322,12 +392,12 @@ def ask_accounts(enabled, accounts, suggest_login=False, required=False):
         options = [
             ("keep", tr("Использовать сохранённые учётные записи", "Use the saved accounts")),
             ("change", tr("Изменить логин или пароль", "Change a username or password")),
-            ("create", tr("Добавить пользователя", "Add an account")),
+            ("create", tr("Добавить администратора", "Add an administrator")),
         ]
         if not enabled:
             say(
-                "При включении входа будут действовать все сохранённые учётные записи.",
-                "Enabling sign-in will activate all saved accounts.",
+                "При включении входа сохранятся роли и блокировки пользователей.",
+                "Existing roles and disabled accounts will be preserved.",
             )
         default = "keep" if enabled or required else "off"
     else:
@@ -345,6 +415,11 @@ def ask_accounts(enabled, accounts, suggest_login=False, required=False):
     if action in ("keep", "off"):
         return action == "keep", None
 
+    if action == "create":
+        say(
+            "Эта учётная запись получит права администратора. Другие роли доступны в панели.",
+            "This account will be an administrator. Add other roles in the dashboard.",
+        )
     current = None
     if action == "change":
         current = next(iter(accounts))
@@ -364,17 +439,73 @@ def ask_accounts(enabled, accounts, suggest_login=False, required=False):
         warnings.simplefilter("error", getpass.GetPassWarning)
         while True:
             password = getpass.getpass(tr("Новый пароль (ввод скрыт) ", "New password (hidden) "))
-            if not password:
-                say("Введите непустой пароль.", "Enter a non-empty password.")
+            if len(password) < 12 or len(password.encode()) > 1024:
+                say(
+                    "Нужно не менее 12 символов и не более 1024 байт.",
+                    "Use at least 12 characters and no more than 1024 bytes.",
+                )
                 continue
             if password == getpass.getpass(tr("Повторите пароль ", "Repeat the password ")):
                 break
             say("Пароли различаются. Попробуйте ещё раз.", "Passwords do not match. Try again.")
     updated = dict(accounts)
-    if current:
-        del updated[current]
-    updated[name] = password
+    old = updated.pop(current, None)
+    if isinstance(old, dict):
+        say(
+            "Смена пароля отзовёт ключи устройств. Настройки двухфакторного входа сохранятся.",
+            "Changing the password revokes device keys. Two-factor settings will be kept.",
+        )
+        updated[name] = {**old, "password": password, "devices": []}
+    else:
+        updated[name] = password
     return True, updated
+
+
+def run_unprivileged(binary, option, secret=None):
+    # Both installation modes keep a root-owned static binary on the host.
+    # Never put a password into argv, the environment or a shell pipeline.
+    return subprocess.run(
+        [binary, option], user=65534, group=65534, extra_groups=[], cwd="/", env={},
+        input=secret, stdin=subprocess.DEVNULL if secret is None else None,
+        capture_output=True, timeout=30,
+    )
+
+
+def prepare_accounts(binary, accounts):
+    """Retain the old file format only when configuring an older installation."""
+    help_text = run_unprivileged(binary, "--help")
+    require(
+        help_text.returncode == 0,
+        "Не удалось проверить возможности CrabServer.",
+        "Could not check CrabServer capabilities.",
+    )
+    if b"--hash-password" not in help_text.stdout:
+        require(
+            all(isinstance(value, str) for value in accounts.values()),
+            "Эта версия не читает хеши паролей. Для отката нужна копия accs.db до обновления.",
+            "This version cannot read password hashes. Downgrading requires a pre-upgrade accs.db.",
+        )
+        say(
+            "Старая версия хранит пароли открытым текстом. Обновите CrabServer.",
+            "The old version stores plain-text passwords. Upgrade CrabServer.",
+        )
+        return accounts
+    prepared = {}
+    for name, value in accounts.items():
+        record = {"role": "admin", "password": value} if isinstance(value, str) else dict(value)
+        password = record.pop("password", None)
+        if password is not None:
+            result = run_unprivileged(binary, "--hash-password", password.encode("utf-8"))
+            digest = result.stdout.strip()
+            require(
+                result.returncode == 0
+                and re.fullmatch(rb"\$argon2id\$v=19\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+", digest),
+                "Не удалось создать хеш пароля.",
+                "Password hashing failed.",
+            )
+            record["password_hash"] = digest.decode("ascii")
+        prepared[name] = record
+    return prepared
 
 
 def asset_name():
@@ -591,6 +722,18 @@ class Settings:
     auth: bool = False
     autostart: bool = True
     accounts: dict = field(default=None, repr=False)
+    original_accounts: dict = field(default=None, repr=False)
+    tls_mode: str = "self"
+    domain: str = ""
+    webroot: str = ""
+
+    @property
+    def proxy(self):
+        return self.tls_mode == "proxy"
+
+    @property
+    def acme(self):
+        return self.tls_mode == "acme"
 
     @classmethod
     def load(cls, env, autostart):
@@ -598,6 +741,15 @@ class Settings:
         interfaces = [ip for ip in addresses if ip and ip != LOCAL]
         default = "auto" if boolean(env.get("CRAB_LAN", "false")) else LOCAL
         external = env.get("CRAB_INSTALLER_VPS_HOST", "")
+        tls_mode = env.get("CRAB_INSTALLER_TLS", "self")
+        domain = env.get("CRAB_INSTALLER_DOMAIN", "")
+        require(
+            tls_mode in ("self", "proxy", "acme")
+            and (tls_mode != "acme" or external)
+            and (tls_mode != "proxy" or not external),
+            "Проверьте режим HTTPS в параметрах установки.",
+            "Check the HTTPS mode in the installer settings.",
+        )
         media = "direct"
         if boolean(env.get("CRAB_GST", "false")):
             media = "gst"
@@ -607,6 +759,9 @@ class Settings:
             port=int(env.get("CRAB_PORT", 8090)),
             address=interfaces[0] if interfaces else default,
             vps_host=public_host(external) if external else "",
+            tls_mode=tls_mode,
+            domain=domain_name(domain) if domain else "",
+            webroot=env.get("CRAB_INSTALLER_WEBROOT", ""),
             memory=int(env.get("CRAB_MEMORY_MIB", 128)),
             media=media,
             auth=boolean(env.get("CRAB_HTTPAUTH", "false")),
@@ -624,6 +779,9 @@ class Settings:
             "CRAB_PORT": self.port,
             "CRAB_LAN": str(self.address != LOCAL and not self.vps_host).lower(),
             "CRAB_INSTALLER_VPS_HOST": self.vps_host or None,
+            "CRAB_INSTALLER_TLS": self.tls_mode if self.acme or self.proxy else None,
+            "CRAB_INSTALLER_DOMAIN": self.domain or None,
+            "CRAB_INSTALLER_WEBROOT": self.webroot or None,
             "CRAB_MEMORY_MIB": self.memory,
             "CRAB_HTTPAUTH": str(self.auth).lower(),
             "CRAB_GST": str(self.media == "gst").lower(),
@@ -643,11 +801,21 @@ class Settings:
             return address if is_lan(address) else LOCAL
 
     def endpoint(self):
+        if self.proxy and self.domain:
+            return f"https://{self.domain}"
         if self.vps_host:
             return f"https://{url_host(self.vps_host)}:{self.port}"
         return f"http://{url_host(self.listener())}:{self.port}"
 
-    def server_arguments(self, port):
+    def server_arguments(self, port, *, docker=False):
+        if self.proxy:
+            require(
+                self.auth and self.address == LOCAL and not self.vps_host
+                and (not self.domain or domain_name(self.domain) == self.domain),
+                "За прокси нужны локальный адрес и пароль.",
+                "Reverse proxy mode requires loopback and a password.",
+            )
+            return ["--public-url", self.endpoint()] if self.domain else []
         if not self.vps_host:
             return []
         address = ipaddress.ip_address(self.address) if self.address != "auto" else None
@@ -657,7 +825,70 @@ class Settings:
             "Для внешнего доступа нужны пароль и конкретный IP сервера.",
             "External access requires a password and a specific server IP.",
         )
-        return ["--ssl", "--https-only", "--sslport", str(port), "--public-url", self.endpoint()]
+        args = ["--ssl", "--https-only", "--sslport", str(port), "--public-url", self.endpoint()]
+        if self.acme:
+            public_ip(self.vps_host)
+            pair = "/data/crabserver-acme.pem" if docker else "/var/lib/crabserver/crabserver-acme.pem"
+            args.extend(["--sslcert", pair, "--sslkey", pair])
+        return args
+
+    def edit_vps(self, addresses):
+        if addresses:
+            default = self.tls_mode if self.vps_host or self.proxy else "acme"
+            mode = choose(
+                tr("Установить сертификат на CrabServer?", "Install a certificate on CrabServer?"),
+                [
+                    ("acme", tr("Да, Let's Encrypt для IP с автопродлением",
+                                "Yes, Let's Encrypt for the IP with automatic renewal")),
+                    ("proxy", tr("Нет, подключу домен через обратный прокси",
+                                 "No, I will use a domain through a reverse proxy")),
+                    ("self", tr("Локальный сертификат CrabServer (по умолчанию самоподписанный)",
+                                "CrabServer's local certificate (self-signed by default)")),
+                ],
+                default,
+            )
+        else:
+            mode = "proxy"
+        if mode == "proxy":
+            self.address = LOCAL
+            self.vps_host = ""
+            self.webroot = ""
+            say(
+                "HTTP будет доступен только на 127.0.0.1. Настройте HTTPS на своём прокси. "
+                "Домен можно указать позже через --configure.",
+                "HTTP will listen on 127.0.0.1 only. Configure HTTPS on your proxy. "
+                "You can set the domain later with --configure.",
+            )
+            while True:
+                label = tr("Домен без https://", "Domain without https://")
+                reply = input(f"{label} [{self.domain}] ").strip() or self.domain
+                try:
+                    self.domain = domain_name(reply) if reply and reply != "-" else ""
+                    break
+                except InstallError as error:
+                    print(error)
+        else:
+            address, host = choose_vps(addresses, self.address, self.vps_host, ip_only=mode == "acme")
+            if mode == "acme":
+                self.webroot = choose_webroot(self.webroot)
+                if not self.acme or self.vps_host != host:
+                    say(
+                        "IP попадёт в публичный журнал сертификатов. Условия Let's Encrypt "
+                        "https://letsencrypt.org/repository/",
+                        "Your IP will appear in public certificate logs. Let's Encrypt terms "
+                        "https://letsencrypt.org/repository/",
+                    )
+                    if not confirm_change(tr("Принять условия Let's Encrypt?", "Accept the Let's Encrypt terms?")):
+                        raise InstallError(tr("Выпуск отменён.", "Certificate issuance cancelled."))
+            else:
+                self.webroot = ""
+                say(
+                    "Плеер может отклонить самоподписанный сертификат.",
+                    "Players may reject a self-signed certificate.",
+                )
+            self.address, self.vps_host = address, host
+            self.domain = ""
+        self.tls_mode = mode
 
     def edit_address(self, docker):
         addresses = interface_addresses()
@@ -668,27 +899,24 @@ class Settings:
         if addresses:
             label = tr("VPS · внешний адрес, HTTPS и пароль", "VPS · public address, HTTPS and password")
             options.append(("vps", label))
+        else:
+            options.append(("vps", tr("Домен через обратный прокси", "Domain via reverse proxy")))
         if self.address == "auto" and not docker:
             options.append(("auto", tr("Автоматический выбор домашней сети", "Detect the local network")))
-        previous = "vps" if self.vps_host else self.address
+        previous = "vps" if self.vps_host or self.proxy else self.address
         default = previous if previous in dict(options) else LOCAL
         selected = choose(
             tr("Откуда подключаться к панели и плеерам?", "Where will you connect from?"),
             options, default,
         )
         if selected == "vps":
-            self.address, self.vps_host = choose_vps(addresses, self.address, self.vps_host)
-            say(
-                "Внешний доступ включит только HTTPS. Задайте надёжный пароль и ограничьте доступ к порту.",
-                "External access uses HTTPS only. Set a strong password and restrict access to the port.",
-            )
-            say(
-                "Первый сертификат будет самоподписанным. Плееру может понадобиться доверенный.",
-                "The first start creates a self-signed certificate. Your player may require a trusted one.",
-            )
+            self.edit_vps(addresses)
         else:
             self.address = selected
             self.vps_host = ""
+            self.tls_mode = "self"
+            self.domain = ""
+            self.webroot = ""
             if not addresses:
                 say(
                     "Сетевой IP не найден. Для доступа с другого компьютера используйте SSH-туннель.",
@@ -724,15 +952,17 @@ class Settings:
             ],
             self.media,
         )
-        if docker and not self.vps_host:
+        if docker and not self.vps_host and not self.proxy:
             say(
                 "В Docker для управления WAF и другими функциями администратора нужен пароль.",
                 "In Docker, WAF settings and other admin features require a password.",
             )
         self.auth, self.accounts = ask_accounts(
             self.auth, accounts, suggest_login=docker or self.address != LOCAL,
-            required=bool(self.vps_host),
+            required=bool(self.vps_host) or self.proxy,
         )
+        if self.accounts:
+            self.original_accounts = accounts
         self.autostart = confirm(tr("Запускать при загрузке системы?", "Start at boot?"), self.autostart)
 
     def describe(self):
@@ -754,6 +984,20 @@ class Settings:
             say("Автозапуск выключен", "Start at boot disabled")
         if self.vps_host:
             say("Внешний адрес: {url}", "Public address: {url}", url=self.endpoint())
+            if self.acme:
+                say(
+                    "Let's Encrypt · Certbot и таймер systemd на хосте. Нужен открытый TCP 80.",
+                    "Let's Encrypt · Certbot and a systemd timer on the host. Public TCP 80 required.",
+                )
+            else:
+                say("Локальный сертификат CrabServer", "CrabServer's local certificate")
+        elif self.proxy:
+            say(
+                "Сертификат и HTTPS настраиваются на вашем обратном прокси.",
+                "Configure HTTPS and the certificate on your reverse proxy.",
+            )
+            if self.domain:
+                say("Домен: {url}", "Domain: {url}", url=self.endpoint())
         elif self.address != LOCAL:
             say(
                 "Используйте только доверенную сеть. HTTP не шифрует трафик.",
@@ -818,11 +1062,216 @@ def check_gstreamer(*args):
     say("Проверка пройдена · {version}", "Check passed · {version}", version=info["version"])
 
 
+def certbot_supported(executable):
+    if not executable or not Path(executable).is_file():
+        return False
+    result = command(executable, "--version", capture=True, check=False)
+    version = re.search(r"certbot (\d+)\.(\d+)", result.stdout + result.stderr)
+    return bool(
+        result.returncode == 0 and version
+        and (int(version[1]), int(version[2])) >= (5, 4)
+    )
+
+
+def certbot_program(root, *, install):
+    private = root / "venv/bin/certbot"
+    for candidate in (private, shutil.which("certbot")):
+        if certbot_supported(candidate):
+            return candidate
+    require(
+        install and shutil.which("apt-get") and sys.version_info >= (3, 10),
+        "Установите Certbot 5.4 или новее на хосте. Для автоустановки нужны apt и Python 3.10+.",
+        "Install Certbot 5.4 or newer on the host. Automatic setup needs apt and Python 3.10+.",
+    )
+    command("apt-get", "-q", "update")
+    command(
+        "apt-get", "-q", "install", "-y", "--no-install-recommends",
+        "ca-certificates", "openssl", "python3-venv",
+    )
+    command(sys.executable, "-I", "-m", "venv", root / "venv")
+    command(
+        root / "venv/bin/python", "-I", "-m", "pip", "--isolated", "install",
+        "--disable-pip-version-check", "--no-input", "certbot>=5.4,<6",
+    )
+    require(
+        certbot_supported(private),
+        "Проверьте установку Certbot.",
+        "Check the Certbot installation.",
+    )
+    return private
+
+
+class Renewal:
+    """Keep the ACME account, executables and renewal units outside service-writable data."""
+
+    marker = "# CrabServer installer: certificate renewal"
+
+    def __init__(self, service):
+        self.backend = "docker" if isinstance(service, Compose) else "systemd"
+        self.name = f"crabserver-acme-{self.backend}"
+        self.root = Path("/var/lib") / self.name
+        self.runner = self.root / "renew.py"
+        self.unit = SERVICE.parent / f"{self.name}.service"
+        self.timer = SERVICE.parent / f"{self.name}.timer"
+        self.pair = service.data / "crabserver-acme.pem"
+
+    def check_root(self):
+        require(
+            not self.root.is_symlink() and self.root.is_dir()
+            and self.root.stat().st_uid == 0 and not self.root.stat().st_mode & 0o077,
+            "Каталог {path} должен принадлежать root с правами 0700.",
+            "Directory {path} must belong to root with mode 0700.",
+            path=self.root,
+        )
+
+    def obtain(self, settings, *, install):
+        host = public_ip(settings.vps_host)
+        require(
+            Path("/run/systemd/system").is_dir(),
+            "Автопродление сертификата для IP требует systemd на хосте.",
+            "IP certificate renewal requires systemd on the host.",
+        )
+        if install:
+            self.root.mkdir(mode=0o700, exist_ok=True)
+        self.check_root()
+        name = "ip-" + hashlib.sha256(host.encode("ascii")).hexdigest()[:16]
+        config = self.root / "config"
+        validation = ["--standalone"]
+        if settings.webroot:
+            validation = ["--webroot", "--webroot-path", valid_webroot(settings.webroot)]
+        program = certbot_program(self.root, install=install)
+        require(
+            shutil.which("openssl"),
+            "Для проверки цепочки сертификатов установите openssl.",
+            "Install openssl to validate the certificate chain.",
+        )
+        # Reuse the same lineage and challenge settings. Certbot skips issuance
+        # while the certificate is outside its renewal window.
+        result = command(
+            program, "certonly", "--non-interactive", "--agree-tos",
+            "--register-unsafely-without-email", "--keep-until-expiring",
+            "--config-dir", config, "--work-dir", self.root / "work",
+            "--logs-dir", self.root / "logs", "--cert-name", name,
+            "--preferred-profile", "shortlived", "--ip-address", host, *validation,
+            check=False,
+        )
+        require(
+            result.returncode == 0,
+            "Certbot не выпустил сертификат. Проверьте публичный IP, порт TCP 80 и каталог сайта.",
+            "Certbot could not issue the certificate. Check the public IP, TCP 80 and the webroot.",
+        )
+        live = config / "live" / name
+        chain = live / "fullchain.pem"
+        key = live / "privkey.pem"
+        command(
+            "openssl", "verify", "-purpose", "sslserver", "-verify_ip", host,
+            "-untrusted", live / "chain.pem", live / "cert.pem",
+        )
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(chain, key)
+        return chain.read_text(encoding="ascii") + key.read_text(encoding="ascii")
+
+    def configure(self, enabled):
+        if not enabled and not (self.timer.exists() or self.unit.exists()):
+            return
+        self.check_root()
+        for path in (self.unit, self.timer):
+            require(
+                not path.is_symlink() and (
+                    not path.exists()
+                    or (path.is_file() and path.read_text(encoding="utf-8").startswith(self.marker + "\n"))
+                ),
+                "Найдена сторонняя служба {path}.",
+                "Found a custom unit at {path}.",
+                path=path,
+            )
+        was_enabled = self.timer.exists() and command(
+            "systemctl", "is-enabled", self.timer.name, capture=True, check=False,
+        ).returncode == 0
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = remember([self.runner, self.unit, self.timer], Path(tmp))
+            try:
+                if enabled:
+                    self.write_units()
+                    command("systemctl", "daemon-reload")
+                    command("systemctl", "enable", "--now", self.timer.name)
+                    command("systemctl", "is-active", "--quiet", self.timer.name)
+                else:
+                    command("systemctl", "disable", "--now", self.timer.name)
+                    for path in previous:
+                        path.unlink(missing_ok=True)
+                    command("systemctl", "daemon-reload")
+            except (Exception, KeyboardInterrupt):
+                if self.timer.exists():
+                    command("systemctl", "disable", "--now", self.timer.name, check=False)
+                restore_files(previous)
+                command("systemctl", "daemon-reload")
+                if was_enabled:
+                    command("systemctl", "enable", "--now", self.timer.name)
+                raise
+
+    def write_units(self):
+        # Save a local copy. Unattended renewal must never download or run a
+        # new installer, prompt for input, or restart a running media stream.
+        atomic_write(self.runner, Path(__file__))
+        unit = f"""{self.marker}
+[Unit]
+Description=Renew CrabServer IP certificate ({self.backend})
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I {self.runner} --backend {self.backend} --renew-certificate
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=10min
+"""
+        timer = f"""{self.marker}
+[Unit]
+Description=Check the CrabServer IP certificate ({self.backend})
+
+[Timer]
+OnCalendar=*-*-* 00,08,16:00:00
+RandomizedDelaySec=45min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+"""
+        atomic_write(self.unit, unit, 0o644)
+        atomic_write(self.timer, timer, 0o644)
+
+
+def renew_certificate(backend):
+    require(
+        backend in ("systemd", "docker"),
+        "Для продления укажите --backend.",
+        "Specify --backend to renew a certificate.",
+    )
+    service = Systemd() if backend == "systemd" else Compose()
+    protected_paths(service)
+    settings = Settings.load(read_env(service.env.read_text(encoding="utf-8")), False)
+    if not settings.acme or not service.unit.exists():
+        return
+    settings.server_arguments(settings.port)
+    renewal = Renewal(service)
+    pair = renewal.obtain(settings, install=False)
+    owner = service.data.stat()
+    atomic_write(renewal.pair, pair, owner=(owner.st_uid, owner.st_gid))
+
+
+def check_trusted_listener(settings):
+    context = ssl.create_default_context()
+    with socket.create_connection((LOCAL, settings.port), timeout=5) as conn:
+        with context.wrap_socket(conn, server_hostname=settings.vps_host):
+            pass
+
+
 def ensure_vps_certificate(service, settings):
     # The container only sees its own addresses. Include the advertised DNS name
     # or NAT address as a subject alternative name on the first installation.
     path = service.data / "crabserver.pem"
-    if not settings.vps_host or path.exists():
+    if not settings.vps_host or settings.acme or path.exists():
         return
     require(
         shutil.which("openssl"),
@@ -963,10 +1412,10 @@ def systemd_unit(user, settings=None):
     unit = UNIT.replace("User=crabserver", f"User={user.pw_name}").replace(
         "Group=crabserver", f"Group={group}",
     )
-    if settings and settings.vps_host:
-        arguments = " ".join(settings.server_arguments(settings.port))
+    arguments = settings.server_arguments(settings.port) if settings else []
+    if arguments:
         start = "ExecStart=/opt/crabserver/CrabServer --path /var/lib/crabserver"
-        unit = unit.replace(start, f"{start} {arguments}")
+        unit = unit.replace(start, f"{start} {' '.join(arguments)}")
     return unit
 
 
@@ -1103,7 +1552,7 @@ def compose_yaml(settings, image):
     if settings.address != LOCAL:
         ports.append(url_host(str(ipaddress.ip_address(settings.address))))
     mappings = "\n".join(f'      - "{ip}:{settings.port}:8090"' for ip in ports)
-    args = settings.server_arguments(8090)
+    args = settings.server_arguments(8090, docker=True)
     command_line = f"\n    command: {json.dumps(args)}" if args else ""
     return f"""# CrabServer installer
 services:
@@ -1113,7 +1562,7 @@ services:
     ports:
 {mappings}
     environment:
-      CRAB_LAN: "{str(not settings.vps_host).lower()}"
+      CRAB_LAN: "{str(not settings.vps_host and not settings.proxy).lower()}"
       CRAB_MEMORY_MIB: "{settings.memory}"
       CRAB_HTTPAUTH: "{str(settings.auth).lower()}"
       CRAB_GST: "{str(settings.media == 'gst').lower()}"
@@ -1218,7 +1667,7 @@ class Compose:
 
 def protected_paths(service):
     files = managed_files(service)
-    data_files = [service.data / "accs.db", service.data / "crabserver.pem"]
+    data_files = [service.data / "accs.db", service.data / "crabserver.pem", Renewal(service).pair]
     for path in [service.directory, service.data, *data_files, *files]:
         require(
             not path.is_symlink(),
@@ -1274,7 +1723,11 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
     was_enabled = existing and service.enabled()
     if not was_running:
         check_port(settings.address, settings.port)
+    settings.server_arguments(settings.port, docker=isinstance(service, Compose))
     service.prepare(binaries, settings)
+    renewal = Renewal(service)
+    # Do not stop a working server if ACME validation or certificate checks fail.
+    pair = renewal.obtain(settings, install=True) if settings.acme else None
     service.directory.mkdir(mode=0o755, parents=True, exist_ok=True)
     service.directory.chmod(0o755)
     if not service.data.exists():
@@ -1287,9 +1740,9 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
         path=service.data,
     )
     paths = managed_files(service)
-    if settings.accounts:
-        paths.append(accounts)
-    if settings.vps_host and not (service.data / "crabserver.pem").exists():
+    if pair:
+        paths.append(renewal.pair)
+    elif settings.vps_host and not (service.data / "crabserver.pem").exists():
         paths.append(service.data / "crabserver.pem")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -1297,6 +1750,17 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
         try:
             if was_running:
                 service.stop()
+            # The server can update device keys or consume an OTP while the wizard
+            # is open. Snapshot the latest file after shutdown, even on --update.
+            credentials = Path(tmp) / "credentials"
+            credentials.mkdir()
+            previous.update(remember([accounts], credentials))
+            if settings.original_accounts is not None:
+                require(
+                    read_accounts(accounts) == settings.original_accounts,
+                    "Учётные записи изменились во время установки. Запустите мастер повторно.",
+                    "Accounts changed during setup. Run the installer again.",
+                )
             check_port(settings.address, settings.port)
             if backup:
                 backup_service(service)
@@ -1308,10 +1772,16 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
                     worker.unlink(missing_ok=True)
             if env is not None:
                 atomic_write(service.env, env)
-            if settings.accounts:
-                text = json.dumps(settings.accounts, ensure_ascii=False, indent=2) + "\n"
-                atomic_write(accounts, text, owner=service.owner)
-            ensure_vps_certificate(service, settings)
+            records = settings.accounts or read_accounts(accounts)
+            if records and (settings.accounts or settings.auth or binaries != service.directory):
+                prepared = prepare_accounts(binary, records)
+                if settings.accounts or records != prepared:
+                    text = json.dumps(prepared, ensure_ascii=False, indent=2) + "\n"
+                    atomic_write(accounts, text, owner=service.owner)
+            if pair:
+                atomic_write(renewal.pair, pair, owner=service.owner)
+            else:
+                ensure_vps_certificate(service, settings)
             service.configure(binaries, settings)
             service.start()
             reported = verify_server(
@@ -1323,6 +1793,9 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
                 "Процесс сервера завершился после запуска.",
                 "The server process exited after startup.",
             )
+            if settings.acme:
+                check_trusted_listener(settings)
+            renewal.configure(settings.acme)
             return reported
         except (Exception, KeyboardInterrupt):
             say(
@@ -1415,6 +1888,7 @@ def uninstall(service):
             service.remove()
             for binary in binaries:
                 binary.unlink(missing_ok=True)
+            Renewal(service).configure(False)
         except (Exception, KeyboardInterrupt):
             say("Возвращаю прежнюю установку.", "Restoring the previous installation.")
             restore_files(previous)
@@ -1464,8 +1938,8 @@ def change_service_user(service, settings, name):
             user=name,
         )
     say(
-        "Пользователь {user} получит доступ к {path}, включая пароли в accs.db.",
-        "The user {user} will own {path}, including passwords in accs.db.",
+        "Пользователь {user} получит доступ к {path}, включая учётные данные в accs.db.",
+        "The user {user} will own {path}, including credentials in accs.db.",
         user=name, path=service.data,
     )
     running = service.running()
@@ -1630,7 +2104,26 @@ def plan_release(service, settings, action, existing, args):
 
 def show_result(reported, service, settings):
     say("\n{server} запущен.", "\n{server} is running.", server=reported)
-    if settings.vps_host:
+    if settings.proxy:
+        say(
+            "Проксируйте HTTPS на http://127.0.0.1:{port} с сохранением заголовка Host. "
+            "Порт {port} оставьте закрытым извне.",
+            "Proxy HTTPS to http://127.0.0.1:{port} and preserve the Host header. "
+            "Keep port {port} closed to the public.",
+            port=settings.port,
+        )
+        if settings.domain:
+            say(
+                "После настройки DNS и прокси открывайте {url}. Проверен только локальный сервер.",
+                "After setting up DNS and the proxy, open {url}. Only the local server was checked.",
+                url=settings.endpoint(),
+            )
+        else:
+            say(
+                "Когда подключите домен, укажите его в мастере через --configure.",
+                "Once your domain is ready, set it in the installer with --configure.",
+            )
+    elif settings.vps_host:
         say("Адрес для подключения: {url}", "Connection address: {url}", url=settings.endpoint())
         say(
             "HTTPS и вход по паролю проверены на сервере. Проверьте доступ извне к порту TCP {port}.",
@@ -1643,10 +2136,19 @@ def show_result(reported, service, settings):
                 "Check that DNS or port forwarding points to {address}.",
                 address=settings.address,
             )
-        say(
-            "До ввода пароля сверьте отпечаток. Для плееров используйте доверенный сертификат.",
-            "Check the certificate fingerprint before signing in. Use a trusted certificate for players.",
-        )
+        if settings.acme:
+            say(
+                "Доверие к сертификату проверено. Для автопродления оставьте TCP 80 открытым. "
+                "Проверка таймера: systemctl status {timer}",
+                "Certificate trust verified. Keep TCP 80 open for renewal. "
+                "Check the timer with systemctl status {timer}",
+                timer=Renewal(service).timer.name,
+            )
+        else:
+            say(
+                "До ввода пароля сверьте отпечаток. Для плееров используйте доверенный сертификат.",
+                "Check the certificate fingerprint before signing in. Use a trusted certificate for players.",
+            )
     elif settings.listener() != LOCAL:
         say(
             "Адрес для панели и плееров в домашней сети: {url}",
@@ -1740,6 +2242,15 @@ def wizard(args):
         if not package:
             return
         source = f"{args.local.resolve() if args.local else package[0]} · {package[1]}"
+    legacy = any(isinstance(record, str) for record in accounts.values())
+    if legacy and package and (package[0] is None or version_number(package[0]) >= (0, 3, 0)):
+        say(
+            "Перед переходом на хеши мастер сохранит закрытую копию в /var/backups/crabserver. "
+            "Она содержит старые пароли. Храните её в защищённом месте.",
+            "Before migrating to hashes, a private backup will be saved in /var/backups/crabserver. "
+            "It contains the old passwords. Store it securely.",
+        )
+        backup = True
     if not backup and (existing or service.data.exists()):
         backup = confirm(tr(
             "Сделать закрытую резервную копию программы и данных?",
@@ -1757,8 +2268,8 @@ def wizard(args):
     )
     if settings.accounts:
         say(
-            "Логин и пароль сохранятся в accs.db. Файл будет доступен только владельцу и root.",
-            "Credentials will be saved in accs.db. Only the owner and root can read the file.",
+            "Учётные данные сохранятся в accs.db с правами 0600. Начиная с 0.3.0 используются хеши Argon2id.",
+            "Credentials go to accs.db with mode 0600. Version 0.3.0 and later use Argon2id hashes.",
         )
     if PACKAGES[settings.media]:
         target = tr("в образе", "in the image") if docker else tr("через apt", "via apt")
@@ -1800,6 +2311,10 @@ def parse_args(argv=None):
     parser.add_argument("--backend", choices=["systemd", "docker"], help=tr("Способ запуска", "Service type"))
     options = parser.add_mutually_exclusive_group()
     options.add_argument(
+        "--renew-certificate", dest="action", action="store_const", const="renew",
+        help=argparse.SUPPRESS,
+    )
+    options.add_argument(
         "--check-updates", "--check", dest="action", action="store_const", const="check",
         help=tr("Проверить обновления без установки", "Check for updates without installing"),
     )
@@ -1838,7 +2353,7 @@ def main():
     global LANGUAGE
     args = parse_args()
     require(sys.platform == "linux", "Запустите установщик на Linux.", "Run the installer on Linux.")
-    interactive = args.action != "check"
+    interactive = args.action not in ("check", "renew")
     if interactive:
         require(
             sys.stdin.isatty(),
@@ -1868,7 +2383,10 @@ def main():
                 "Уже запущен другой установщик.",
                 "Another installer is already running.",
             )) from None
-        wizard(args)
+        if args.action == "renew":
+            renew_certificate(args.backend)
+        else:
+            wizard(args)
 
 
 if __name__ == "__main__":
