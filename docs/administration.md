@@ -10,7 +10,7 @@
 | Mac через `.command` | `~/Library/Application Support/CrabServer` |
 | Linux из терминала с указанным `--path` | `~/.local/share/crabserver` |
 | Linux через systemd | `/var/lib/crabserver` |
-| Docker Compose | Именованный том `library` в `/data` |
+| Docker Compose | [Мастер](install.md) использует `/var/lib/crabserver-docker`, [сборка из исходников](docker.md) — том `library` |
 | Прямой запуск без `--path` и `CRAB_PATH` | `data` относительно рабочей папки процесса |
 | CrabServerKit | Каталог, переданный при запуске самим приложением |
 

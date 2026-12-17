@@ -1,6 +1,6 @@
 # Windows x64
 
-[Все руководства](README.md) · [Подключить телевизор](usage.md) · [GStreamer](#gstreamer)
+[Все руководства](README.md) · [Скачать через PowerShell](install.md#windows-x64) · [Подключить телевизор](usage.md) · [GStreamer](#gstreamer)
 
 ## Установка
 

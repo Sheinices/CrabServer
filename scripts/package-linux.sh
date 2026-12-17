@@ -67,3 +67,9 @@ PY
         cat "$archive.sha256"
     )
 done
+
+install -m 755 scripts/install.py dist/CrabServer-install.py
+(
+    cd dist
+    shasum -a 256 CrabServer-install.py > CrabServer-install.py.sha256
+)

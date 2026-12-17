@@ -1,6 +1,6 @@
 # Docker Compose
 
-[Все руководства](README.md) · [Linux без контейнера](linux.md) · [Доступ](access.md)
+[Все руководства](README.md) · [Мастер с готовой сборкой](install.md) · [Linux без контейнера](linux.md) · [Доступ](access.md)
 
 Этот вариант собирает образ из исходников CrabServer. Нужны Docker с
 [Compose](https://docs.docker.com/compose/install/), доступ к сети при сборке

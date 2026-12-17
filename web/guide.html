@@ -751,7 +751,8 @@ th:first-child {
 <section><h2>Начало работы</h2><a href="#guide">Обзор</a>
 <a href="#usage">Первый просмотр</a>
 <a href="#troubleshooting">Решение проблем</a></section>
-<section><h2>Установка</h2><a href="#crabplay">CrabPlay для Android</a>
+<section><h2>Установка</h2><a href="#install">Команды установки</a>
+<a href="#crabplay">CrabPlay для Android</a>
 <a href="#windows">Windows</a>
 <a href="#macos">macOS</a>
 <a href="#linux">Linux и systemd</a>
@@ -803,12 +804,12 @@ th:first-child {
 <tr>
 <td>Оставить сервер включённым постоянно</td>
 <td>Linux x86-64 или ARM64</td>
-<td><a href="#linux">Установка и автозапуск</a></td>
+<td><a href="#install">Мастер</a> · <a href="#linux">Вручную</a></td>
 </tr>
 <tr>
 <td>Запустить в контейнере</td>
-<td>Исходники и Docker Compose</td>
-<td><a href="#docker">Сборка, сеть и данные</a></td>
+<td>Docker с Compose</td>
+<td><a href="#install">Готовая сборка</a> · <a href="#docker">Из исходников</a></td>
 </tr>
 <tr>
 <td>Использовать своё приложение</td>
@@ -1172,59 +1173,231 @@ FFmpeg, но параметры нативного GStreamer отсутству�
 из журнала WAF. Перед отправкой удалите пароли, заголовок <code>Authorization</code>,
 личные ссылки трекеров, токены и адреса, которые не хотите раскрывать.</p>
 </article>
-<article id="crabplay" data-group="Установка" tabindex="-1">
-<h1 id="crabplay--crabplay-для-android-и-android-tv">CrabPlay для Android и Android TV</h1>
-<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#crabplay--установка">Установка</a> · <a href="#crabplay--автообновление">Автообновление</a> · <a href="#crabplay--удалённый-сервер">Удалённый сервер</a></p>
-<p><strong>CrabPlay</strong> — готовое приложение для телефона, планшета и телевизора.
-В APK входят CrabServer и видеоплеер. Можно смотреть на одном устройстве
-без компьютера, передавать видео другому плееру на этом устройстве
-или подключаться к домашнему серверу.</p>
-<h2 id="crabplay--установка">Установка</h2>
-<p>Нужен Android 7.0 или новее. В <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">релизах CrabServer</a>
-откройте <strong>Assets</strong> и скачайте <strong>один APK CrabPlay</strong>.
-Если не знаете архитектуру устройства, выберите <code>universal</code>,
-например <code>CrabPlay-1.1.3-universal.apk</code> для версии 1.1.3.
-Архив <code>CrabServer-android.zip</code> содержит <a href="#android">библиотеку для разработчиков</a>.</p>
-<p>Тестовая версия 1.1.2 и публичная версия 1.1.3 подписаны разными ключами.
-Android не установит одну версию поверх другой. <strong>При удалении CrabPlay
-вы потеряете локальную библиотеку и настройки.</strong></p>
+<article id="install" data-group="Установка" tabindex="-1">
+<h1 id="install--команды-установки">Команды установки</h1>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install--linux">Linux</a> · <a href="#install--windows-x64">Windows</a> · <a href="#install--mac-с-apple-silicon">Mac</a> · <a href="#install--телефон-и-телевизор">Телефон и ТВ</a></p>
+<h2 id="install--linux">Linux</h2>
+<p>Для x86-64 и ARM64 команда одинакова. Выполните её на машине, где нужен
+сервер. На Debian и Ubuntu нужны Python 3.9 или новее, <code>curl</code>, сертификаты
+и <code>sha256sum</code>. Если пакетов нет, установите их командой
+<code>sudo apt update &amp;&amp; sudo apt install python3 curl ca-certificates coreutils</code>.
+В сеансе root уберите <code>sudo</code> из команд установки пакетов.</p>
+<p>Самый короткий способ открыть мастер в терминале</p>
+<pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh
+</code></pre>
+<p><a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/install.sh" target="_blank" rel="noopener noreferrer">Скрипт запуска</a>
+скачивает <a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/install.py" target="_blank" rel="noopener noreferrer">мастер</a>
+с GitHub, сверяет его со встроенной суммой SHA-256 и запрашивает права
+через <code>sudo</code>, если они нужны. Можно заранее изучить оба файла.</p>
+<h3 id="install--запуск-из-github-releases">Запуск из GitHub Releases</h3>
+<p>Чтобы взять мастер из выпуска, выполните вместо короткой команды этот
+блок. При работе от root уберите <code>sudo</code> перед <code>python3</code>.</p>
+<pre><code class="language-sh">(
+  set -e
+  tmp=$(mktemp -d)
+  trap 'rm -rf &quot;$tmp&quot;' EXIT
+  cd &quot;$tmp&quot;
+  url=https://github.com/Sheinices/CrabServer/releases/latest/download
+  curl -fsSLO &quot;$url/CrabServer-install.py&quot;
+  curl -fsSLO &quot;$url/CrabServer-install.py.sha256&quot;
+  sha256sum -c CrabServer-install.py.sha256
+  sudo python3 -I CrabServer-install.py
+)
+</code></pre>
+<p>Блок скачивает мастер и проверяет его SHA-256 во временной папке. Для
+проверки содержимого до запуска можно <a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-install.py" target="_blank" rel="noopener noreferrer">скачать мастер</a>
+отдельно. Сам сервер загружается из стабильного выпуска с архивом для вашей
+архитектуры и контрольной суммой. Rust для этого не понадобится.</p>
+<h3 id="install--что-выбрать-в-мастере">Что выбрать в мастере</h3>
+<ol>
+<li><strong>Способ запуска.</strong> Для службы Debian или Ubuntu выберите <strong>1 — systemd</strong>.
+Для контейнера выберите <strong>2 — Docker Compose</strong>. Заранее установите
+<a href="https://docs.docker.com/compose/install/" target="_blank" rel="noopener noreferrer">Docker Engine и Compose</a>.
+Мастер собирает локальный образ с готовой программой.</li>
+<li><strong>Действие.</strong> При первом запуске выберите установку. Для уже установленной
+службы можно обновить программу, изменить параметры или сделать всё сразу.</li>
+<li><strong>Адрес, порт и кэш.</strong> На VPS оставьте <code>127.0.0.1</code> и используйте
+<a href="#linux--3-запустите-и-откройте-панель">туннель SSH</a>. Для телевизора
+выберите адрес домашней сети. По умолчанию порт <code>8090</code>, кэш 128 МиБ.</li>
+<li><strong>Видео.</strong> Для плеера с поддержкой исходного формата подойдёт прямой поток.
+Для HLS с выбором звука и передачей исходного 4K выберите
+<a href="#gstreamer">GStreamer</a>. Для HLS с перекодированием доступен FFmpeg.
+Для GStreamer нужны glibc 2.36+ и GStreamer 1.22+ (Debian 12+, Ubuntu 24.04+
+или образ мастера). Дополнительные пакеты устанавливаются через apt.</li>
+<li><strong>Вход.</strong> Можно создать логин и пароль, изменить существующую запись,
+добавить пользователя или отключить вход по паролю. При вводе пароль
+не отображается. Он хранится открытым текстом в <code>accs.db</code>. Ограничьте
+доступ к этому файлу и резервным копиям. В Docker включите пароль для
+доступа к WAF и другим функциям администратора. Для внешнего доступа нужен
+<a href="#access">защищённый канал</a>. Не открывайте порт HTTP в интернет.</li>
+<li><strong>Автозапуск и подтверждение.</strong> Проверьте сводку и подтвердите запуск.
+Enter принимает значение в скобках. В последнем вопросе Enter отменяет
+изменения. После проверки мастер покажет адрес панели.</li>
+</ol>
+<h3 id="install--как-обновить-или-сменить-пароль">Как обновить или сменить пароль</h3>
+<p>Повторите команду и выберите тот же способ запуска. При обычном обновлении
+сохраняются параметры, пользователи и библиотека. Чтобы сменить пароль,
+выберите <strong>Изменить параметры или пароль без обновления</strong>, затем <strong>Изменить
+логин или пароль</strong>. Для сохранения логина нажмите Enter в поле логина.</p>
+<p>Обновление прерывает просмотр. Мастер предложит записать копию программы и
+данных в <code>/var/backups/crabserver</code>. Проверьте свободное место, если используете
+дисковый кэш. При ошибке запуска мастер пытается вернуть предыдущие файлы
+программы и параметры. База и пакеты ОС автоматически не откатываются.</p>
 <table>
 <thead>
 <tr>
-<th>Окончание имени APK</th>
-<th>Когда выбирать</th>
+<th>Способ</th>
+<th>Данные</th>
+<th>Параметры запуска</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>-universal.apk</code></td>
-<td>Подходит для всех трёх вариантов ниже</td>
+<td>systemd</td>
+<td><code>/var/lib/crabserver</code></td>
+<td><code>/etc/default/crabserver</code></td>
 </tr>
 <tr>
-<td><code>-arm64-v8a.apk</code></td>
-<td>Телефон, планшет или приставка с 64-битным Android на ARM</td>
-</tr>
-<tr>
-<td><code>-armeabi-v7a.apk</code></td>
-<td>Приставка с 32-битным Android на ARM, даже если процессор 64-битный</td>
-</tr>
-<tr>
-<td><code>-x86_64.apk</code></td>
-<td>Android x86-64, например в эмуляторе</td>
+<td>Docker Compose</td>
+<td><code>/var/lib/crabserver-docker</code></td>
+<td><code>/opt/crabserver-docker/server.env</code></td>
 </tr>
 </tbody>
 </table>
+<p>Для службы выполните <code>systemctl status crabserver --no-pager</code>. Для контейнера
+используйте <code>sudo docker compose -f /opt/crabserver-docker/compose.yaml ps</code>.
+При стандартном порте проверка <code>curl -fsS http://127.0.0.1:8090/echo</code>
+выведет имя и версию. Если порт другой, подставьте его в адрес.</p>
+<p>У службы и контейнера отдельные библиотеки. Мастер не переносит данные
+между ними и не обновляет <a href="#docker">проект Compose из исходников</a>.
+Для ручной установки с другими путями смотрите <a href="#administration">обновление и резервные копии</a>.</p>
+<h3 id="install--установка-из-файлов">Установка из файлов</h3>
+<p>Скопируйте на сервер из одного выпуска <code>CrabServer-install.py</code>, его файл
+<code>.sha256</code>, архив <code>CrabServer-linux-amd64.tar.gz</code> для x86-64 или
+<code>CrabServer-linux-arm64.tar.gz</code> для ARM64 и файл <code>.sha256</code> этого архива.
+Если в выпуске есть отдельная сборка с окончанием <code>-gst.tar.gz</code>, для
+GStreamer возьмите её и соответствующую сумму. В папке с файлами выполните</p>
+<pre><code class="language-sh">sha256sum -c CrabServer-install.py.sha256 &amp;&amp;
+  sudo python3 -I CrabServer-install.py --local .
+</code></pre>
+<p>При этом архив сервера берётся с диска. Для недостающих пакетов и базового
+образа Docker всё ещё может понадобиться интернет. У сохранённого мастера
+есть и другие параметры. Например, <code>--backend systemd --version 0.2.1</code>
+скачает конкретную версию для службы, а <code>--backend docker</code> откроет
+меню контейнера. Вопросы о настройке и подтверждении останутся.</p>
+<h2 id="install--windows-x64">Windows x64</h2>
+<p>Откройте PowerShell от обычного пользователя. Блок создаст отдельную папку
+в вашем профиле, проверит архив и откроет панель на этом ПК.</p>
+<pre><code class="language-powershell">&amp; {
+    $ErrorActionPreference = 'Stop'
+    $url = 'https://github.com/Sheinices/CrabServer/releases/latest/download'
+    $file = 'CrabServer-windows-amd64.zip'
+    $dir = Join-Path $HOME ('CrabServer-' + (Get-Date -Format yyyyMMdd-HHmmss))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $zip = Join-Path $dir $file
+    Invoke-WebRequest &quot;$url/$file&quot; -OutFile $zip -UseBasicParsing
+    Invoke-WebRequest &quot;$url/$file.sha256&quot; -OutFile &quot;$zip.sha256&quot; -UseBasicParsing
+    $hash = (Get-Content &quot;$zip.sha256&quot; -Raw).Split(' ')[0]
+    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $hash) {
+        throw 'SHA-256 mismatch'
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath $dir
+    &amp; &quot;$dir\CrabServer.exe&quot; --ui --path &quot;$env:LOCALAPPDATA\CrabServer&quot;
+}
+</code></pre>
+<p>Для сети и повторного запуска смотрите <a href="#windows">Windows</a>.
+При обновлении сначала остановите старый процесс. Библиотека сохранится
+в <code>%LOCALAPPDATA%\CrabServer</code>.</p>
+<h2 id="install--mac-с-apple-silicon">Mac с Apple Silicon</h2>
+<p>Откройте Терминал. Блок сохранит программу в отдельной папке внутри
+вашей домашней папки, проверит архив и откроет панель только на этом Mac.</p>
+<pre><code class="language-sh">(
+  set -e
+  dir=$(mktemp -d &quot;$HOME/CrabServer.XXXXXX&quot;)
+  cd &quot;$dir&quot;
+  pwd
+  url=https://github.com/Sheinices/CrabServer/releases/latest/download
+  file=CrabServer-macos-arm64.zip
+  curl -fsSLO &quot;$url/$file&quot;
+  curl -fsSLO &quot;$url/$file.sha256&quot;
+  shasum -a 256 -c &quot;$file.sha256&quot;
+  ditto -x -k &quot;$file&quot; .
+  ./CrabServer --ui --path &quot;$HOME/Library/Application Support/CrabServer&quot;
+)
+</code></pre>
+<p>Для подключения телевизора остановите локальный запуск и используйте
+<strong>Запустить CrabServer.command</strong> из созданной папки. При обновлении
+сначала завершите прежний процесс. <a href="#macos">Подробнее о macOS и GStreamer</a>.</p>
+<h2 id="install--телефон-и-телевизор">Телефон и телевизор</h2>
+<ul>
+<li><strong>Android и Android TV.</strong> <a href="https://github.com/Sheinices/CrabPlay/releases/download/v1.1.4/CrabPlay-1.1.4-universal.apk" target="_blank" rel="noopener noreferrer">Скачайте CrabPlay 1.1.4</a>.
+Приложение само подберёт модуль под процессор. Для сведений о дорожках
+добавьте ffprobe через меню <a href="#crabplay--автообновление">Обновления</a>.</li>
+<li><strong>iPhone, iPad и Apple TV.</strong> В плеере укажите адрес домашнего сервера.
+Для собственного приложения подключите <a href="#apple">библиотеку в Xcode</a>.</li>
+</ul>
+</article>
+<article id="crabplay" data-group="Установка" tabindex="-1">
+<h1 id="crabplay--crabplay-для-android-и-android-tv">CrabPlay для Android и Android TV</h1>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#crabplay--установка">Установка</a> · <a href="#crabplay--автообновление">Автообновление</a> · <a href="#crabplay--удалённый-сервер">Удалённый сервер</a></p>
+<p><strong>CrabPlay</strong> — приложение с видеоплеером для телефона, планшета и телевизора.
+Можно смотреть на одном устройстве с локальным CrabServer, передавать видео
+другому плееру или подключаться к домашнему серверу. С версии 1.1.4 клиент,
+сервер и ffprobe устанавливаются и обновляются отдельно.</p>
+<h2 id="crabplay--установка">Установка</h2>
+<p>Нужен Android 7.0 или новее. Скачайте <a href="https://github.com/Sheinices/CrabPlay/releases/download/v1.1.4/CrabPlay-1.1.4-universal.apk" target="_blank" rel="noopener noreferrer">CrabPlay-1.1.4-universal.apk</a>
+для телефона или ТВ. Новые версии клиента публикуются в
+<a href="https://github.com/Sheinices/CrabPlay/releases" target="_blank" rel="noopener noreferrer">релизах CrabPlay</a>.</p>
 <ol>
 <li>Скопируйте APK на устройство. На ТВ его можно открыть с USB-накопителя
 через файловый менеджер.</li>
 <li>Откройте APK. Если Android запросит разрешение на установку приложений
 из этого источника, проверьте, какому приложению его выдаёте.
 Подтвердите установку.</li>
-<li>Откройте CrabPlay. Встроенный сервер запускается автоматически.
-В разделе <strong>Сервер → На устройстве</strong> появится его адрес.</li>
-<li>На телефоне боковое меню открывается кнопкой у логотипа. На ТВ используйте
-стрелки, <strong>OK</strong> и <strong>Назад</strong>. Кнопка меню переводит фокус в боковую панель.</li>
+<li>При первом открытии CrabPlay начнёт загрузку модуля CrabServer для
+вашего устройства. Если используете <a href="#crabplay--удалённый-сервер">удалённый сервер</a>,
+нажмите <strong>Отмена</strong>. Для локального просмотра дождитесь загрузки и нажмите
+<strong>Установить</strong>. Если появится кнопка <strong>Разрешить установку из CrabPlay</strong>,
+сначала выдайте разрешение и вернитесь в приложение. Подтвердите установку
+в Android. После запуска адрес появится в разделе <strong>Сервер → На устройстве</strong>.</li>
+<li>Для просмотра формата, разрешения и дорожек файла на локальном сервере
+выберите <strong>Обновления → Установить ffprobe</strong>. Этот модуль необязателен.</li>
 </ol>
+<p>На телефоне боковое меню открывается кнопкой у логотипа. На ТВ используйте
+стрелки, <strong>OK</strong> и <strong>Назад</strong>. Кнопка меню переводит фокус в боковую панель.</p>
+<p><strong>Для перехода с 1.1.3 на 1.1.4 обновите клиент вручную.</strong> Из-за смены
+репозитория версия 1.1.3 не найдёт выпуск 1.1.4 автоматически. Скачайте универсальный APK из
+<a href="https://github.com/Sheinices/CrabPlay/releases" target="_blank" rel="noopener noreferrer">релизов CrabPlay</a>
+и установите его поверх 1.1.3. Обе публичные версии подписаны одним ключом.
+Для локального просмотра подтвердите установку отдельного CrabServer.
+Тестовая 1.1.2 подписана другим ключом и требует переустановки.
+<strong>При удалении CrabPlay вы потеряете локальную библиотеку и настройки.</strong></p>
+<p>Если переносите модули вручную, откройте <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">релизы CrabServer</a>.
+Выберите <code>CrabServer-0.2.1-&lt;abi&gt;.apk</code> и, при необходимости, <code>ffprobe-9.1-&lt;abi&gt;.apk</code>
+с одинаковым окончанием имени. Архив <code>CrabServer-android.zip</code> содержит
+<a href="#android">библиотеку для разработчиков</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Архитектура</th>
+<th>Когда выбирать</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>arm64-v8a</code></td>
+<td>Телефон, планшет или приставка с 64-битным Android на ARM</td>
+</tr>
+<tr>
+<td><code>armeabi-v7a</code></td>
+<td>Приставка с 32-битным Android на ARM, включая SberBox SBDV-00006</td>
+</tr>
+<tr>
+<td><code>x86_64</code></td>
+<td>Android x86-64, например в эмуляторе</td>
+</tr>
+</tbody>
+</table>
 <h2 id="crabplay--первый-фильм">Первый фильм</h2>
 <ol>
 <li>Нажмите <strong>Добавить ссылку</strong> и вставьте magnet, хеш, <code>torrs://</code> или URL
@@ -1267,24 +1440,30 @@ HTTPS и отдельные поля логина и пароля.</li>
 <li>Подключитесь. Приложение запросит сведения о сервере и список раздач.
 Вы увидите библиотеку выбранного сервера. Локальные записи сохранятся
 на устройстве.</li>
-<li>Чтобы вернуться, выберите <strong>На устройстве → Использовать встроенный сервер</strong>.</li>
+<li>Для возврата к локальному просмотру установите CrabServer через
+<strong>Обновления</strong>, если пропустили его установку. Затем выберите
+<strong>На устройстве → Использовать встроенный сервер</strong>.</li>
 </ol>
 <p>Если внешний плеер не открывает защищённый поток, попробуйте встроенный.
 На Android 8 и новее совместимые внешние плееры могут читать отдельный
 защищённый файл по ссылке <code>content://</code>.</p>
 <h2 id="crabplay--автообновление">Автообновление</h2>
-<p>Встроенный CrabServer обновляется <strong>вместе с APK CrabPlay</strong>. Начиная с версии
-1.1.3 приложение само проверяет <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">выпуски на GitHub</a>.
-В разделе <strong>Обновления</strong> по умолчанию включена проверка <strong>При открытии и раз в сутки</strong>.
-Для ручной проверки нажмите <strong>Проверить обновления</strong>.</p>
-<p>Чтобы получать оповещения, разрешите уведомления. Для фоновой загрузки
-включите <strong>Автоматически скачивать в сети без тарификации</strong>. Когда появится
-новая версия, выберите <strong>Скачать и установить</strong> или <strong>Установить</strong>, если
-файл уже загружен. CrabPlay сверит пакет, версию, SHA-256 и подпись.
-Подтвердите установку в системном окне Android.</p>
+<p>Приложение получает новые версии клиента из <a href="https://github.com/Sheinices/CrabPlay/releases" target="_blank" rel="noopener noreferrer">релизов CrabPlay</a>,
+а локальный сервер и ffprobe — из <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">релизов CrabServer</a>.
+При открытии вы увидите, что именно можно обновить. В разделе <strong>Обновления</strong>
+по умолчанию включена проверка <strong>При открытии и раз в сутки</strong>. Для ручной
+проверки нажмите <strong>Проверить обновления</strong>.</p>
+<p>Для фоновых оповещений разрешите уведомления. Для фоновой загрузки включите
+<strong>Автоматически скачивать в сети без тарификации</strong>. Чтобы обновить клиент,
+выберите <strong>Скачать и установить</strong> или <strong>Установить</strong>, если APK уже загружен.
+Чтобы обновить CrabServer или ffprobe, завершите просмотр и нажмите
+<strong>Обновить до…</strong> в разделе нужного модуля. После загрузки нажмите <strong>Установить</strong>.
+CrabPlay сверит пакет, версию, SHA-256 и подпись. Подтвердите установку
+каждого APK в системном окне Android.</p>
 <p>Если издатель вашей сборки предоставил HTTPS-адрес файла <code>updates.json</code>,
-вставьте его в поле <strong>Другой адрес JSON (необязательно)</strong> и нажмите
-<strong>Сохранить и проверить</strong>. CrabPlay проверит этот адрес параллельно с GitHub.</p>
+вставьте его в поле <strong>Дополнительный адрес JSON для CrabPlay</strong> и нажмите
+<strong>Сохранить и проверить</strong>. Этот адрес действует только для обновлений
+клиента. Сервер и ffprobe всегда загружаются из релизов CrabServer.</p>
 <p><strong>Удалить сервер</strong> стирает его локальную библиотеку, кэш, настройки и пароль.
 Для обновления эта кнопка не нужна.</p>
 <p>Для издателя своей сборки есть <a href="#android--источник-обновлений-crabplay">инструкция по созданию <code>updates.json</code></a>.</p>
@@ -1307,11 +1486,11 @@ HTTPS и отдельные поля логина и пароля.</li>
 </tr>
 <tr>
 <td>Не видно формата и дорожек</td>
-<td>В <strong>Обновлениях</strong> нажмите <strong>Установить ffprobe</strong>. Модуль есть в APK. Если сервер уже запущен, он перезапустится. Сначала завершите просмотр.</td>
+<td>Для локального сервера выберите <strong>Обновления → Установить ffprobe</strong> и подтвердите установку в Android. Сначала завершите просмотр, поскольку сервер перезапустится.</td>
 </tr>
 <tr>
 <td>Сообщение об удалённом локальном сервере</td>
-<td>Выберите <strong>Обновления → Установить сервер</strong>. Для повторной установки из APK интернет не нужен. Ранее удалённые данные не восстановятся.</td>
+<td>Выберите <strong>Обновления → Установить сервер</strong>. Для загрузки модуля нужен доступ к источнику обновлений. Ранее удалённые данные не восстановятся.</td>
 </tr>
 <tr>
 <td>Тест скорости быстрый, но видео останавливается</td>
@@ -1323,7 +1502,7 @@ HTTPS и отдельные поля логина и пароля.</li>
 </article>
 <article id="windows" data-group="Установка" tabindex="-1">
 <h1 id="windows--windows-x64">Windows x64</h1>
-<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#usage">Подключить телевизор</a> · <a href="#windows--gstreamer">GStreamer</a></p>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install--windows-x64">Скачать через PowerShell</a> · <a href="#usage">Подключить телевизор</a> · <a href="#windows--gstreamer">GStreamer</a></p>
 <h2 id="windows--установка">Установка</h2>
 <ol>
 <li>Сохраните <code>CrabServer-windows-amd64.zip</code>. Этот архив подходит для
@@ -1397,7 +1576,7 @@ python3 scripts/package-windows.py --llvm-mingw /path/to/llvm-mingw --gst-bin /p
 </article>
 <article id="macos" data-group="Установка" tabindex="-1">
 <h1 id="macos--macos-на-apple-silicon">macOS на Apple Silicon</h1>
-<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#usage">Первый просмотр</a> · <a href="#access">Доступ в сети</a></p>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install--mac-с-apple-silicon">Скачать через Терминал</a> · <a href="#usage">Первый просмотр</a> · <a href="#access">Доступ в сети</a></p>
 <h2 id="macos--запуск-из-finder">Запуск из Finder</h2>
 <ol>
 <li>В меню Apple откройте <strong>Об этом Mac</strong>. Для компьютера с чипом Apple M
@@ -1458,7 +1637,7 @@ python3 scripts/package-windows.py --llvm-mingw /path/to/llvm-mingw --gst-bin /p
 </article>
 <article id="linux" data-group="Установка" tabindex="-1">
 <h1 id="linux--linux-и-домашний-сервер">Linux и домашний сервер</h1>
-<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#linux--запуск-при-загрузке-системы">Служба systemd</a> · <a href="#linux--gstreamer-на-linux">GStreamer</a> · <a href="#docker">Docker</a></p>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install">Мастер установки</a> · <a href="#linux--запуск-при-загрузке-системы">Служба systemd</a> · <a href="#linux--gstreamer-на-linux">GStreamer</a> · <a href="#docker">Docker</a></p>
 <p>На компьютере с Linux можно запускать CrabServer из терминала. Для сервера
 без экрана удобнее служба systemd. Ниже приведены команды для Debian и Ubuntu.
 На NAS без доступа к systemd используйте <a href="#docker">Docker Compose</a>, если
@@ -1588,8 +1767,8 @@ IP сервера. Для плеера уберите <code>/echo</code>. При
 явно задать <code>CRAB_IP=127.0.0.1,192.168.1.25</code>. Разрешайте входящие подключения
 к порту TCP только из нужной сети. <a href="#access">Настройка пароля и HTTPS</a>.</p>
 <h2 id="linux--gstreamer-на-linux">GStreamer на Linux</h2>
-<p>Для прямого потока этот шаг можно пропустить. Если в комплекте есть
-<code>crabserver-gst</code>, для него нужны glibc 2.36+ и GStreamer 1.22+.
+<p>Если для вашего процессора есть архив <code>-gst.tar.gz</code>, выберите его для HLS.
+Для <code>crabserver-gst</code> нужны glibc 2.36+ и GStreamer 1.22+.
 В Debian 12 из папки с модулем выполните</p>
 <pre><code class="language-sh">sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
@@ -1643,7 +1822,7 @@ IP сервера. Для плеера уберите <code>/echo</code>. При
 </article>
 <article id="docker" data-group="Установка" tabindex="-1">
 <h1 id="docker--docker-compose">Docker Compose</h1>
-<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#linux">Linux без контейнера</a> · <a href="#access">Доступ</a></p>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install">Мастер с готовой сборкой</a> · <a href="#linux">Linux без контейнера</a> · <a href="#access">Доступ</a></p>
 <p>Этот вариант собирает образ из исходников CrabServer. Нужны Docker с
 <a href="https://docs.docker.com/compose/install/" target="_blank" rel="noopener noreferrer">Compose</a>, доступ к сети при сборке
 и исходники проекта. Если у вас <code>CrabServer-source.tar.gz</code>, распакуйте архив.
@@ -2602,7 +2781,7 @@ sudo chmod 600 /var/lib/crabserver/accs.db
 </tr>
 <tr>
 <td>Docker Compose</td>
-<td>Именованный том <code>library</code> в <code>/data</code></td>
+<td><a href="#install">Мастер</a> использует <code>/var/lib/crabserver-docker</code>, <a href="#docker">сборка из исходников</a> — том <code>library</code></td>
 </tr>
 <tr>
 <td>Прямой запуск без <code>--path</code> и <code>CRAB_PATH</code></td>
@@ -3089,9 +3268,9 @@ PATH=&quot;$rust_bin:$PATH&quot; python3 scripts/package-apple.py
 <article id="android" data-group="Разработка" tabindex="-1">
 <h1 id="android--crabserverkit-в-приложении-android">CrabServerKit в приложении Android</h1>
 <p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#android--запуск-из-kotlin">Пример Kotlin</a> · <a href="#android--сборка-из-исходников">Своя сборка</a></p>
-<p><strong>Для просмотра фильмов установите <a href="#crabplay">CrabPlay</a>.</strong> Это готовое
-приложение с сервером и автообновлением. Ниже описано, как включить
-тот же сервер в своё приложение Android или Android TV.</p>
+<p><strong>Для просмотра фильмов установите <a href="#crabplay">CrabPlay</a>.</strong> Это готовый
+клиент с отдельно устанавливаемым сервером и автообновлением. Ниже описано,
+как включить тот же сервер в своё приложение Android или Android TV.</p>
 <h2 id="android--подключение-aar">Подключение AAR</h2>
 <p>Распакуйте <code>CrabServer-android.zip</code>. Скопируйте <code>CrabServerKit.aar</code> в
 <code>app/libs/</code> вашего проекта. При наличии отдельной AAR можно взять её
@@ -3301,32 +3480,90 @@ python3 scripts/package-android.py
 Автообновление <a href="#crabplay--автообновление">CrabPlay</a> реализовано в самом
 приложении. Встраивание AAR не добавляет в ваш проект службу обновлений.</p>
 <h2 id="android--источник-обновлений-crabplay">Источник обновлений CrabPlay</h2>
-<p>Начиная с версии 1.1.3 CrabPlay проверяет последние 20 <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">выпусков CrabServer</a>.
-Приложение пропускает черновики и предварительные версии и выбирает
-первый стабильный выпуск с APK CrabPlay и файлом <code>updates.json</code>.</p>
-<p>Для подготовки выпуска нужны исходники отдельного проекта CrabPlay,
-Python 3.8+, JDK и Android SDK Build Tools 36.0.0. Укажите путь к SDK
-в <code>ANDROID_HOME</code>. Увеличьте <code>versionCode</code> и укажите версию встроенного
-CrabServer в <code>app/src/main/assets/crabserver-version.txt</code>, например <code>0.2.1</code>.
-Соберите APK <code>org.crabplay</code> и подпишите тем же ключом, что и предыдущую
-публичную сборку. Положите в <code>dist</code> по одному APK для каждой нужной
-архитектуры или один универсальный APK.</p>
-<p>Из корня <strong>CrabPlay</strong> создайте описание выпуска для GitHub.</p>
-<pre><code class="language-sh">python3 scripts/update_manifest.py --github --dist dist &gt; dist/updates.json.tmp &amp;&amp;
+<p>С версии 1.1.4 клиент обновляется из <a href="https://github.com/Sheinices/CrabPlay/releases" target="_blank" rel="noopener noreferrer">релизов CrabPlay</a>,
+а сервер и ffprobe — из <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">релизов CrabServer</a>.
+У каждого репозитория свой <code>updates.json</code>. Черновики и предварительные
+версии пропускаются. Для перехода с 1.1.3 установите APK клиента вручную
+поверх предыдущей версии с той же подписью. Автообновление 1.1.3 проверяет
+прежний репозиторий и не увидит выпуск в CrabPlay.</p>
+<table>
+<thead>
+<tr>
+<th>Проект Gradle</th>
+<th>Пакет Android</th>
+<th><code>versionCode</code></th>
+<th>Файл для публикации</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>:app</code></td>
+<td><code>org.crabplay</code></td>
+<td>6</td>
+<td><code>CrabPlay-1.1.4-universal.apk</code></td>
+</tr>
+<tr>
+<td><code>:serverkit</code></td>
+<td><code>org.crabplay.serverkit</code></td>
+<td>1</td>
+<td><code>CrabServer-0.2.1-&lt;abi&gt;.apk</code></td>
+</tr>
+<tr>
+<td><code>:probe</code></td>
+<td><code>org.crabplay.ffprobe</code></td>
+<td>1</td>
+<td><code>ffprobe-9.1-&lt;abi&gt;.apk</code></td>
+</tr>
+</tbody>
+</table>
+<p>Для сборки нужны исходники отдельного проекта <strong>CrabPlay</strong>, Python 3.8+,
+JDK 17, Android SDK Platform 36 и Build Tools 36.0.0. Укажите путь к SDK
+в <code>ANDROID_HOME</code>. В <code>app/libs/</code> положите <code>CrabServerKit.aar</code> для <code>:serverkit</code>
+и извлечённый из него <code>libs/rustls-platform-verifier-0.2.0.jar</code> для клиента.
+Модуль <code>:probe</code> берёт <code>libffprobe.so</code> из <code>app/src/main/jniLibs/&lt;abi&gt;/</code>.</p>
+<p>Из корня CrabPlay выполните</p>
+<pre><code class="language-sh">unzip -jo app/libs/CrabServerKit.aar libs/rustls-platform-verifier-0.2.0.jar -d app/libs
+./gradlew :app:assembleRelease :serverkit:assembleRelease :probe:assembleRelease
+</code></pre>
+<p>Возьмите APK из <code>build/outputs/apk/release/</code> каждого проекта. Подпишите все
+одним постоянным ключом предыдущего публичного выпуска клиента. Вместо
+<code>&lt;abi&gt;</code> подставьте <code>arm64-v8a</code>, <code>armeabi-v7a</code> или <code>x86_64</code>. Положите
+универсальный APK клиента в <code>dist/CrabPlay</code>, а три APK сервера и три APK
+ffprobe — в <code>dist/CrabServer</code>. Создайте отдельное описание для каждого выпуска.</p>
+<pre><code class="language-sh">python3 scripts/update_manifest.py --github --dist dist/CrabPlay &gt; dist/CrabPlay/updates.json.tmp &amp;&amp;
+    mv dist/CrabPlay/updates.json.tmp dist/CrabPlay/updates.json
+
+python3 scripts/update_manifest.py --github --dist dist/CrabServer &gt; dist/CrabServer/updates.json.tmp &amp;&amp;
+    mv dist/CrabServer/updates.json.tmp dist/CrabServer/updates.json
+</code></pre>
+<p>Скрипт выбирает наибольший <code>versionCode</code> каждого пакета, сверяет подписи
+внутри каталога, проверяет ABI и версию API модулей, записывает имена APK
+и SHA-256. В каждом репозитории создайте публичный стабильный выпуск.
+Сохраните имена файлов.</p>
+<ul>
+<li>В <a href="https://github.com/Sheinices/CrabPlay/releases" target="_blank" rel="noopener noreferrer">CrabPlay</a> загрузите
+APK клиента и <code>updates.json</code> из <code>dist/CrabPlay</code>. Поля клиента находятся
+в корне JSON.</li>
+<li>В <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">CrabServer</a> загрузите
+APK модулей и <code>updates.json</code> из <code>dist/CrabServer</code>. Сведения о модулях
+находятся в объектах <code>server</code> и <code>ffprobe</code>. В каждом модуле
+<code>org.crabplay.MODULE_API</code> и поле <code>api</code> равны <code>1</code>.</li>
+</ul>
+<p>Для отдельного обновления сервера увеличьте <code>versionCode</code> в <code>serverkit/build.gradle</code>,
+задайте нужный <code>versionName</code> и соберите <code>:serverkit:assembleRelease</code>. Положите
+в чистый каталог <code>dist/CrabServer</code> три новых подписанных APK сервера, выполните
+вторую команду генерации JSON и опубликуйте файлы в CrabServer. Так же
+можно выпустить только ffprobe.</p>
+<p>Дополнительный HTTPS-источник работает только для клиента. Укажите адрес
+каталога с APK клиента вместо <code>https://example.org/crabplay/</code>. В этом режиме
+скрипт запишет полные ссылки.</p>
+<pre><code class="language-sh">python3 scripts/update_manifest.py --base-url https://example.org/crabplay/ --dist dist/CrabPlay &gt; dist/updates.json.tmp &amp;&amp;
     mv dist/updates.json.tmp dist/updates.json
 </code></pre>
-<p>Скрипт выбирает наибольший <code>versionCode</code>, сверяет версии приложения и сервера,
-проверяет подписи и записывает имена APK и SHA-256. Опубликуйте <code>updates.json</code>
-и указанные в нём APK <strong>в одном публичном стабильном выпуске</strong> CrabServer.
-Сохраните имена файлов. Тег можно выбрать любой.</p>
-<p>Для дополнительного HTTPS-источника укажите адрес каталога с APK вместо
-<code>https://example.org/crabplay/</code>. В этом режиме скрипт запишет полные ссылки.</p>
-<pre><code class="language-sh">python3 scripts/update_manifest.py --base-url https://example.org/crabplay/ &gt; dist/updates.json.tmp &amp;&amp;
-    mv dist/updates.json.tmp dist/updates.json
-</code></pre>
-<p>Сначала разместите APK, затем опубликуйте <code>updates.json</code>. Укажите полный
-адрес JSON в <a href="#crabplay--автообновление">настройках обновления CrabPlay</a>.
-Приложение проверит этот источник параллельно с GitHub.</p>
+<p>Сначала разместите APK клиента, затем опубликуйте <code>updates.json</code>. Укажите
+полный HTTPS-адрес в поле <strong>Дополнительный адрес JSON для CrabPlay</strong>
+в <a href="#crabplay--автообновление">настройках обновления</a>. Источником сервера
+и ffprobe останутся релизы CrabServer.</p>
 </article>
 <article id="rust" data-group="Разработка" tabindex="-1">
 <h1 id="rust--сборка-и-подключение-из-rust">Сборка и подключение из Rust</h1>
@@ -4129,43 +4366,62 @@ python3 scripts/check_gst_memory.py --loops 2 --hdr --sequential --gpu-tone
 также можно в <strong>Lampa</strong>, <strong>VoKino</strong> и других приложениях с поддержкой TorrServer.</p>
 <p>Сервер написан на Rust. В одном исполняемом файле собраны торрент-клиент,
 библиотека, веб-панель с плеером и HTTP API.</p>
-<h2 id="project--где-будете-смотреть">Где будете смотреть?</h2>
-<p>В <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">релизах на GitHub</a> откройте
-<strong>Assets</strong> и скачайте файл для своего устройства.</p>
+<h2 id="project--установка-и-обновление-на-linux">Установка и обновление на Linux</h2>
+<p>Выполните команду в терминале сервера. Нужны <code>curl</code>, Python 3.9+ и права
+<code>sudo</code> или root. Для контейнера заранее установите
+<a href="https://docs.docker.com/compose/install/" target="_blank" rel="noopener noreferrer">Docker с Compose</a>.</p>
+<pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh
+</code></pre>
+<p>Выберите <strong>1 — systemd</strong> или <strong>2 — Docker Compose</strong>. Мастер определит
+архитектуру, предложит порт, кэш, логин и пароль, прямой поток, GStreamer
+или FFmpeg. Для обновления или смены пароля повторите ту же команду.
+<a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/install.py" target="_blank" rel="noopener noreferrer">Код мастера</a> · <a href="#install">Инструкция и установка из файлов</a>.</p>
+<h2 id="project--скачать-для-своего-устройства">Скачать для своего устройства</h2>
 <table>
 <thead>
 <tr>
 <th>Устройство</th>
-<th>С чего начать</th>
+<th>Скачать</th>
+<th>Как запустить</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><a href="#crabplay">Android и Android TV</a></td>
-<td>Установите <strong>CrabPlay</strong>. В приложении есть CrabServer, плеер и автообновление. Компьютер не нужен.</td>
+<td>Android и Android TV</td>
+<td><a href="https://github.com/Sheinices/CrabPlay/releases/download/v1.1.4/CrabPlay-1.1.4-universal.apk" target="_blank" rel="noopener noreferrer">CrabPlay 1.1.4</a></td>
+<td><a href="#crabplay">Установите APK</a>. Приложение предложит модуль сервера. ffprobe можно добавить отдельно.</td>
 </tr>
 <tr>
-<td><a href="#windows">Windows x64</a></td>
-<td>Распакуйте <code>CrabServer-windows-amd64.zip</code> и выберите команду запуска для ПК или домашней сети.</td>
+<td>Windows x64</td>
+<td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-windows-amd64.zip" target="_blank" rel="noopener noreferrer">ZIP для Windows</a></td>
+<td><a href="#install--windows-x64">Команды PowerShell</a> · <a href="#windows">Запуск из папки</a></td>
 </tr>
 <tr>
-<td><a href="#macos">Mac с Apple Silicon</a></td>
-<td>Распакуйте <code>CrabServer-macos-arm64.zip</code>. Для доступа в домашней сети откройте <strong>Запустить CrabServer.command</strong>.</td>
+<td>Mac с Apple Silicon</td>
+<td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-macos-arm64.zip" target="_blank" rel="noopener noreferrer">ZIP для macOS</a></td>
+<td><a href="#install--mac-с-apple-silicon">Команды Терминала</a> · <a href="#macos">Запуск из Finder</a></td>
 </tr>
 <tr>
-<td><a href="#linux">Linux, домашний сервер или NAS</a></td>
-<td>Установите готовую сборку с автозапуском через systemd или используйте <a href="#docker">Docker Compose</a>.</td>
+<td>Linux и NAS</td>
+<td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-amd64.tar.gz" target="_blank" rel="noopener noreferrer">x86-64</a> · <a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-arm64.tar.gz" target="_blank" rel="noopener noreferrer">ARM64</a></td>
+<td><a href="#install">Мастер</a> · <a href="#linux">Вручную</a> · <a href="#docker">Docker из исходников</a></td>
+</tr>
+<tr>
+<td>iOS, iPadOS и Apple TV</td>
+<td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-CrabServerKit.xcframework.zip" target="_blank" rel="noopener noreferrer">CrabServerKit</a></td>
+<td><a href="#apple">Встраивание в приложение через Xcode</a></td>
 </tr>
 </tbody>
 </table>
+<p><a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">Все версии, модули Android и контрольные суммы</a>.</p>
 <h2 id="project--первый-просмотр-в-браузере">Первый просмотр в браузере</h2>
 <ol>
 <li>На компьютере с запущенным сервером откройте <a href="http://127.0.0.1:8090/" target="_blank" rel="noopener noreferrer">веб-панель</a>.</li>
 <li>Нажмите <strong>Добавить торрент</strong>. Вставьте magnet-ссылку или выберите файл <code>.torrent</code>.</li>
 <li>Откройте раздачу, выберите видео и нажмите <strong>Смотреть</strong>.</li>
 </ol>
-<p><strong>Для телевизора</strong> запустите сервер с <code>--lan</code> в доверенной домашней сети.
-На Mac файл <code>.command</code> делает это автоматически. В панели откройте
+<p><strong>Для телевизора</strong> выберите домашнюю сеть в мастере или запустите сервер с <code>--lan</code>.
+На Mac файл <strong>Запустить CrabServer.command</strong> делает это автоматически. В панели откройте
 <strong>О сервере</strong> и скопируйте адрес, например <code>http://192.168.1.25:8090</code>.
 В PRISMA укажите его в <strong>Настройки → TorrServer → Основной адрес сервера</strong>.
 Для <a href="#usage--подключение-телевизора">других плееров</a> используйте тот же адрес.

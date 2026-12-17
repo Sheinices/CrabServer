@@ -1,6 +1,6 @@
 # Linux и домашний сервер
 
-[Все руководства](README.md) · [Служба systemd](#запуск-при-загрузке-системы) · [GStreamer](#gstreamer-на-linux) · [Docker](docker.md)
+[Все руководства](README.md) · [Мастер установки](install.md) · [Служба systemd](#запуск-при-загрузке-системы) · [GStreamer](#gstreamer-на-linux) · [Docker](docker.md)
 
 На компьютере с Linux можно запускать CrabServer из терминала. Для сервера
 без экрана удобнее служба systemd. Ниже приведены команды для Debian и Ubuntu.
@@ -167,8 +167,8 @@ IP сервера. Для плеера уберите `/echo`. При неско
 
 ## GStreamer на Linux
 
-Для прямого потока этот шаг можно пропустить. Если в комплекте есть
-`crabserver-gst`, для него нужны glibc 2.36+ и GStreamer 1.22+.
+Если для вашего процессора есть архив `-gst.tar.gz`, выберите его для HLS.
+Для `crabserver-gst` нужны glibc 2.36+ и GStreamer 1.22+.
 В Debian 12 из папки с модулем выполните
 
 ```sh

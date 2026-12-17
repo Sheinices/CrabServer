@@ -47,6 +47,7 @@ def write_examples(directory):
     for path, content in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
+    shutil.copyfile(ROOT / "scripts/install.py", linux / "CrabServer-install.py")
 
 
 def package():

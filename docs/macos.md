@@ -1,6 +1,6 @@
 # macOS на Apple Silicon
 
-[Все руководства](README.md) · [Первый просмотр](usage.md) · [Доступ в сети](access.md)
+[Все руководства](README.md) · [Скачать через Терминал](install.md#mac-с-apple-silicon) · [Первый просмотр](usage.md) · [Доступ в сети](access.md)
 
 ## Запуск из Finder
 

@@ -9,9 +9,9 @@
 
 ## Установка
 
-Нужен Android 7.0 или новее. В [релизах CrabPlay](https://github.com/Sheinices/CrabPlay/releases)
-откройте **Assets** и скачайте **`CrabPlay-1.1.4-universal.apk`**. Этот файл
-подходит для телефона и ТВ.
+Нужен Android 7.0 или новее. Скачайте [CrabPlay-1.1.4-universal.apk](https://github.com/Sheinices/CrabPlay/releases/download/v1.1.4/CrabPlay-1.1.4-universal.apk)
+для телефона или ТВ. Новые версии клиента публикуются в
+[релизах CrabPlay](https://github.com/Sheinices/CrabPlay/releases).
 
 1. Скопируйте APK на устройство. На ТВ его можно открыть с USB-накопителя
    через файловый менеджер.

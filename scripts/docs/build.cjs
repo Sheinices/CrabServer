@@ -18,6 +18,7 @@ const groups = {
     troubleshooting: 'Решение проблем',
   },
   'Установка': {
+    install: 'Команды установки',
     crabplay: 'CrabPlay для Android',
     windows: 'Windows',
     macos: 'macOS',

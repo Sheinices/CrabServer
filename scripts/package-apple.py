@@ -54,6 +54,17 @@ def verify(library, headers, sdk, platform, version, simulator):
 def package(tsbridge):
     env = dict(os.environ, IPHONEOS_DEPLOYMENT_TARGET="17.0", TVOS_DEPLOYMENT_TARGET="15.0")
     env.pop("SDKROOT", None)
+    # Native dependencies in the static libraries can retain Cargo's path in DWARF.
+    cargo = Path(env.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
+    flags = (
+        f"-ffile-prefix-map={cargo}=/cargo -fdebug-prefix-map={cargo}=/cargo "
+        "-fdebug-compilation-dir=/cargo"
+    )
+    for target, *_ in SLICES:
+        for prefix in ("CFLAGS", "CXXFLAGS"):
+            key = prefix + "_" + target.replace("-", "_")
+            env[key] = (env.get(key, env.get(prefix, "")) + " " + flags).strip()
+
     framework = "TSBridge" if tsbridge else "CrabServerKit"
     name = "tsbridge" if tsbridge else "CrabServerKit"
     DIST.mkdir(exist_ok=True)
