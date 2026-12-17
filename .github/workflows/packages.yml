@@ -66,7 +66,7 @@ jobs:
       - name: Package both Linux architectures
         run: |
           zig version
-          cargo zigbuild --version
+          cargo-zigbuild --version
           ./scripts/package-linux.sh
           tar -tzf dist/CrabServer-linux-amd64.tar.gz > /dev/null
           tar -tzf dist/CrabServer-linux-arm64.tar.gz > /dev/null
