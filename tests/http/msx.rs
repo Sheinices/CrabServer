@@ -72,8 +72,15 @@ async fn local_tv_catalog_opens_saved_media_and_restricts_management() -> Result
         .send()
         .await?;
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let version: Value = get(server.url("/version"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(version["admin"], false);
     assert_eq!(
-        get(server.url("/version")).send().await?.status(),
+        get(server.url("/waf")).send().await?.status(),
         StatusCode::FORBIDDEN
     );
     let custom = "content:{PREFIX}{SERVER}/msx/library.json";

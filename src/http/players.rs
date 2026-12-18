@@ -9,32 +9,12 @@ use axum::{
 use super::{App, Result};
 use crate::VERSION;
 
-const LAMPA: &[&str] = &["lampa.mx"];
 const VOKINO: &[&str] = &["web.vokino.pro", "web.vokino.co", "web.vokino.tv"];
-const PRISMA: &[&str] = &["prisma.ws", "prisma.kim"];
 
-pub(super) fn enabled(lan: bool, prisma: bool) -> &'static [&'static str] {
-    match (lan, prisma) {
-        (true, true) => &["Lampa", "VoKino", "PRISMA"],
-        (true, false) => &["Lampa", "VoKino"],
-        (false, true) => &["PRISMA"],
-        (false, false) => &[],
-    }
-}
-
-// Exact serialized HTTP(S) origins only. No subdomains, credentials or ports
-// beyond the default port. Other deployments need an explicit trusted origin.
 fn host(value: &str) -> Option<&str> {
     value
         .strip_prefix("https://")
         .or_else(|| value.strip_prefix("http://"))
-}
-
-pub(super) fn known_origin(value: &str, lan: bool, prisma: bool) -> bool {
-    host(value).is_some_and(|name| {
-        (prisma && PRISMA.contains(&name))
-            || (lan && (LAMPA.contains(&name) || VOKINO.contains(&name)))
-    })
 }
 
 fn needs_marker(headers: &HeaderMap) -> bool {

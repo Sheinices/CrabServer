@@ -403,7 +403,8 @@ mod tests {
     fn memory_limit_expiration_and_cancelled_requests() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::open(dir.path(), false)?;
-        let filter = Filter::new(&store, false)?;
+        let args = crate::config::Args::local(0, dir.path())?;
+        let filter = Filter::new(&store, &args)?;
         let ip = Some("127.0.0.1".parse()?);
         let mut request = Request::new(Body::empty());
 

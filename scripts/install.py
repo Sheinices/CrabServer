@@ -37,7 +37,6 @@ ACCOUNT = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 LANGUAGE = "ru"
 LOCAL = "127.0.0.1"
 ALL_IPV4 = "0.0.0.0/0"
-PRISMA_ORIGINS = ("https://prisma.ws", "http://prisma.ws", "https://prisma.kim", "http://prisma.kim")
 LAN_NETWORKS = tuple(
     ipaddress.ip_network(cidr)
     for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
@@ -559,13 +558,13 @@ def run_unprivileged(binary, option, secret=None):
 
 
 def check_player_support(binary, settings):
-    if not settings.http_players and not settings.prisma:
+    if not settings.http_players and not settings.player_origins:
         return
     help_text = run_unprivileged(binary, "--help")
     require(
         help_text.returncode == 0
         and (not settings.http_players or b"--http-players" in help_text.stdout)
-        and (not settings.prisma or b"--player-origin" in help_text.stdout),
+        and (not settings.player_origins or b"--player-origin" in help_text.stdout),
         "Выбранная сборка не поддерживает настройки плееров. "
         "Обновите CrabServer или отключите эти параметры перед откатом.",
         "This build does not support the selected player settings. "
@@ -840,10 +839,6 @@ class Settings:
     def acme(self):
         return self.tls_mode == "acme"
 
-    @property
-    def prisma(self):
-        return all(origin in self.player_origins for origin in PRISMA_ORIGINS)
-
     @classmethod
     def load(cls, env, autostart):
         addresses = env.get("CRAB_IP", "").split(",")
@@ -963,15 +958,18 @@ class Settings:
         else:
             self.http_players = ""
 
-        if self.vps_host or self.proxy:
-            enable = confirm(tr(
-                "Разрешить веб-плееру PRISMA (prisma.ws и prisma.kim) доступ к API плеера?",
-                "Allow the PRISMA web player (prisma.ws and prisma.kim) to use the player API?",
-            ), self.prisma)
-            if enable:
-                self.player_origins = tuple(dict.fromkeys((*self.player_origins, *PRISMA_ORIGINS)))
-            elif self.prisma:
-                self.player_origins = tuple(site for site in self.player_origins if site not in PRISMA_ORIGINS)
+        if self.player_origins:
+            say(
+                "При запуске разрешены веб-плееры с адресов {sites}.",
+                "Web players allowed at startup include {sites}.",
+                sites=", ".join(self.player_origins),
+            )
+            keep = confirm(tr(
+                "Сохранить этот список при запуске? Если убрать его, доступом будет управлять WAF.",
+                "Keep this startup list? Remove it to manage sites entirely in WAF.",
+            ), True)
+            if not keep:
+                self.player_origins = ()
 
     def edit_vps(self, addresses):
         if addresses:
@@ -1125,8 +1123,21 @@ class Settings:
             say("Вход по паролю", "Password required")
         else:
             say("Вход без пароля", "No password required")
-        if self.prisma:
-            say("Веб-плеер PRISMA разрешён", "PRISMA web player allowed")
+        if self.player_origins:
+            say(
+                "Сайты веб-плееров при запуске · {sites}",
+                "Web player sites at startup · {sites}",
+                sites=", ".join(self.player_origins),
+            )
+        say(
+            "Веб-плееры · Настройки → WAF → Доступ. По умолчанию разрешены все сайты, кроме запрещённых WAF.",
+            "Web players · Settings → WAF → Access. All sites are allowed by default except those blocked by WAF.",
+        )
+        if not self.auth:
+            say(
+                "Без пароля разрешённые сайты смогут читать библиотеку и добавлять торренты.",
+                "Without a password, allowed sites can read the library and add torrents.",
+            )
         if self.http_players:
             say(
                 "HTTP для плееров без шифрования · {network}",
@@ -2507,7 +2518,7 @@ def wizard(args):
         if package:
             binaries = Path(tmp)
             download(binaries, *package, args.local, settings.media)
-            if settings.http_players or settings.prisma:
+            if settings.http_players or settings.player_origins:
                 # Only public release files are here. Allow the unprivileged
                 # capability probe to execute the staged binary before shutdown.
                 binaries.chmod(0o711)

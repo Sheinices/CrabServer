@@ -374,6 +374,155 @@ async fn second_factor_protects_basic_and_sessions_across_restart() -> Result<()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn authenticated_picker_can_delegate_one_video_without_opening_the_api() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let seed = Seeder::from_files(vec![
+        ("A.mp4", data(0, 1024 * 1024)),
+        ("B.mp4", data(97, 1024 * 1024)),
+    ])
+    .await?;
+    let peer = seed.addr.to_string();
+    let args = ["--peer", &peer, "--trusted-proxy", "127.0.0.1"];
+    let server = protected(&dir, &args).await?;
+    let upload = Form::new().part(
+        "file",
+        Part::bytes(seed.torrent.to_vec()).file_name("episode.torrent"),
+    );
+    let owner = |path| {
+        server
+            .client
+            .post(server.url(path))
+            .basic_auth(OWNER, Some(PASSWORD))
+    };
+    let torrent: Value = owner("/torrent/upload")
+        .multipart(upload)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let hash = torrent["hash"].as_str().unwrap();
+    let direct = format!("/stream?link={hash}&index=1&play");
+    let file = format!("/play/{hash}/1");
+    let site = "https://mirror.example";
+    let ip = "192.0.2.40";
+    let play = |path: &str, address: &str, player: &str| {
+        server
+            .client
+            .get(server.url(path))
+            .header("X-Real-IP", address)
+            .header("User-Agent", player)
+            .header("Range", "bytes=123-378")
+    };
+    let app = |action| {
+        owner("/torrents")
+            .header("X-Real-IP", ip)
+            .header("User-Agent", "WebView")
+            .header("Origin", site)
+            .json(&json!({"action":action, "hash":hash}))
+    };
+    let strict = |enabled| {
+        owner("/waf?checked=true").json(&json!({
+            "whitelist": "", "blacklist": "", "referers": "",
+            "strict_playback": enabled,
+        }))
+    };
+    let denied = StatusCode::UNAUTHORIZED;
+    let no_auth = || play(&direct, ip, "ExoPlayer");
+    app("list").send().await?.error_for_status()?;
+    assert_eq!(no_auth().send().await?.status(), denied);
+    let session = cookie(&login(&server, "").await?);
+    let cookie_only = server
+        .client
+        .post(server.url("/torrents"))
+        .header(header::COOKIE, &session)
+        .header("Origin", site)
+        .json(&json!({"action":"get", "hash":hash}))
+        .send()
+        .await?;
+    assert_eq!(cookie_only.status(), denied);
+    app("get").send().await?.error_for_status()?;
+    assert_eq!(
+        play(&file, "192.0.2.41", "ExoPlayer")
+            .send()
+            .await?
+            .status(),
+        denied
+    );
+    assert_eq!(
+        no_auth()
+            .header("Origin", "https://other.example")
+            .send()
+            .await?
+            .status(),
+        denied
+    );
+    assert_eq!(
+        no_auth()
+            .basic_auth(OWNER, Some("wrong"))
+            .send()
+            .await?
+            .status(),
+        denied
+    );
+    assert_eq!(
+        no_auth()
+            .header("Origin", "https://torrstream.online")
+            .send()
+            .await?
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = no_auth().send().await?;
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.bytes().await?[..], data(123, 256));
+    let seek = format!("/stream/A.mp4?link={hash}&index=1&play");
+    let resumed = play(&seek, ip, "ExoPlayer")
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(resumed.bytes().await?[..], data(123, 256));
+    assert_eq!(play(&file, ip, "ViMu").send().await?.status(), denied);
+    for path in [
+        "/version",
+        "/waf",
+        "/security",
+        "/gst/settings",
+        "/playlistall/all.m3u",
+        &format!("/play/{hash}/2"),
+        &format!("/play/{}/1", "a".repeat(40)),
+        &format!("/stream?link={hash}&index=1&preload"),
+        &format!("{direct}&save"),
+        &format!("{direct}&index=2"),
+        &format!("{direct}&link={}", "e".repeat(40)),
+        &format!("/stream?link=magnet:?xt=urn:btih:{hash}&index=1&play"),
+    ] {
+        assert_eq!(
+            play(path, ip, "ExoPlayer").send().await?.status(),
+            denied,
+            "{path}"
+        );
+    }
+
+    strict(true).send().await?.error_for_status()?;
+    assert_eq!(no_auth().send().await?.status(), denied);
+    app("get").send().await?.error_for_status()?;
+    assert_eq!(no_auth().send().await?.status(), denied);
+    no_auth()
+        .basic_auth(OWNER, Some(PASSWORD))
+        .send()
+        .await?
+        .error_for_status()?;
+    strict(false).send().await?.error_for_status()?;
+    assert_eq!(no_auth().send().await?.status(), denied);
+    app("get").send().await?.error_for_status()?;
+    play(&file, ip, "ViMu").send().await?.error_for_status()?;
+    app("drop").send().await?.error_for_status()?;
+    assert_eq!(play(&file, ip, "ViMu").send().await?.status(), denied);
+    server.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stream_limit_groups_ranges_and_revocation_releases_the_slot() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let seed = Seeder::new(16 * MIB as usize + 457).await?;

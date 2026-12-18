@@ -36,7 +36,7 @@ async fn one_port_serves_authenticated_players_and_an_https_only_panel() -> Resu
     let address = socket.local_addr()?;
     let http = format!("http://{address}");
     let https = format!("https://{address}");
-    let origin = "https://prisma.ws";
+    let origin = "https://mirror.player.example:8443";
     let args = Args::parse_from([
         "crabserver",
         "--offline",
@@ -50,10 +50,6 @@ async fn one_port_serves_authenticated_players_and_an_https_only_panel() -> Resu
         &address.port().to_string(),
         "--public-url",
         "https://players.example.org:8091",
-        "--player-origin",
-        origin,
-        "--player-origin",
-        "http://prisma.ws",
     ]);
     let app = App::new(Library::open(args)?)?;
     drop(socket);
@@ -128,7 +124,7 @@ async fn one_port_serves_authenticated_players_and_an_https_only_panel() -> Resu
         assert_eq!(change.status(), StatusCode::FORBIDDEN);
         let denied = client
             .get(&version)
-            .header(header::ORIGIN, "https://prisma.ws.invalid")
+            .header(header::ORIGIN, "https://torrstream.online")
             .send()
             .await?;
         assert_eq!(denied.status(), StatusCode::FORBIDDEN);

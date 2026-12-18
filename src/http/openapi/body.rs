@@ -183,6 +183,8 @@ pub(super) fn request(path: &str) -> Option<Value> {
                 "whitelist": text,
                 "blacklist": text,
                 "referers": text,
+                "allow_all_players": {"type": "boolean"},
+                "strict_playback": flag,
                 "player_origins": text,
                 "protection": protection()
             }),

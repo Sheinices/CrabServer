@@ -294,7 +294,11 @@ mod tests {
                 ffprobe: "",
             };
             assert_eq!(start_client(port, path, client), Ok(port));
-            for origin in ["http://prisma.ws", "https://prisma.kim"] {
+            for origin in [
+                "http://prisma.ws",
+                "https://prisma.kim",
+                "https://other.example",
+            ] {
                 http(port, "version", origin, 401);
                 let version = request(port, "version", origin, auth, 200);
                 assert!(version.contains(r#""addresses":["127.0.0.1"]"#));
@@ -312,8 +316,8 @@ mod tests {
                 request(port, "waf", origin, auth, 403);
                 request(port, "dav/", origin, auth, 403);
             }
-            http(port, "echo", "https://prisma.ws.example", 403);
-            http(port, "echo", "https://lampa.mx", 403);
+            http(port, "echo", "https://mirror.torrstream.online", 403);
+            http(port, "echo", "https://lampa.mx", 200);
             assert_eq!(stop(), Ok(0));
         }
     }

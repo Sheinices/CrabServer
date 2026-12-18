@@ -187,7 +187,7 @@ class MaintenanceTests(unittest.TestCase):
         service.check = Mock()
         settings = install.Settings(
             address="8.8.8.8", vps_host="8.8.8.8", auth=True, media="gst", port=8091,
-            http_players=install.ALL_IPV4, player_origins=install.PRISMA_ORIGINS,
+            http_players=install.ALL_IPV4, player_origins=("https://player.example.org",),
         )
         original = install.update_env("CRAB_CUSTOM=keep\n", settings.environment())
         service.env.write_text(original, encoding="utf-8")
@@ -205,7 +205,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(backup and existing)
         self.assertIsNone(tag)
         self.assertFalse(result.http_players)
-        self.assertTrue(result.prisma)
+        self.assertEqual(result.player_origins, settings.player_origins)
         self.assertEqual(result.endpoint(), settings.endpoint())
         self.assertEqual(text, original.replace("CRAB_INSTALLER_HTTP_PLAYERS=0.0.0.0/0\n", ""))
         service.env.write_text(text, encoding="utf-8")
@@ -323,7 +323,7 @@ class MaintenanceTests(unittest.TestCase):
     @patch.object(install, "check_port")
     def test_vps_behind_nat_never_binds_a_nonlocal_address_or_allows_no_password(self, _port, _interfaces):
         settings = install.Settings()
-        answers = ["3", "3", "https://bad", "VPS.EXAMPLE.ORG", "", "", "8091", "", "2", "viewer", ""]
+        answers = ["3", "3", "https://bad", "VPS.EXAMPLE.ORG", "", "8091", "", "2", "viewer", ""]
         password = "secret-phrase"
         with patch("builtins.input", side_effect=answers), patch("getpass.getpass", return_value=password):
             settings.edit({}, docker=False, running=False)

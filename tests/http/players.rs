@@ -13,7 +13,8 @@ async fn web_players_negotiate_their_api_without_changing_server_identity() -> R
         .await?;
     assert_eq!(version["name"], "CrabServer");
     assert_eq!(version["lan"], true);
-    assert_eq!(version["web_players"], json!(["Lampa", "VoKino", "PRISMA"]));
+    assert_eq!(version["web_players"], json!(["*"]));
+    assert_eq!(version["allow_all_players"], true);
 
     for host in [
         "lampa.mx",
@@ -22,6 +23,9 @@ async fn web_players_negotiate_their_api_without_changing_server_identity() -> R
         "web.vokino.co",
         "prisma.ws",
         "prisma.kim",
+        "prisma.rip",
+        "babarga.ru",
+        "mirror.player.example:8099",
     ] {
         for scheme in ["http", "https"] {
             let origin = format!("{scheme}://{host}");
@@ -87,11 +91,15 @@ async fn web_players_negotiate_their_api_without_changing_server_identity() -> R
     }
 
     for origin in [
-        "https://web.vokino.pro.invalid",
-        "http://lampa.mx:9090",
-        "https://evil.lampa.mx",
         "https://lampa.click",
-        "http://prisma.ws.invalid",
+        "https://mirror.lampa.click",
+        "http://torrstream.online:8090",
+        "https://player.example/path",
+        "https://user@player.example",
+        "http://*.example",
+        "file://player",
+        "https://player.example https://other.example",
+        "*",
         "null",
     ] {
         let response = server
@@ -144,7 +152,7 @@ async fn web_players_negotiate_their_api_without_changing_server_identity() -> R
             .send()
             .await?
             .status(),
-        StatusCode::FORBIDDEN
+        StatusCode::OK
     );
     legacy.stop().await
 }
@@ -211,8 +219,90 @@ async fn exact_custom_web_players_obey_waf_and_do_not_gain_admin_rights() -> Res
         .header("Origin", player)
         .send()
         .await?;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.status(), StatusCode::OK);
     local.stop().await
+}
+
+#[tokio::test]
+async fn standalone_players_follow_changes_to_the_site_policy_immediately() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(dir.path(), &[]).await?;
+    let site = "https://watch.example";
+    let get = |site: &str| {
+        server
+            .client
+            .get(server.url("/echo"))
+            .header("Origin", site)
+    };
+    let config = json!({"whitelist": "", "blacklist": "", "referers": "blocked.example"});
+    let rules = "/waf?checked=true";
+    let saved = server.query(rules, config.clone()).await?;
+    assert_eq!(saved["allow_all_players"], true);
+    assert_eq!(saved["player_origins"], "");
+    assert_eq!(get(site).send().await?.status(), StatusCode::OK);
+    for denied in ["https://sub.blocked.example", "https://netcraft.com"] {
+        assert_eq!(get(denied).send().await?.status(), StatusCode::FORBIDDEN);
+    }
+
+    let mut limited = config.clone();
+    limited["allow_all_players"] = json!(false);
+    server.query(rules, limited.clone()).await?;
+    assert_eq!(get(site).send().await?.status(), StatusCode::FORBIDDEN);
+    limited["player_origins"] =
+        json!("watch.example\nmirror.example:8443\nblocked.example\nnetcraft.com");
+    server.query(rules, limited.clone()).await?;
+    for allowed in [site, "http://watch.example", "https://mirror.example:8443"] {
+        assert_eq!(get(allowed).send().await?.status(), StatusCode::OK);
+    }
+    for denied in [
+        "https://sub.watch.example",
+        "https://mirror.example",
+        "https://blocked.example",
+        "https://netcraft.com",
+        "https://prisma.ws",
+        "https://lampa.mx",
+        "https://web.vokino.tv",
+    ] {
+        assert_eq!(
+            get(denied).send().await?.status(),
+            StatusCode::FORBIDDEN,
+            "{denied}"
+        );
+    }
+    let saved = server.query(rules, config).await?;
+    assert_eq!(saved["player_origins"], limited["player_origins"]);
+    assert_eq!(saved["allow_all_players"], false);
+    for all in [false, true] {
+        limited["allow_all_players"] = json!(all);
+        server.query(rules, limited.clone()).await?;
+        for (route, payload) in [
+            ("/settings", json!({"action": "def"})),
+            ("/gst/settings", json!({"config": {}})),
+            ("/waf", limited.clone()),
+            ("/auth/login", json!({})),
+        ] {
+            let response = server
+                .client
+                .post(server.url(route))
+                .header("Origin", site)
+                .json(&payload)
+                .send()
+                .await?;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{route}");
+        }
+    }
+    server.stop().await?;
+    let server = Server::start(dir.path(), &[]).await?;
+    let saved = server
+        .client
+        .get(server.url("/waf"))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    assert_eq!(saved["allow_all_players"], true);
+    assert_eq!(saved["player_origins"], limited["player_origins"]);
+    server.stop().await
 }
 
 #[tokio::test]

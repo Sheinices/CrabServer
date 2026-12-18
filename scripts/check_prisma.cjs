@@ -6,6 +6,7 @@ const { X509Certificate, createHash, randomUUID } = require('node:crypto')
 const { once } = require('node:events')
 const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
 const { createServer } = require('node:http')
+const { request: httpsRequest } = require('node:https')
 const { tmpdir } = require('node:os')
 const { dirname, join, resolve } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
@@ -284,8 +285,26 @@ async function tlsPort() {
   return String(port)
 }
 
+// The shared port accepts settings changes only on the HTTPS admin side.
+async function enableHistory(base, data, headers) {
+  const certificate = new X509Certificate(readFileSync(join(data, 'crabserver.pem')))
+  const url = new URL('/settings', base)
+  url.protocol = 'https:'
+  const request = httpsRequest(url, {
+    method: 'POST',
+    ca: certificate.toString(),
+    headers: { ...headers, 'Content-Type': 'application/json' },
+  })
+  const response = once(request, 'response')
+  request.end(JSON.stringify({ action: 'set', sets: { TrackTimecode: true } }))
+  const [result] = await response
+  result.resume()
+  assert.equal(result.statusCode, 200)
+}
+
 async function run(assets, dir, file, mode, options = {}) {
   const { authenticated = false, tls = false, native = null, hdr = false, uhd = false } = options
+  const shared = Boolean(options.shared)
   const data = mkdtempSync(join(dir, 'data-'))
   const auth = authenticated ? randomUUID() : null
   const headers = {}
@@ -299,7 +318,6 @@ async function run(assets, dir, file, mode, options = {}) {
   try {
     const info = JSON.parse(await seed.waitFor(/^\{.*"magnet":.*\}$/m))
     const args = [
-      '--prisma',
       '--offline',
       '--peer',
       info.peer,
@@ -310,14 +328,21 @@ async function run(assets, dir, file, mode, options = {}) {
       '--memory-mib',
       uhd ? '64' : '4',
     ]
-    if (!useLan) args.push('--ip', '127.0.0.1')
+    if (useLan && !shared) args.push('--lan')
+    else args.push('--ip', '127.0.0.1')
+    if (!shared) {
+      args.push('--prisma', '--player-origin', tls ? 'https://prisma.ws' : 'http://prisma.ws')
+    }
     if (auth) args.push('--httpauth')
     if (native) args.push('--gst', '--gst-worker', gstWorker)
     else if (mode === 'hls') args.push('--hls')
-    const securePort = tls ? await tlsPort() : null
-    if (tls) args.push('--ssl', '--sslport', securePort)
+    const securePort = tls || shared ? await tlsPort() : null
+    if (securePort) args.push('--ssl', '--sslport', securePort)
+    if (shared) args.push('--http-players', '127.0.0.1', '--public-url', 'https://127.0.0.1:' + securePort)
     server = start(executable, args)
-    const base = await server.waitFor(/http:\/\/127\.0\.0\.1:\d+/)
+    const listener = await server.waitFor(/https?:\/\/127\.0\.0\.1:\d+/)
+    const base = shared ? listener.replace('https:', 'http:') : listener
+    if (shared) await enableHistory(base, data, headers)
     const version = async () => {
       const response = await fetch(base + '/version', { headers })
       assert.equal(response.status, 200)
@@ -339,7 +364,7 @@ async function run(assets, dir, file, mode, options = {}) {
       }
     }
     const url = new URL(base)
-    if (useLan) {
+    if (useLan && !shared) {
       assert(settings.addresses[1], 'A private IPv4 address is required for --lan')
       url.hostname = settings.addresses[1]
     }
@@ -391,7 +416,7 @@ async function run(assets, dir, file, mode, options = {}) {
     await page.addScriptTag({ path: join(checkout, 'public/vender/jquery/jquery.js') })
     if (mode === 'hls') await page.addScriptTag({ path: join(checkout, 'public/vender/hls/hls.js') })
     await page.addScriptTag({ content: clientSource(checkout, url.origin, auth) })
-    const result = await page.evaluate(playback, { magnet: info.magnet, mode, auth, uhd })
+    const result = await page.evaluate(playback, { magnet: info.magnet, mode, auth, uhd, shared })
     if (native) {
       assert(masters.length > 0)
       for (const value of masters) assert.match(value, native)
@@ -403,14 +428,14 @@ async function run(assets, dir, file, mode, options = {}) {
       assert.deepEqual(Buffer.from(result.ends[1]), expected.subarray(-4096))
     }
     assert.equal((await version()).reserved_bytes, 0)
-    if (masters[0] === 'copy-h264' || uhd) {
+    if (!shared && (masters[0] === 'copy-h264' || uhd)) {
       await checkPanel(page, base, info.magnet, uhd)
       await checkServerSettings(page, base)
       await checkSettings(page, base)
     }
     assert.deepEqual(errors, [])
     const engine = [masters[0] || mode, toneMaps[0]].filter(Boolean).join(' ')
-    console.log('OK', engine, auth ? 'Basic' : 'anonymous', url.origin, 'position', result.time.toFixed(2))
+    console.log('OK', engine, auth ? 'Basic' : 'anonymous', shared ? 'HTTP + TLS' : url.origin, 'position', result.time.toFixed(2))
   } finally {
     try {
       await browser?.close()
@@ -437,12 +462,14 @@ async function main() {
     }
     const files = makeMedia(dir)
     const encoders = /^(videotoolbox|x264|nvenc|qsv|amf|vaapi|media-foundation|d3d12)$/
+    await run(assets, dir, files.multi, 'wasm', { authenticated: true, shared: true })
     await run(assets, dir, files.direct, 'direct')
     await run(assets, dir, files.multi, 'wasm')
     await run(assets, dir, files.multi, 'wasm', { authenticated: true })
     await run(assets, dir, files.multi, 'wasm', { authenticated: true, tls: true })
     await run(assets, dir, files.direct, 'hls')
     if (gstWorker) {
+      await run(assets, dir, files.multi, 'hls', { native: /^copy-h264$/, authenticated: true, shared: true })
       await run(assets, dir, files.multi, 'hls', { native: /^copy-h264$/ })
       await run(assets, dir, files.direct, 'hls', { native: encoders })
       if (files.hdr) await run(assets, dir, files.hdr, 'hls', { native: encoders, hdr: true })

@@ -195,7 +195,7 @@ $('pro-mode').onchange = changeProMode
 updateProMode()
 
 async function fetchPreferences(info) {
-  const native = info.gst && (info.admin || info.web_players?.length)
+  const native = info.gst && (info.admin || info.web_players?.length || info.custom_web_player)
   const [defaults, gst, echo, storage, waf, tls] = await Promise.all([
     request('/settings', { action: 'defaults' }),
     native ? request('/gst/settings') : null,
@@ -862,7 +862,15 @@ async function commit(form, reset = false) {
       notice = tr('Хранилище сохранено')
     } else if (form === $('waf-settings')) {
       const data = reset
-        ? { whitelist: '', blacklist: '', referers: '', player_origins: '', protection: {} }
+        ? {
+            whitelist: '',
+            blacklist: '',
+            referers: '',
+            allow_all_players: $('waf-startup-sites').hidden,
+            strict_playback: false,
+            player_origins: '',
+            protection: {},
+          }
         : readForm(form)
       if (!reset && previous.protection.journal !== data.protection.journal && data.protection.journal !== 'all') {
         const ok = await ask({

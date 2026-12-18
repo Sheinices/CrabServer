@@ -166,10 +166,11 @@ sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
 `https://media.example.org:8091`, а в приложении для теста введите
 `http://media.example.org:8091`. Подставьте адрес своего VPS.
 
-Вопрос о **PRISMA** разрешает запросы веб-плеера с `prisma.ws` и
-`prisma.kim` по HTTP и HTTPS. Это разрешение можно включить и с одним
-HTTPS. Вход обязателен. [Ограничения браузера](access.md#веб-плееры)
-и правила WAF продолжают действовать.
+По умолчанию [веб-плееры](access.md#веб-плееры) могут подключаться
+с любого сайта, кроме запрещённых WAF. Для VPS по-прежнему нужен вход.
+Управляйте сайтами в **Настройки → WAF → Доступ → Веб-плееры**.
+При перенастройке мастер предложит сохранить или убрать ранее заданные
+адреса запуска. Если вы хотите управлять списком из панели, уберите их.
 
 **HTTP передаёт видео и данные входа без шифрования.** Создайте
 [отдельный ключ устройства](access.md#как-подключить-телевизор) с ролью
@@ -380,9 +381,11 @@ Select **VPS · public address, HTTPS and password**. Choose how to handle TLS.
 
 Direct IPv4 installations default to **HTTPS only**. For testing, you can
 allow authenticated player HTTP from one IPv4 address or any IPv4 address
-on the same port. The dashboard requires HTTPS. The PRISMA web player
-prompt separately allows the exact HTTP and HTTPS origins of `prisma.ws`
-and `prisma.kim`. Browser restrictions and WAF rules still apply.
+on the same port. The dashboard requires HTTPS. By default web players
+can connect from any site except those blocked by WAF. Sign-in is still
+required on a VPS. Manage sites in **Settings → WAF → Access → Web players**.
+If the installer finds a startup list, you can keep it or remove it to
+manage sites entirely from the dashboard. Browser restrictions still apply.
 
 HTTP exposes credentials and video in transit. Use a separate device key
 with the user role for adding torrents, then revoke it. The setting persists

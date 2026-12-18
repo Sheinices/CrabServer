@@ -29,7 +29,10 @@ pub(super) use activity::{activity, control};
 pub(super) use request::{Action, Trace};
 
 use super::{ApiError, App, Result, decode};
-use crate::{config::parse_player_origin, store::Store};
+use crate::{
+    config::{Args, parse_player_origin},
+    store::Store,
+};
 
 // These site rules apply before custom origins and IP allowlists. Shared
 // hosting zones must only be listed at the individual tenant's hostname.
@@ -76,23 +79,51 @@ struct Lists {
     whitelist: String,
     blacklist: String,
     referers: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    player_origins: String,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Default, Serialize)]
 struct Configuration {
     #[serde(flatten)]
     lists: Lists,
-    #[serde(default)]
+    player_origins: String,
+    allow_all_players: bool,
+    strict_playback: bool,
     protection: Protection,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Change {
     #[serde(flatten)]
     lists: Lists,
+    player_origins: Option<String>,
+    allow_all_players: Option<bool>,
+    strict_playback: Option<bool>,
     protection: Option<Protection>,
+}
+
+impl Change {
+    // Older clients send only the three original lists. Preserve the owner's
+    // mode and sites unless the request actually supplies new player rules.
+    fn merge(self, previous: &Configuration) -> Configuration {
+        let allow_all_players = self.allow_all_players.unwrap_or_else(|| {
+            previous.allow_all_players
+                && self
+                    .player_origins
+                    .as_deref()
+                    .is_none_or(|text| rules(text).next().is_none())
+        });
+        Configuration {
+            lists: self.lists,
+            player_origins: self
+                .player_origins
+                .unwrap_or_else(|| previous.player_origins.clone()),
+            allow_all_players,
+            strict_playback: self.strict_playback.unwrap_or(previous.strict_playback),
+            protection: self
+                .protection
+                .unwrap_or_else(|| previous.protection.clone()),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -106,6 +137,7 @@ struct Warning {
 pub struct Snapshot {
     #[serde(flatten)]
     config: Configuration,
+    startup_player_origins: Vec<String>,
     builtin_domains: &'static [&'static str],
     builtin_traps: &'static [&'static str],
     #[serde(skip)]
@@ -230,8 +262,25 @@ fn domain(text: &str) -> Option<String> {
     valid.then(|| name.to_owned())
 }
 
+fn add_player_rule(
+    players: &mut HashSet<String>,
+    rule: &str,
+) -> std::result::Result<(), &'static str> {
+    if rule.contains("://") {
+        players.insert(parse_player_origin(rule)?);
+    } else {
+        if rule.eq_ignore_ascii_case("null") || domain(rule).is_none() {
+            return Err("invalid player domain");
+        }
+        let http = parse_player_origin(&format!("http://{rule}"))?;
+        let https = parse_player_origin(&format!("https://{rule}"))?;
+        players.extend([http, https]);
+    }
+    Ok(())
+}
+
 impl Snapshot {
-    fn parse(config: Configuration, read_only: bool) -> Self {
+    fn parse(config: Configuration, args: &Args) -> Self {
         let lists = &config.lists;
         let mut warnings = Vec::new();
         let allowed = Ranges::parse("whitelist", &lists.whitelist, &mut warnings);
@@ -249,11 +298,9 @@ impl Snapshot {
                 });
             }
         }
-        let mut players = HashSet::new();
-        for (line, rule) in rules(&lists.player_origins) {
-            if let Ok(origin) = parse_player_origin(rule) {
-                players.insert(origin);
-            } else {
+        let mut players = args.player_origins.iter().cloned().collect();
+        for (line, rule) in rules(&config.player_origins) {
+            if add_player_rule(&mut players, rule).is_err() {
                 warnings.push(Warning {
                     list: "player_origins",
                     line,
@@ -264,13 +311,14 @@ impl Snapshot {
         let policy = &config.protection;
         Self {
             players,
+            startup_player_origins: args.player_origins.clone(),
             builtin_domains: DEFAULT_DENY,
             builtin_traps: TRAPS,
             signatures: Signatures::new(&policy.allow_agents, &policy.deny_agents),
             traps: protection::trap_set(&policy.extra_traps),
             config,
             warnings,
-            read_only,
+            read_only: args.rdb,
             ip_enabled: !allowed.empty() || !denied.empty(),
             referer_enabled: !domains.is_empty(),
             allowed,
@@ -388,14 +436,19 @@ pub struct Filter {
 }
 
 impl Filter {
-    pub fn new(store: &Store, read_only: bool) -> anyhow::Result<Self> {
-        let config: Configuration = store.load("waf")?;
+    pub fn new(store: &Store, args: &Args) -> anyhow::Result<Self> {
+        // A pre-existing operator list still restricts access after upgrading.
+        let saved: Change = store.load("waf")?;
+        let config = saved.merge(&Configuration {
+            allow_all_players: args.player_origins.is_empty() && args.origin.is_empty(),
+            ..Configuration::default()
+        });
         config
             .protection
             .validate()
             .map_err(|error| anyhow::anyhow!(error.1))?;
         Ok(Self {
-            active: RwLock::new(Arc::new(Snapshot::parse(config, read_only))),
+            active: RwLock::new(Arc::new(Snapshot::parse(config, args))),
             edit: Mutex::new(()),
             defense: ShortLock::default(),
             log: ShortLock::default(),
@@ -403,7 +456,19 @@ impl Filter {
     }
 
     pub(super) fn player_origin(&self, origin: &str) -> bool {
-        self.active.read().players.contains(origin)
+        let active = self.active.read();
+        active.players.contains(origin)
+            || (active.config.allow_all_players
+                && parse_player_origin(origin).is_ok_and(|normalized| normalized == origin))
+    }
+
+    pub(super) fn player_policy(&self) -> (bool, bool) {
+        let active = self.active.read();
+        (active.config.allow_all_players, !active.players.is_empty())
+    }
+
+    pub(super) fn strict_playback(&self) -> bool {
+        self.active.read().config.strict_playback
     }
 
     pub(super) fn maintain(&self) {
@@ -447,16 +512,9 @@ pub async fn update(
     app.writable()?;
     let change: Change = decode(&body)?;
     let _edit = app.filter.edit.lock().await;
-    // A legacy client replacing its lists must not disable newer protections.
-    let protection = change
-        .protection
-        .unwrap_or_else(|| app.filter.active.read().config.protection.clone());
-    protection.validate()?;
-    let config = Configuration {
-        lists: change.lists,
-        protection,
-    };
-    let next = Arc::new(Snapshot::parse(config, false));
+    let config = change.merge(&app.filter.active.read().config);
+    config.protection.validate()?;
+    let next = Arc::new(Snapshot::parse(config, &app.library.args));
     // The panel opts in to strict validation. Older clients expect successful
     // saves with warnings for unknown entries in imported filter lists.
     if options.checked {
@@ -464,7 +522,7 @@ pub async fn update(
             let name = match warning.list {
                 "whitelist" => "Разрешённые IP",
                 "blacklist" => "Запрещённые IP",
-                "player_origins" => "Дополнительные веб-плееры",
+                "player_origins" => "Разрешённые сайты",
                 _ => "Запрещённые домены",
             };
             return Err(ApiError::bad(format!(
@@ -487,6 +545,9 @@ pub async fn update(
         .lock()
         .configure(next.config.protection.journal);
     *active = next.clone();
+    if next.config.strict_playback {
+        app.security.clear_handoffs();
+    }
     Ok(Json(next))
 }
 
@@ -526,7 +587,7 @@ mod tests {
                 },
                 ..Configuration::default()
             },
-            false,
+            &Args::local(0, std::path::Path::new("/")).unwrap(),
         );
         assert_eq!(snapshot.warnings.len(), 2);
         let mut headers = HeaderMap::new();

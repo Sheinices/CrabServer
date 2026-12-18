@@ -52,7 +52,17 @@ async fn auth_origin_and_read_only() -> Result<()> {
 #[tokio::test]
 async fn restricts_administration_and_persists_filters() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let server = Server::start(dir.path(), &["--prisma", "--ip", "127.0.0.1"]).await?;
+    let server = Server::start(
+        dir.path(),
+        &[
+            "--lan",
+            "--ip",
+            "127.0.0.1",
+            "--player-origin",
+            "http://prisma.ws",
+        ],
+    )
+    .await?;
     let filter = json!({
         "whitelist": "127.0.0.0/8",
         "blacklist": "192.168.10.2",

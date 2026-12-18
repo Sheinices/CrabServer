@@ -5,14 +5,15 @@
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { once } = require('node:events')
-const { openSync, readSync, closeSync, readFileSync } = require('node:fs')
-const { resolve } = require('node:path')
+const { openSync, readSync, closeSync, readFileSync, writeFileSync } = require('node:fs')
+const { join, resolve } = require('node:path')
 const { createInterface } = require('node:readline')
 const { chromium, webkit } = require('playwright')
 const { withServer } = require('./test_server.cjs')
 
 const [, , source, video] = process.argv
 const uhd = process.argv.includes('--play-4k')
+const authenticated = process.argv.includes('--auth')
 if (!source || !video) {
   throw new Error('Usage: node scripts/check_players.cjs <torserver.js> <video> [--play-4k]')
 }
@@ -65,6 +66,18 @@ async function newPlayer(browser, host, address) {
   if (!uhd) await page.context().grantPermissions(['local-network-access'], { origin })
   await page.route('**/*', route => {
     const url = new URL(route.request().url())
+    // Only the file picker supplies credentials. Native players receive
+    // just the media URL, including for HLS playlists and Range retries.
+    if (authenticated && url.origin === address) {
+      const media = url.pathname.startsWith('/play/')
+        || (url.pathname.startsWith('/stream') && url.searchParams.has('play'))
+        || /^\/gst\/[^/]+\/(?!probe|heartbeat)/.test(url.pathname)
+      if (!media) {
+        const headers = route.request().headers()
+        headers.authorization = 'Basic ' + Buffer.from('player:fixture-password').toString('base64')
+        return route.continue({ headers })
+      }
+    }
     if (url.origin === address || url.protocol === 'blob:') return route.continue()
     if (url.origin === origin) return route.fulfill({ contentType: 'text/html', body: '<title>Player</title>' })
     return route.abort()
@@ -302,16 +315,22 @@ async function main() {
     ])
     const info = JSON.parse(line)
     const args = ['--offline', '--lan', '--peer', info.peer, '--memory-mib', uhd ? '64' : '8']
+    if (authenticated) args.push('--httpauth')
     const gst = process.env.CRAB_TEST_GST_WORKER
     if (gst) args.push('--gst', '--gst-worker', gst)
     const browser = uhd
       ? await webkit.launch()
       : await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] })
     try {
+      const prepare = directory => {
+        if (authenticated) {
+          writeFileSync(join(directory, 'accs.db'), JSON.stringify({ player: 'fixture-password' }), { mode: 0o600 })
+        }
+      }
       await withServer(args, async ({ address }) => {
         await lampa(browser, address, info, gst)
         await vokino(browser, address, info)
-      })
+      }, { prepare })
     } finally {
       await browser.close()
     }

@@ -104,7 +104,7 @@ pub struct Args {
     #[arg(long, env = "CRAB_DISABLE_UPDATES")]
     pub disable_updates: bool,
 
-    /// Allow a trusted web player to use the playback API without adding a LAN listener.
+    /// Restrict web players to these HTTP(S) origins and the sites listed in WAF.
     #[arg(
         long = "player-origin",
         env = "CRAB_PLAYER_ORIGIN",
@@ -114,7 +114,7 @@ pub struct Args {
     )]
     pub player_origins: Vec<String>,
 
-    /// Legacy switch with the narrower list of web clients.
+    /// Legacy LAN switch, also used by embedded clients to opt in to web playback.
     #[arg(long, env = "CRAB_PRISMA", hide = true)]
     pub prisma: bool,
 
@@ -368,6 +368,7 @@ pub fn parse_player_origin(rule: &str) -> Result<String, &'static str> {
     let (_, authority) = rule.split_once("://").ok_or(INVALID)?;
     let authority = authority.strip_suffix('/').unwrap_or(authority);
     if authority.is_empty()
+        || authority.ends_with(':')
         || authority.contains(['/', '\\', '@', '*', '%', '?', '#', ','])
         || rule.chars().any(|c| c.is_control() || c.is_whitespace())
     {

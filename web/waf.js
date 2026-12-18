@@ -53,6 +53,7 @@ const firewall = (() => {
     manual: 'Заблокирован вручную',
     credentials: 'Ошибка входа',
     auth_required: 'Требуется вход',
+    player_handoff: 'Просмотр через приложение',
     admin_required: 'Нужны права администратора',
     handler_denied: 'Отказ сервера',
     bot_category: 'Категория заблокирована',
@@ -172,6 +173,10 @@ const firewall = (() => {
     }
     paintList('waf-builtin-list', values.builtin_domains)
     paintList('waf-trap-list', values.builtin_traps)
+    if (values.startup_player_origins) {
+      $('waf-startup-sites').hidden = !values.startup_player_origins.length
+      paintList('waf-startup-list', values.startup_player_origins)
+    }
     const policy = values.protection
     for (const field of form.querySelectorAll('[data-policy]')) {
       const value = policy[field.dataset.policy]
@@ -198,6 +203,9 @@ const firewall = (() => {
   }
 
   function toggleDraft() {
+    $('waf-player-sites').hidden = form.elements.allow_all_players.checked
+    $('waf-player-warning').hidden = server.auth
+    $('waf-strict-playback').hidden = !server.auth
     const fields = $('waf-trap-fields')
     fields.hidden = !form.querySelector('[data-policy="traps"]').checked
     const footer = form.querySelector('.settings-footer')

@@ -108,7 +108,7 @@ impl App {
         let security = security::Security::new(&library)?;
         msx::remote::validate(&library.args)?;
         let addresses = library.args.bind_addresses();
-        let filter = waf::Filter::new(&library.store, library.args.rdb)?;
+        let filter = waf::Filter::new(&library.store, &library.args)?;
         #[cfg(not(feature = "external-media"))]
         anyhow::ensure!(
             !library.args.hls && !library.args.gst,
@@ -370,6 +370,13 @@ impl App {
         (address != 0).then(|| Ipv4Addr::from_bits(address))
     }
 
+    // An embedded app can choose to expose only the native API or a single
+    // WebView. Starting a standalone server does not require a LAN flag.
+    fn web_players_enabled(&self) -> bool {
+        let args = &self.library.args;
+        args.embedded.is_none() || args.player_access() || self.mobile_address().is_some()
+    }
+
     pub(crate) fn listening_addresses(&self) -> &[IpAddr] {
         self.bound
             .get()
@@ -438,6 +445,11 @@ async fn version(
     let settings = app.library.settings();
     let mobile = app.mobile_address();
     let lan = args.lan || mobile.is_some();
+    let (all_players, custom_player) = if app.web_players_enabled() {
+        app.filter.player_policy()
+    } else {
+        (false, !args.player_origins.is_empty())
+    };
     #[cfg(feature = "desktop-updates")]
     let updates = access.admin && app.updates.is_some();
     #[cfg(not(feature = "desktop-updates"))]
@@ -462,8 +474,6 @@ async fn version(
         "lan": lan,
         "prisma": args.player_access(),
         "compat_echo": args.compat_echo,
-        "web_players": players::enabled(lan, args.player_access()),
-        "custom_web_player": !args.player_origins.is_empty(),
         "msx": args.msx,
         "local_media": app.has_local_media(),
         "addresses": addresses,
@@ -487,6 +497,9 @@ async fn version(
         "fixed_peer_port": args.torrentaddr.map(|addr| addr.port()),
         "tcp_only": args.offline || args.proxyurl.is_some(),
     });
+    info["web_players"] = if all_players { json!(["*"]) } else { json!([]) };
+    info["custom_web_player"] = Value::Bool(custom_player);
+    info["allow_all_players"] = Value::Bool(all_players);
     info["updates"] = Value::Bool(updates);
     Json(info)
 }

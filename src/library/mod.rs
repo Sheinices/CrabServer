@@ -113,6 +113,14 @@ impl Active {
         *self.touched.lock() = Instant::now();
     }
 
+    pub(crate) fn has_file(&self, index: usize) -> bool {
+        self.metadata.get().is_some_and(|result| {
+            result
+                .as_ref()
+                .is_ok_and(|metadata| metadata.file(index).is_some())
+        })
+    }
+
     fn publish_metadata(&self, result: Result<Arc<Metadata>, String>) {
         let _ = self.metadata.set(result);
         self.touch();

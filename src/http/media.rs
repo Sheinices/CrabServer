@@ -16,7 +16,7 @@ use sha1::{Digest, Sha1};
 use super::{
     ApiError, App, Result, playlist,
     range::{Part, Plan},
-    security::{Access, challenge},
+    security::{Access, challenge, handoff},
     waf::Action,
 };
 use crate::{
@@ -106,6 +106,7 @@ pub async fn stream(
     State(app): State<App>,
     Extension(access): Extension<Access>,
     Extension(action): Extension<Action>,
+    player: Option<Extension<handoff::Source>>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -189,6 +190,9 @@ pub async fn stream(
             .preload(&active, file.clone())
             .await
             .map_err(ApiError::busy)?;
+        if let Some(Extension(source)) = player {
+            source.select(&app, &active.hash, Some(index));
+        }
     }
     if query.contains_key("stat") || (query.contains_key("preload") && !play && !m3u) {
         let status = app

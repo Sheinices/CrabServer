@@ -1,6 +1,7 @@
 mod accounts;
 pub(super) mod control;
 mod factor;
+pub(super) mod handoff;
 pub(super) mod sessions;
 mod streams;
 
@@ -24,6 +25,7 @@ pub struct Access {
     pub guest: bool,
     pub admin: bool,
     pub role: Option<Role>,
+    pub player_only: bool,
 }
 
 impl Access {
@@ -164,11 +166,14 @@ fn origin_allowed(app: &App, path: &str, headers: &HeaderMap, value: &str) -> bo
     {
         return true;
     }
-    let network_players = args.lan || app.mobile_address().is_some();
-    player_route(path)
-        && (super::players::known_origin(value, network_players, args.player_access())
-            || (network_players && app.filter.player_origin(value))
-            || args.player_origins.iter().any(|origin| origin == value))
+    if !player_route(path) {
+        return false;
+    }
+    if app.web_players_enabled() {
+        app.filter.player_origin(value)
+    } else {
+        args.player_origins.iter().any(|origin| origin == value)
+    }
 }
 
 fn redirect(app: &App, host: &Authority, uri: &Uri) -> Response {
@@ -291,8 +296,6 @@ async fn authorize(
             trace.reason = Some("network");
             return StatusCode::FORBIDDEN.into_response();
         }
-        // Never accept a browser session on the unencrypted player connection.
-        request.headers_mut().remove(header::COOKIE);
     }
     let headers = request.headers();
     if (args.player_access() || args.embedded.is_some()) && !local && !remote.is_some_and(lan) {
@@ -395,7 +398,22 @@ async fn authorize(
     {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
+    // A site that can reach the player API must supply its own credentials.
+    // Never borrow the panel's cookie, even on the HTTPS listener.
+    let foreign = !own_origin || cross_site;
+    // Only an explicitly configured LAN client retains the legacy, limited
+    // settings API. Adding a site in WAF grants playback access only.
+    let legacy_settings = args.player_access()
+        && origin.as_ref().is_some_and(|value| {
+            args.player_origins
+                .iter()
+                .any(|site| site.as_bytes() == value.as_bytes())
+        });
+    let player_only = plain_player || (foreign && !legacy_settings);
+    let has_credentials = headers.contains_key(header::AUTHORIZATION);
     let mut identity = if preflight || login_asset(path) {
+        None
+    } else if (foreign || plain_player) && !has_credentials {
         None
     } else {
         match app
@@ -407,9 +425,23 @@ async fn authorize(
             Err(error) => return error.into_response(),
         }
     };
-    // This restriction belongs to the HTTP side of the shared port. Leave
-    // the cached identity and existing HTTPS and LAN permissions intact.
-    if plain_player
+    // Never use a handoff to rescue a rejected password or an expired cookie.
+    let handoff = if app.security.enabled
+        && identity.is_none()
+        && !has_credentials
+        && !headers.contains_key(header::COOKIE)
+        && !app.filter.strict_playback()
+    {
+        handoff::resume(app, &request, client)
+    } else {
+        None
+    };
+    if let Some(playback) = &handoff {
+        identity = Some(playback.identity.clone());
+        trace.reason = Some("player_handoff");
+    }
+    // Limit only this request, never the cached identity of the account.
+    if player_only
         && let Some(id) = &mut identity
         && id.role == Role::Admin
     {
@@ -429,7 +461,9 @@ async fn authorize(
                 || path.starts_with("/search/")
                 || path.starts_with("/torznab/search/")));
     let management = matches!(path, "/security" | "/updates")
-        || (args.httpauth && path == "/gst/settings" && request.method() == Method::POST)
+        || ((args.httpauth || player_only)
+            && path == "/gst/settings"
+            && request.method() == Method::POST)
         || path.starts_with("/shutdown")
         || path == "/power"
         || (path.starts_with("/ssl/") && path != "/ssl/cert")
@@ -459,7 +493,9 @@ async fn authorize(
             trace.bad_credentials();
         }
         login_required(&request)
-    } else if plain_player && path == "/" && matches!(*request.method(), Method::GET | Method::HEAD)
+    } else if (plain_player || !own_origin)
+        && path == "/"
+        && matches!(*request.method(), Method::GET | Method::HEAD)
     {
         // Some players probe the root with Basic auth before calling /torrents.
         crate::VERSION.into_response()
@@ -513,6 +549,13 @@ async fn authorize(
         } else {
             None
         };
+        if has_credentials
+            && !app.filter.strict_playback()
+            && let Some(id) = &identity
+        {
+            let source = handoff::Source::new(id, origin.clone());
+            request.extensions_mut().insert(source);
+        }
         request.extensions_mut().insert(client);
         if let Some(id) = identity {
             request.extensions_mut().insert(id);
@@ -521,6 +564,7 @@ async fn authorize(
             guest: guest || unverified_embed,
             admin,
             role,
+            player_only,
         });
         let response = if request.method() == Method::POST {
             body::command(next.run(request), slot).await
@@ -532,7 +576,10 @@ async fn authorize(
             };
             #[cfg(feature = "desktop-updates")]
             let slot = (slot, playback);
-            body::with_permit(response, slot)
+            let handoff = handoff
+                .filter(|_| response.status().is_success())
+                .map(handoff::Playback::reading);
+            body::with_permit(response, (slot, handoff))
         };
         if security_path && response.status() == StatusCode::UNAUTHORIZED {
             app.security.failure(client, Kind::Browser);

@@ -1484,24 +1484,45 @@
                       <textarea name="blacklist" rows="4" spellcheck="false" placeholder="192.168.1.10-192.168.1.20"></textarea>
                     </label>
                   </div>
-                  <div class="field-grid two">
+                  <p class="hint" id="waf-warnings" role="status" hidden></p>
+                </fieldset>
+                <fieldset class="pref-panel" aria-labelledby="waf-players-title">
+                  <h2 id="waf-players-title">Веб-плееры</h2>
+                  <label class="pref-toggle">
+                    <span>Разрешить все сайты
+                      <small>Выключите, чтобы разрешить только сайты из списка. Запреты WAF действуют в обоих режимах.</small>
+                    </span>
+                    <input type="checkbox" role="switch" name="allow_all_players" aria-controls="waf-player-sites" />
+                  </label>
+                  <p class="hint limit-warning" id="waf-player-warning" hidden>Вход без пароля. Любой разрешённый сайт может читать библиотеку, добавлять торренты и запускать видео.</p>
+                  <div id="waf-player-sites" class="field-grid" hidden>
                     <label class="field">
-                      <span>Запрещённые домены</span>
-                      <textarea name="referers" rows="4" spellcheck="false" placeholder="example.org"></textarea>
-                      <small class="hint">Учитываются поддомены и заголовки Origin, Referer и X-Lampa-Origin. Этот список дополняет встроенные правила.</small>
+                      <span>Разрешённые сайты</span>
+                      <textarea name="player_origins" rows="4" spellcheck="false" placeholder="player.example.org&#10;https://tv.example.org:8443"></textarea>
+                      <small class="hint">По одному сайту на строку. Домен разрешает HTTP и HTTPS. Для одного протокола укажите адрес со схемой и портом, без пути. Поддомены добавляйте отдельно.</small>
                     </label>
-                    <label class="field">
-                      <span>Дополнительные веб-плееры</span>
-                      <textarea name="player_origins" rows="4" spellcheck="false" placeholder="https://player.example.org"></textarea>
-                      <small class="hint">В режиме --lan укажите адреса доверенных сайтов по одному на строку, со схемой и портом, без пути. Им станут доступны раздачи и управление воспроизведением. Запрещённые домены сохраняют приоритет.</small>
-                    </label>
+                    <div id="waf-startup-sites" hidden>
+                      <p class="hint">При запуске сервера также разрешены эти адреса</p>
+                      <ul id="waf-startup-list"></ul>
+                    </div>
                   </div>
+                  <label class="pref-toggle" id="waf-strict-playback" hidden>
+                    <span>Требовать авторизацию на каждый запрос видео
+                      <small>По умолчанию плеер с того же IP может открыть выбранную раздачу в течение двух минут после входа и выбора файла. За общим IP доступ возможен у другого клиента с тем же хешем.</small>
+                      <small>Включите, если плеер передаёт данные входа с каждым запросом. Иначе при запуске или перемотке возможна ошибка 401.</small>
+                    </span>
+                    <input type="checkbox" role="switch" name="strict_playback" />
+                  </label>
+                  <label class="field">
+                    <span>Запрещённые домены</span>
+                    <textarea name="referers" rows="4" spellcheck="false" placeholder="example.org"></textarea>
+                    <small class="hint">Учитываются поддомены и заголовки Origin, Referer и X-Lampa-Origin. Этот список дополняет встроенные правила.</small>
+                  </label>
                   <details class="waf-list">
                     <summary>Встроенные запреты <span id="waf-builtin-count"></span></summary>
                     <p class="hint">Эти домены и поддомены всегда заблокированы. Изменить их через панель нельзя.</p>
                     <ul id="waf-builtin-list"></ul>
                   </details>
-                  <p class="hint" id="waf-warnings" role="status" hidden></p>
                 </fieldset>
                 <fieldset class="pref-panel" aria-labelledby="waf-https-title">
                   <h2 id="waf-https-title">HTTPS</h2>

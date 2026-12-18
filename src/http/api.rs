@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::{
     ApiError, App, Result, decode,
     export::{self, Format},
-    security::Access,
+    security::{Access, handoff},
     waf::Action,
 };
 use crate::{
@@ -58,6 +58,7 @@ pub async fn torrents(
     State(app): State<App>,
     Extension(access): Extension<Access>,
     Extension(action): Extension<Action>,
+    player: Option<Extension<handoff::Source>>,
     body: Bytes,
 ) -> Result<Response> {
     let req: Request = decode(&body)?;
@@ -66,6 +67,14 @@ pub async fn torrents(
     if !matches!(req.action.as_str(), "list" | "summary" | "get" | "magnet") {
         access.require_library()?;
     }
+    let selected = |status: Status| {
+        if status.file_stats.is_some()
+            && let Some(Extension(source)) = &player
+        {
+            source.select(&app, &status.hash, None);
+        }
+        Ok(Json(status).into_response())
+    };
     match req.action.as_str() {
         "list" => return export::render(&app, Format::Full).await,
         "summary" => return export::render(&app, Format::Summary).await,
@@ -85,7 +94,7 @@ pub async fn torrents(
                 .await
                 .map_err(ApiError::bad)?;
             let status = library.status(&active.hash).ok_or_else(ApiError::missing)?;
-            return Ok(Json(status).into_response());
+            return selected(status);
         }
         "get" => {
             app.ensure_enabled()?;
@@ -95,7 +104,7 @@ pub async fn torrents(
                 .await
                 .map_err(|_| ApiError::missing())?;
             let status = library.status(&hash).ok_or_else(ApiError::missing)?;
-            return Ok(Json(status).into_response());
+            return selected(status);
         }
         "set" => {
             app.writable()?;
@@ -245,10 +254,12 @@ pub async fn settings(
 ) -> Result<Response> {
     let req: Request = decode(&body)?;
     action.record(&req.action);
-    if matches!(
-        access.role,
-        Some(super::security::Role::User | super::security::Role::Viewer)
-    ) && !matches!(req.action.as_str(), "get" | "defaults")
+    if (access.player_only
+        || matches!(
+            access.role,
+            Some(super::security::Role::User | super::security::Role::Viewer)
+        ))
+        && !matches!(req.action.as_str(), "get" | "defaults")
     {
         return Err(ApiError(
             StatusCode::FORBIDDEN,

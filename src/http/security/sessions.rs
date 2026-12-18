@@ -71,10 +71,11 @@ pub(super) struct Visit {
     pub started: u64,
     pub seen: u64,
     pub pending: Option<Pending>,
+    pub handoffs: super::handoff::Grants,
 }
 
 impl Visit {
-    fn expired(&self, now: u64, streams: &Streams) -> bool {
+    pub(super) fn expired(&self, now: u64, streams: &Streams) -> bool {
         if self.identity.kind == Kind::Browser {
             now >= self.started + COOKIE_TTL
         } else {
@@ -195,6 +196,12 @@ pub(super) fn secret_token() -> anyhow::Result<String> {
 }
 
 impl Security {
+    pub(in crate::http) fn clear_handoffs(&self) {
+        for visit in self.state.lock().live.values_mut() {
+            visit.handoffs = Default::default();
+        }
+    }
+
     #[cfg(feature = "external-media")]
     pub(in crate::http) fn finish_hls(&self, identity: &Identity, id: &str) -> bool {
         self.streams.finish_hls(identity, id)
@@ -445,6 +452,7 @@ impl Security {
                 started: time,
                 seen: time,
                 pending: None,
+                handoffs: Default::default(),
             },
         );
         Ok(identity)
@@ -649,6 +657,7 @@ mod tests {
             started: 0,
             seen: 0,
             pending: None,
+            handoffs: Default::default(),
         }
     }
 

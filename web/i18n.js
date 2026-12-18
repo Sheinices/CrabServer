@@ -536,9 +536,21 @@ const englishStrings = Object.freeze({
   'Запрещённые домены': 'Blocked domains',
   'Учитываются поддомены и заголовки Origin, Referer и X-Lampa-Origin. Этот список дополняет встроенные правила.':
     'Includes subdomains and checks Origin, Referer and X-Lampa-Origin headers. These rules supplement the built-in list.',
-  'Дополнительные веб-плееры': 'Additional web players',
-  'В режиме --lan укажите адреса доверенных сайтов по одному на строку, со схемой и портом, без пути. Им станут доступны раздачи и управление воспроизведением. Запрещённые домены сохраняют приоритет.':
-    'In --lan mode, enter one trusted origin per line. Include the scheme and port, without a path. These sites can manage torrents and playback. Blocked domains take priority.',
+  'Разрешить все сайты': 'Allow all sites',
+  'Просмотр через приложение': 'Playback via app',
+  'Требовать авторизацию на каждый запрос видео': 'Require sign-in on every video request',
+  'По умолчанию плеер с того же IP может открыть выбранную раздачу в течение двух минут после входа и выбора файла. За общим IP доступ возможен у другого клиента с тем же хешем.':
+    'By default, a player on the same IP has two minutes to open the selected torrent after sign-in and file selection. Another client sharing this IP and the hash could also start playback.',
+  'Включите, если плеер передаёт данные входа с каждым запросом. Иначе при запуске или перемотке возможна ошибка 401.':
+    'Turn this on if your player sends credentials on every request. Otherwise you may see a 401 error when starting playback or seeking.',
+  'Выключите, чтобы разрешить только сайты из списка. Запреты WAF действуют в обоих режимах.':
+    'Turn this off to allow only listed sites. WAF blocks apply in both modes.',
+  'Вход без пароля. Любой разрешённый сайт может читать библиотеку, добавлять торренты и запускать видео.':
+    'No password required. Any allowed site can read the library, add torrents and play videos.',
+  'Разрешённые сайты': 'Allowed sites',
+  'По одному сайту на строку. Домен разрешает HTTP и HTTPS. Для одного протокола укажите адрес со схемой и портом, без пути. Поддомены добавляйте отдельно.':
+    'Enter one site per line. A domain allows HTTP and HTTPS. For one protocol, include the scheme and port without a path. List subdomains separately.',
+  'При запуске сервера также разрешены эти адреса': 'Additional sites allowed at server startup',
 
   'Видео': 'Video',
   'Оставить исходное 4K HDR': 'Keep original 4K HDR',

@@ -12,7 +12,14 @@ async fn native_settings_merge_validate_persist_and_reset() -> Result<()> {
         return Ok(());
     };
     let dir = tempfile::tempdir()?;
-    let args = ["--gst", "--gst-worker", worker.as_str(), "--prisma"];
+    let args = [
+        "--gst",
+        "--gst-worker",
+        worker.as_str(),
+        "--prisma",
+        "--player-origin",
+        "http://prisma.ws",
+    ];
     let server = Server::start(dir.path(), &args).await?;
     let initial = settings(&server).await?;
     let defaults = &initial["defaults"];

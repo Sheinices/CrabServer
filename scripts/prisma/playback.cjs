@@ -1,5 +1,5 @@
 // Executed inside an isolated browser page by Playwright.
-module.exports = async function playback({ magnet, mode, auth, uhd }) {
+module.exports = async function playback({ magnet, mode, auth, uhd, shared }) {
   const { Torserver, TorrentWasm, preload, fetchTorrent, bufferPercent } = window.client
   const headers = auth ? { Authorization: 'Basic ' + btoa('player:' + auth) } : {}
 
@@ -104,7 +104,16 @@ module.exports = async function playback({ magnet, mode, auth, uhd }) {
   check(root.ok, 'Server URL is unavailable')
   const settings = await call('connected')
   check(settings.CacheSize > 0 && Torserver.gstWork() === (mode === 'hls'), 'Server capability check failed')
-  await call('saveSettings', { ...settings, TrackTimecode: true })
+  if (shared) {
+    const response = await fetch(Torserver.url() + '/settings', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ action: 'set', sets: { TrackTimecode: true } }),
+    })
+    check(response.status === 403, 'HTTP player changed server settings')
+  } else {
+    await call('saveSettings', { ...settings, TrackTimecode: true })
+  }
   const { hash, saved } = await call('hash', {
     link: magnet,
     title: 'Тест PRISMA',
@@ -123,6 +132,14 @@ module.exports = async function playback({ magnet, mode, auth, uhd }) {
     'metadata',
   )
   const url = Torserver.stream(file.path, hash, file.id)
+  if (shared) {
+    // Android converts a GStreamer URL into a direct link before passing
+    // it to PMA or ViMu. The new player does not know the web credentials.
+    const direct = Torserver.toPlayUrl(Torserver.externalUrl(url))
+    const response = await fetch(direct, { headers: { Range: 'bytes=1024-2047' } })
+    check(response.status === 206, 'Native player rejected: ' + response.status)
+    check((await response.arrayBuffer()).byteLength === 1024, 'Incomplete native range')
+  }
   let ends
   let hls
   let multiAudio = false

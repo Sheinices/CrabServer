@@ -101,21 +101,21 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(install.choose_proxy_ip("172.20.0.1"), "172.20.0.1")
             self.assertEqual(install.choose_proxy_ip("172.20.0.1"), "")
 
-    def test_http_for_players_is_opt_in_and_independent_of_prisma(self):
+    def test_http_for_players_is_opt_in_and_independent_of_site_rules(self):
         settings = install.Settings(address=IP, vps_host=IP, auth=True, port=8091)
-        for answers in (["", ""], ["3", "n", "n"]):
+        for answers in ([""], ["3", "n"]):
             with patch("builtins.input", side_effect=answers):
                 settings.edit_players()
             self.assertFalse(settings.http_players)
-            self.assertFalse(settings.prisma)
+            self.assertFalse(settings.player_origins)
+            self.assertIsNone(settings.environment()["CRAB_PLAYER_ORIGIN"])
             self.assertIn("--https-only", settings.server_arguments(8091))
         custom = "https://player.example.org"
         settings.player_origins = (custom,)
         with patch("builtins.input", side_effect=["3", "y", "y"]):
             settings.edit_players()
         loaded = self.round_trip(settings)
-        self.assertTrue(loaded.prisma)
-        self.assertIn(custom, loaded.player_origins)
+        self.assertEqual(loaded.player_origins, (custom,))
         self.assertEqual(loaded.http_players, "0.0.0.0/0")
         unit = install.systemd_unit(self.user, loaded)
         compose = install.compose_yaml(loaded, "test")
@@ -124,15 +124,15 @@ class SecurityTests(unittest.TestCase):
         self.assertIn('"8.8.8.8:8091:8090"', compose)
         self.assertNotIn("--https-only", unit + compose)
         self.assertNotIn("--prisma", unit + compose)
-        for origin in (*install.PRISMA_ORIGINS, custom):
-            self.assertIn(origin, compose)
-            self.assertIn(origin, loaded.environment()["CRAB_PLAYER_ORIGIN"])
+        self.assertIn(custom, compose)
+        self.assertEqual(loaded.environment()["CRAB_PLAYER_ORIGIN"], custom)
         install.show_result("Test", install.Systemd(), loaded)
         for message in ("http://8.8.8.8:8091", "https://8.8.8.8:8091", "--https-only", "without encryption"):
             self.assertIn(message, self.output.getvalue())
         with patch("builtins.input", side_effect=["1", "n"]):
             loaded.edit_players()
-        self.assertEqual(loaded.player_origins, (custom,))
+        self.assertFalse(loaded.player_origins)
+        self.assertNotIn("CRAB_PLAYER_ORIGIN", install.compose_yaml(loaded, "crabserver-local:test"))
         self.assertFalse(loaded.http_players)
         self.round_trip(loaded)
 
@@ -186,7 +186,7 @@ class SecurityTests(unittest.TestCase):
     def test_proxy_mode_prompts_for_a_domain_and_never_opens_public_http(self):
         settings = install.Settings(
             address=IP, vps_host=IP, auth=True, port=8091, http_players=install.ALL_IPV4,
-            player_origins=install.PRISMA_ORIGINS,
+            player_origins=("https://player.example.org",),
         )
         answers = ["2", "2", IP, "https://bad", "Media.Example.Org", "0.0.0.0", "172.20.0.1"]
         with patch("builtins.input", side_effect=answers):
@@ -196,7 +196,7 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(settings.address, install.LOCAL)
         self.assertFalse(settings.vps_host)
         self.assertFalse(settings.http_players)
-        self.assertTrue(settings.prisma)
+        self.assertEqual(settings.player_origins, ("https://player.example.org",))
         self.round_trip(settings)
         unit = install.systemd_unit(self.user, settings)
         compose = install.compose_yaml(settings, "crabserver-local:test")

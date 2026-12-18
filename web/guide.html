@@ -1222,7 +1222,7 @@ tail -n 2 comparison.jsonl
 </tr>
 <tr>
 <td>Другой совместимый клиент</td>
-<td>Используйте поле TorrServer или передайте плееру ссылку из карточки. Если страница открыта на вашем сайте, <a href="#access--веб-плееры">разрешите её адрес</a>.</td>
+<td>Используйте поле TorrServer или передайте плееру ссылку из карточки. Для ограничения сайтов <a href="#access--веб-плееры">настройте WAF</a>.</td>
 </tr>
 </tbody>
 </table>
@@ -1597,10 +1597,11 @@ sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
 Оба протокола используют один TCP-порт. Например, для панели оставьте
 <code>https://media.example.org:8091</code>, а в приложении для теста введите
 <code>http://media.example.org:8091</code>. Подставьте адрес своего VPS.</p>
-<p>Вопрос о <strong>PRISMA</strong> разрешает запросы веб-плеера с <code>prisma.ws</code> и
-<code>prisma.kim</code> по HTTP и HTTPS. Это разрешение можно включить и с одним
-HTTPS. Вход обязателен. <a href="#access--веб-плееры">Ограничения браузера</a>
-и правила WAF продолжают действовать.</p>
+<p>По умолчанию <a href="#access--веб-плееры">веб-плееры</a> могут подключаться
+с любого сайта, кроме запрещённых WAF. Для VPS по-прежнему нужен вход.
+Управляйте сайтами в <strong>Настройки → WAF → Доступ → Веб-плееры</strong>.
+При перенастройке мастер предложит сохранить или убрать ранее заданные
+адреса запуска. Если вы хотите управлять списком из панели, уберите их.</p>
 <p><strong>HTTP передаёт видео и данные входа без шифрования.</strong> Создайте
 <a href="#access--как-подключить-телевизор">отдельный ключ устройства</a> с ролью
 «Пользователь», если плеер добавляет торренты. Введите логин и ключ
@@ -1784,9 +1785,11 @@ You can upload your own matching certificate chain and private key.</li>
 </ul>
 <p>Direct IPv4 installations default to <strong>HTTPS only</strong>. For testing, you can
 allow authenticated player HTTP from one IPv4 address or any IPv4 address
-on the same port. The dashboard requires HTTPS. The PRISMA web player
-prompt separately allows the exact HTTP and HTTPS origins of <code>prisma.ws</code>
-and <code>prisma.kim</code>. Browser restrictions and WAF rules still apply.</p>
+on the same port. The dashboard requires HTTPS. By default web players
+can connect from any site except those blocked by WAF. Sign-in is still
+required on a VPS. Manage sites in <strong>Settings → WAF → Access → Web players</strong>.
+If the installer finds a startup list, you can keep it or remove it to
+manage sites entirely from the dashboard. Browser restrictions still apply.</p>
 <p>HTTP exposes credentials and video in transit. Use a separate device key
 with the user role for adding torrents, then revoke it. The setting persists
 until you disable it or switch to reverse proxy mode with <code>--configure</code>.
@@ -3086,33 +3089,40 @@ python3 scripts/check_gst_memory.py --loops 1 --hdr
 процесса. Проверить права текущего подключения можно по полю <code>admin</code>
 в <a href="http://127.0.0.1:8090/version" target="_blank" rel="noopener noreferrer">ответе /version</a>.</p>
 <h2 id="access--веб-плееры">Веб-плееры</h2>
-<p>В режиме <code>--lan</code> сервер уже принимает запросы от веб-плееров <strong>PRISMA</strong>,
-<strong>Lampa</strong> (<code>lampa.mx</code>) и <strong>VoKino</strong> (<code>web.vokino.pro</code>, <code>web.vokino.co</code>,
-<code>web.vokino.tv</code>) по HTTP и HTTPS.
-Для другого сайта или своего интерфейса выполните следующие шаги.</p>
+<p>По умолчанию PRISMA, Lampa, VoKino и другие совместимые веб-плееры могут
+обращаться к API просмотра с любого сайта, кроме запрещённых WAF.
+Зеркала работают по тем же правилам. Это относится и к локальному серверу,
+и к VPS. Флаг <code>--lan</code> нужен для прослушивания адреса домашней сети.</p>
+<p><strong>Без пароля</strong> разрешённый сайт может читать библиотеку, добавлять торренты
+и запускать воспроизведение, если браузер может связаться с сервером.
+<strong>С паролем</strong> укажите в плеере логин и пароль или ключ устройства.
+Вход в панель не авторизует сторонний сайт. Управление WAF, учётными
+записями и обновлениями остаётся у администратора.</p>
+<p>Чтобы ограничить доступ, откройте <strong>Настройки → WAF → Доступ → Веб-плееры</strong>.</p>
 <ol>
-<li>Откройте <strong>Настройки → WAF → Доступ → Дополнительные веб-плееры</strong>.</li>
-<li>Укажите адрес страницы до первого пути, например
-<code>https://player.example.org:8443</code>. Это источник страницы, или <code>Origin</code>.
-Схема, имя узла и нестандартный порт должны совпадать. Не добавляйте
-логин, пароль, путь, параметры или маску <code>*</code>.</li>
-<li>Сохраните изменения и заново откройте плеер. В настройках плеера
-укажите адрес <strong>CrabServer</strong>, например <code>http://192.168.1.25:8090</code>.</li>
+<li>Для блокировки сайта добавьте его домен в <strong>Запрещённые домены</strong>.
+Запрет распространяется на поддомены и имеет приоритет в обоих режимах.</li>
+<li>Чтобы оставить только выбранные сайты, выключите <strong>Разрешить все сайты</strong>.
+В поле <strong>Разрешённые сайты</strong> укажите по одному адресу на строку.
+Например, <code>player.example.org</code> разрешит HTTP и HTTPS на стандартных портах.
+Запись <code>https://tv.example.org:8443</code> разрешит только эту схему и порт.
+Поддомены добавляйте отдельно. Не указывайте путь, логин, пароль или маску.</li>
+<li>Нажмите <strong>Сохранить</strong>. Правила меняются сразу. При пустом списке и
+выключенном переключателе сторонние веб-плееры теряют доступ, если их
+адреса не указаны при запуске. Чтобы вернуть доступ всем сайтам,
+включите переключатель. Сохранённый список останется на месте.</li>
 </ol>
-<p>Разрешённый сайт сможет читать библиотеку и пользоваться методами плеера.
-Права администратора он не получит. Доменные запреты WAF сохраняют приоритет.
-Нативному плееру без заголовка <code>Origin</code> такое разрешение обычно не требуется.</p>
-<p>В режиме VPS доступ по адресу сервера получают сама панель и приложения,
-поддерживающие вход по паролю. Для веб-плеера на другом сайте нужно
-отдельно разрешить его точный источник. Для PRISMA ответьте «Да» на
-вопрос мастера о веб-плеере. Он добавит HTTP и HTTPS для <code>prisma.ws</code>
-и <code>prisma.kim</code>. При запуске через systemd можно указать свой сайт, добавив
-<code>CRAB_PLAYER_ORIGIN=https://player.example.org</code> в <code>/etc/default/crabserver</code>,
-и выполнить <code>sudo systemctl restart crabserver</code>. Несколько адресов
-перечислите в одной строке через запятую без пробелов.
-Плееру нужны поддержка авторизации и доверие к сертификату сервера.</p>
-<p>При ручном запуске можно повторить флаг <code>--player-origin</code> для каждого
-доверенного сайта. Этот флаг не открывает сетевой порт. Встроенным библиотекам
+<p>В поле плеера <strong>Основной адрес сервера</strong> укажите адрес CrabServer,
+например <code>http://192.168.1.25:8090</code>. В WAF указывают сайт плеера.
+У приложений без заголовка <code>Origin</code> нет сайта, который можно проверить
+по списку разрешений. Ограничивайте их доступ по IP и учётным записям.</p>
+<p>При первом запуске с <code>--player-origin https://player.example.org</code>
+сервер разрешает только указанные сайты. Флаг можно повторить.
+Для systemd задайте <code>CRAB_PLAYER_ORIGIN</code> в <code>/etc/default/crabserver</code>,
+перечислив адреса со схемой через запятую, и перезапустите службу.
+Эти адреса видны в панели и дополняют список владельца. Чтобы управлять
+сайтами только через панель, уберите их в мастере при перенастройке.
+Смена списка сайтов не открывает сетевой порт. Встроенным библиотекам
 доступен <a href="#mobile--веб-плеер-внутри-приложения">запуск для одного веб-плеера</a>.</p>
 <p>Браузер может заблокировать <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Mixed_content" target="_blank" rel="noopener noreferrer">запрос с HTTPS-страницы к HTTP-серверу</a>.
 Если запрос не доходит до сервера, проверьте
@@ -3373,7 +3383,8 @@ nginx заменяет <code>X-Real-IP</code> адресом соединени�
 <li><strong>Разрешённые IP</strong> ограничивают доступ указанными адресами. Пустой список снимает это ограничение. Для локального управления сохраните доступ с <code>127.0.0.1</code> и при необходимости с <code>::1</code>.</li>
 <li><strong>Запрещённые IP</strong> имеют приоритет. Поддерживаются IPv4, IPv6, диапазоны вида <code>192.168.1.10-192.168.1.20</code> и подсети вида <code>192.168.1.0/24</code>.</li>
 <li><strong>Запрещённые домены</strong> дополняют 35 встроенных правил. Сервер проверяет заголовки <code>Origin</code>, <code>X-Lampa-Origin</code> и <code>Referer</code>. Правило действует на домен и его поддомены. Например, запрет <code>zorya-tv.pages.dev</code> оставляет доступ другим проектам на <code>pages.dev</code>. Встроенные правила действуют и для локальных запросов. Разрешение IP или веб-плеера их не отменяет.</li>
-<li><strong>Дополнительные веб-плееры</strong> работают с <code>--lan</code>. Запишите полный адрес, например <code>https://player.example.org</code>, без маски, пути и строки запроса. Для нестандартного порта укажите его явно. <a href="#access--веб-плееры">Настройка доступа для веб-плееров</a>.</li>
+<li><strong>Разрешить все сайты</strong> включено по умолчанию. Правила WAF и вход по паролю сохраняют силу. Без пароля любой разрешённый сайт может читать библиотеку, добавлять торренты и запускать видео.</li>
+<li><strong>Разрешённые сайты</strong> появляются при выключении переключателя. Введите домен для HTTP и HTTPS или точный адрес со схемой и портом. Сохраните изменения. Они действуют сразу на компьютере, в домашней сети и на VPS. <a href="#access--веб-плееры">Примеры настройки</a>.</li>
 </ul>
 <p>Правила доменов относятся к заявленному источнику входящего HTTP-запроса. Они не фильтруют DNS, исходящие подключения или трафик торрент-пиров. Если приложение не передаёт заголовки источника, определить его сайт по ним невозможно.</p>
 <p>По умолчанию WAF видит IP сетевого соединения. Заголовки <code>Forwarded</code>
@@ -3456,11 +3467,11 @@ nginx заменяет <code>X-Real-IP</code> адресом соединени�
 <tbody>
 <tr>
 <td><code>GET /waf</code></td>
-<td>Списки, <code>protection</code>, предупреждения, <code>builtin_domains</code> и <code>builtin_traps</code></td>
+<td>Списки, режим <code>allow_all_players</code>, адреса запуска <code>startup_player_origins</code>, <code>protection</code>, предупреждения, <code>builtin_domains</code> и <code>builtin_traps</code></td>
 </tr>
 <tr>
 <td><code>POST /waf?checked=true</code></td>
-<td>Сохраняет списки и проверяет доступ для текущего запроса. Передайте действующие <code>whitelist</code>, <code>blacklist</code>, <code>referers</code> и <code>player_origins</code>. Если <code>protection</code> отсутствует, настройки защиты сохраняются. Переданный объект заменяет их целиком, пропущенные поля получают начальные значения</td>
+<td>Сохраняет списки и проверяет доступ для текущего запроса. Передайте действующие <code>whitelist</code>, <code>blacklist</code> и <code>referers</code>. Режим задаёт <code>allow_all_players</code>, список сайтов — строка <code>player_origins</code> с переносами строк. Если оба поля пропущены, режим и список сохраняются. Если <code>protection</code> отсутствует, настройки защиты сохраняются. Переданный объект заменяет их целиком, пропущенные поля получают начальные значения</td>
 </tr>
 <tr>
 <td><code>GET /waf/activity</code></td>
@@ -4654,9 +4665,10 @@ Rust и systemd. Архив можно распространять отдель
 <p><code>GET /echo</code> возвращает имя и версию, например <code>CrabServer 0.2.3</code>.
 Заголовок <code>X-CrabServer-Version</code> содержит имя и версию CrabServer.
 <code>GET /version</code> отдельно сообщает <code>name</code>, <code>version</code>, <code>engine</code> и версию API
-в поле <code>api</code> (<code>CrabServer/1</code>). В <code>web_players</code> перечислены встроенные
-веб-клиенты активного профиля. Поле <code>custom_web_player</code> показывает, задан ли
-дополнительный адрес через <code>--player-origin</code> или мобильную библиотеку.
+в поле <code>api</code> (<code>CrabServer/1</code>). Поле <code>allow_all_players</code> показывает, разрешены
+ли все сайты, кроме запрещённых WAF. В этом режиме <code>web_players</code> содержит
+<code>[&quot;*&quot;]</code>, в режиме списка — <code>[]</code>. Поле <code>custom_web_player</code> показывает наличие
+отдельных адресов. Сами адреса видны администратору через <code>GET /waf</code>.
 Поле <code>embedded</code> отличает сервер внутри приложения. Используйте <code>addresses</code>
 и <code>http_port</code> для показа адресов подключения. В CrabPlay этот список
 меняется при смене Wi-Fi или отключении доступа в домашней сети.
@@ -4998,7 +5010,7 @@ curl -fsS &quot;$base/torrents&quot; --json &quot;{\&quot;action\&quot;:\&quot;d
 пользователя (<code>user</code>) и зрителя (<code>viewer</code>). Проверяйте <code>role</code> и <code>admin</code> в
 <code>GET /version</code>. Управление доступно администратору с собственного origin
 сервера. Без пароля административные права есть только у локального клиента.
-<code>--lan</code> открывает поддерживаемым веб-плеерам маршруты просмотра. Поля с
+Доступ веб-плееров к API просмотра настраивается в <a href="#waf">WAF</a>. Поля с
 настройками сети, путями и ключами индексаторов для них скрыты.</p>
 <h3 id="api--вход-и-ключи-устройств">Вход и ключи устройств</h3>
 <p>В плеере передавайте заголовок <code>Authorization: Bearer &lt;ключ устройства&gt;</code>
@@ -5558,6 +5570,9 @@ For English prompts, add <code>--lang en</code> after <code>sh -s --</code>.</p>
 На телевизоре <code>127.0.0.1</code> указывает на сам телевизор.</p>
 <p>В общей сети запустите программу с <code>--ip 127.0.0.1</code> или выключите <strong>Доступ
 в домашней сети</strong> в CrabPlay. Без пароля библиотека доступна соседним устройствам.
+По умолчанию веб-плееры могут подключаться со всех сайтов, кроме запрещённых
+WAF. Без пароля они могут читать библиотеку и добавлять торренты.
+Ограничить сайты можно в <strong>Настройки → WAF → Доступ → Веб-плееры</strong>.
 Для доступа через интернет используйте HTTPS и пароль.
 <a href="#access">Как настроить доступ и HTTPS</a>.</p>
 <h2 id="project--документация">Документация</h2>

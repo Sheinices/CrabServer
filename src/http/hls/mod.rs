@@ -17,7 +17,7 @@ use std::{
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{Method, StatusCode},
+    http::{Method, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
 use parking_lot::{Mutex, RwLock};
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 use tokio_util::sync::CancellationToken;
 
-use super::{ApiError, App, Result, api, media, probe, subtitles};
+use super::{ApiError, App, Result, api, media, probe, security::handoff, subtitles};
 use crate::{
     library::{Active, Library},
     links::hash_id,
@@ -358,9 +358,29 @@ async fn source(
     Ok((active, file))
 }
 
+// A segment URL carries the HLS session ID instead of the file index.
+// Resolve it using the actual session, never an arbitrary hash prefix.
+pub(super) fn player_target(app: &App, item: &str, uri: &Uri) -> Option<(String, usize)> {
+    let (id, resource) = item.split_once('/')?;
+    if resource == "master.m3u8" {
+        let options = Query::<Options>::try_from_uri(uri).ok()?;
+        return Some((hash_id(id).ok()?, options.index?));
+    }
+    if !matches!(resource, "video.m3u8" | "init.mp4")
+        && !resource.starts_with("seg/")
+        && !resource.starts_with("subs/")
+    {
+        return None;
+    }
+    let sessions = app.hls.as_ref()?.sessions.lock();
+    let session = sessions.get(id)?;
+    Some((session.active.hash.clone(), session.file.id))
+}
+
 pub async fn inspect(
     State(app): State<App>,
     axum::Extension(access): axum::Extension<super::security::Access>,
+    player: Option<axum::Extension<handoff::Source>>,
     Path(hash): Path<String>,
     Query(query): Query<Options>,
 ) -> Result<Json<Value>> {
@@ -372,6 +392,9 @@ pub async fn inspect(
     };
     let (active, file) = source(&app, &hash, &query, mode).await?;
     let info = hls.analyze(&app, &active, &file).await?;
+    if let Some(axum::Extension(source)) = player {
+        source.select(&app, &active.hash, Some(file.id));
+    }
     Ok(Json(json!(info)))
 }
 
