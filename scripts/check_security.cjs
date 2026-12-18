@@ -29,7 +29,11 @@ async function inspect(engine, address) {
   async function snapshot(label) {
     if (process.env.CRAB_TEST_SHOTS) {
       const file = engine.name() + '-security-' + label + '.png'
-      await page.screenshot({ path: join(process.env.CRAB_TEST_SHOTS, file), fullPage: true })
+      await page.screenshot({
+        path: join(process.env.CRAB_TEST_SHOTS, file),
+        fullPage: true,
+        animations: 'disabled',
+      })
     }
   }
 
@@ -68,6 +72,9 @@ async function inspect(engine, address) {
     await page.fill('#security-name', 'family')
     await page.fill('#security-password', 'temporary-family-password')
     await page.fill('#security-limit', '1')
+    await page.click('#tab-general')
+    await page.click('#confirm-cancel')
+    assert.equal(await page.inputValue('#security-name'), 'family')
     await dimensions('edit')
     await submit()
     await page.locator('.security-line').filter({ hasText: 'family' }).waitFor()
@@ -104,6 +111,11 @@ async function inspect(engine, address) {
     await codes.first().waitFor()
     assert.equal(await codes.count(), 8)
     const recovery = await codes.first().textContent()
+    await page.click('#tab-waf')
+    await page.click('#confirm-cancel')
+    assert.equal(await codes.first().textContent(), recovery)
+    await page.evaluate(() => refresh())
+    assert.equal(await codes.count(), 8)
     await page.click('#security-content .primary')
     await login()
     await page.fill('#code', recovery)

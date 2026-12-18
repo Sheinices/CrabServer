@@ -180,8 +180,13 @@ impl Worker {
             (decoder, None)
         } else {
             let permit = workers.acquire().await.map_err(ApiError::busy)?;
-            let bridge =
-                probe::Input::open(app, session.active.clone(), &session.file, true).await?;
+            let bridge = probe::Input::open(
+                app,
+                session.active.clone(),
+                &session.file,
+                Some(session.access),
+            )
+            .await?;
             let copy = !plan.boundaries.is_empty();
             let continuous = if copy {
                 self.capabilities.continuous_remux

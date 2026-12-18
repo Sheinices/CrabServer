@@ -1,3 +1,4 @@
+// Modified by CrabServer. See PATCH.md for piece verification.
 use std::{
     marker::PhantomData,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -188,11 +189,25 @@ impl<'a> FileOps<'a> {
             return Ok(true);
         }
 
+        if self.files.is_memory_backed() {
+            // Hash one peer block at a time without allocating a fresh
+            // mapping for each piece on allocators such as musl's.
+            return self.verify_with_buffer(piece_index, &mut [0; 16 * 1024]);
+        }
+
+        // Keep disk reads large to avoid additional seeks and system calls.
+        let length = self.torrent.lengths().piece_length(piece_index) as usize;
+        self.verify_with_buffer(piece_index, &mut vec![0; length.min(64 * 1024)])
+    }
+
+    fn verify_with_buffer(
+        &self,
+        piece_index: ValidPieceIndex,
+        buf: &mut [u8],
+    ) -> anyhow::Result<bool> {
         let mut h = Sha1::new();
         let piece_length = self.torrent.lengths().piece_length(piece_index);
         let mut absolute_offset = self.torrent.lengths().piece_offset(piece_index);
-        let mut buf = vec![0u8; std::cmp::min(65536, piece_length as usize)];
-
         let mut piece_remaining_bytes = piece_length as usize;
 
         for (file_idx, fi) in self.file_infos.iter().enumerate() {
@@ -215,7 +230,7 @@ impl<'a> FileOps<'a> {
                 absolute_offset,
                 self.files,
                 &mut h,
-                &mut buf,
+                buf,
                 to_read_in_file,
             )
             .with_context(|| {

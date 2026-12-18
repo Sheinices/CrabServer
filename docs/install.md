@@ -74,13 +74,12 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
    [GStreamer](gstreamer.md). Для HLS с перекодированием доступен FFmpeg.
    Для GStreamer нужны glibc 2.36+ и GStreamer 1.22+ (Debian 12+, Ubuntu 24.04+
    или образ мастера). Дополнительные пакеты устанавливаются через apt.
-5. **Вход.** Можно создать логин и пароль, изменить существующую запись,
-   добавить пользователя или отключить вход по паролю в локальном режиме
-   и домашней сети. В режиме VPS пароль обязателен. При вводе пароль
-   не отображается. Он хранится открытым текстом в `accs.db`. Ограничьте
-   доступ к этому файлу и резервным копиям. В Docker включите пароль для
-   доступа к WAF и другим функциям администратора. Для внешнего доступа нужен
-   [защищённый канал](access.md). Не открывайте порт HTTP в интернет.
+5. **Вход.** На VPS логин и пароль обязательны. На домашнем сервере
+   можно подключиться без них из доверенной сети. Для управления WAF
+   и другими функциями администратора в Docker включите вход. Мастер
+   скрывает пароль при вводе. Начиная с 0.3.0 он записывает хеш Argon2id.
+   Для телевизора [выпустите отдельный ключ](access.md#как-подключить-телевизор).
+
 6. **Автозапуск и подтверждение.** Проверьте сводку и подтвердите запуск.
    Enter принимает значение в скобках. В последнем вопросе Enter отменяет
    изменения. После проверки мастер покажет адрес панели.
@@ -97,39 +96,65 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 
 Для контейнера замените `--backend systemd` на `--backend docker`.
 
-1. Выберите **VPS**. Если доступно несколько интерфейсов, выберите IP,
-   назначенный серверу. Мастер поддерживает публичные IPv4 и IPv6.
-2. Подтвердите предложенный внешний IP или введите домен без `https://`,
-   порта и пути. Если у VPS только частный IP, укажите внешний адрес,
-   выданный провайдером. При NAT направьте тот же порт TCP с внешнего
-   адреса на IP сервера.
-3. Выберите порт HTTPS, например `8091`. Остальные параметры можно оставить
-   через Enter. Для сохранения логина выберите **Использовать сохранённые
-   учётные записи**. Все эти учётные записи получат доступ, поэтому заранее
-   проверьте пароли.
-4. Подтвердите резервную копию и применение. Мастер запустит сервер
-   только по HTTPS, проверит ответ на выбранном интерфейсе, версию и
-   требование пароля. Затем он покажет адрес, например `https://media.example.org:8091`.
-   Скопируйте свой адрес в браузер или плеер.
+Выберите **VPS**. В ответ на вопрос **Установить сертификат на CrabServer?**
+выберите один из трёх режимов. Если мастер не нашёл сетевой интерфейс
+для прямого подключения, можно использовать домен через прокси.
 
-Для [веб-плеера на другом сайте](access.md#веб-плееры) может потребоваться
-отдельное разрешение источника. Логин и пароль указывайте в настройках
-клиента отдельно от адреса.
+#### Да, Let's Encrypt для IP с автопродлением
 
-Для первого сертификата нужен `openssl`. Если его нет, установите пакет
-`openssl` на хосте. Перед вводом пароля сравните отпечаток SHA-256
-из терминала с отпечатком сертификата в браузере. Самоподписанный
-сертификат могут отклонить браузеры и телевизоры. Для домена установите
-доверенную цепочку и ключ через **Расширенные → Сертификат HTTPS**.
-Файл `crabserver.pem` содержит закрытый ключ. Не передавайте его плееру.
-[Настройка HTTPS](access.md#https).
+1. Выберите IP сетевого интерфейса и укажите публичный IPv4 или IPv6.
+   Если сервер за NAT, укажите внешний IP и направьте на сервер TCP 80
+   и выбранный порт HTTPS, например `8091`. Проверьте сетевые правила
+   провайдера и файрвол сервера. Мастер не меняет их.
+2. Для проверки владения IP выберите свободный TCP 80 или каталог сайта
+   (webroot). Во втором случае веб-сервер должен отдавать файлы из
+   `<каталог>/.well-known/acme-challenge/` по HTTP для этого IP. Проверка
+   должна проходить и при каждом продлении.
+3. Подтвердите условия Let's Encrypt, если согласны с ними. IP попадёт
+   в открытый журнал сертификатов. Нужны systemd на хосте и Certbot 5.4+
+   с поддержкой IP. Если подходящей версии нет, мастер предложит установить
+   её в отдельное окружение Python. Это относится и к Docker Compose.
+4. Укажите порт HTTPS, задайте пароль и подтвердите изменения. Скопируйте
+   адрес из итогового сообщения. Откройте его с устройства в другой сети.
+   Локальная проверка мастера не может подтвердить доступ через файрвол
+   провайдера.
 
-**Проверка снаружи.** Мастер не меняет правила сети или DNS. Разрешите
-выбранный порт TCP в сетевом экране VPS и панели провайдера только для
-нужных клиентов. Проверьте адрес с другого подключения, например через
-мобильную сеть. Если при смене домена сохранился старый сертификат, загрузите
-сертификат для нового имени. Чтобы закрыть прямой доступ, повторите
-`--configure`, выберите локальный режим и уберите разрешение порта.
+[Сертификат Let's Encrypt на IP](https://letsencrypt.org/2026/03/11/shorter-certs-certbot)
+действует примерно шесть дней. Таймер проверяет продление трижды в сутки.
+Сервер подхватит обновлённый сертификат в течение минуты. Проверьте таймер
+и результат последней попытки продления
+
+```sh
+sudo systemctl list-timers --all 'crabserver-acme-*'
+sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
+```
+
+Для Docker замените имя службы на `crabserver-acme-docker.service`.
+Файл `crabserver-acme.pem` в папке данных включает закрытый ключ. Не
+передавайте его клиентам. Мастер хранит параметры продления отдельно,
+в `/var/lib/crabserver-acme-systemd` или `/var/lib/crabserver-acme-docker`.
+
+#### Нет, подключу домен через обратный прокси
+
+Порт HTTP останется на `127.0.0.1`. Укажите домен без `https://`, порта
+и пути или оставьте поле пустым и задайте его позже с `--configure`.
+Настройте DNS, сертификат домена и HTTPS на прокси. Откройте для клиентов
+порт прокси. Порт CrabServer не публикуйте. Для журнала запросов можно
+задать один доверенный IP прокси, если тот заменяет `X-Real-IP`.
+[Пример nginx и настройка WAF](access.md#домен-через-обратный-прокси).
+
+#### Локальный сертификат CrabServer
+
+Подходит для ручного управления сертификатом. При первом запуске без
+своего сертификата мастер создаёт самоподписанный с помощью `openssl`.
+Сверьте отпечаток SHA-256 перед входом. Браузер может показать предупреждение,
+а плеер — отказаться от подключения. Для своего домена установите подходящие
+цепочку и ключ в **Расширенные → Сертификат HTTPS** и следите за сроком
+действия.
+
+Во всех режимах проверьте [разрешённые адреса веб-плееров](access.md#веб-плееры).
+Чтобы закрыть прямой доступ, повторите `--configure`, выберите локальный режим
+и уберите разрешение внешнего порта в файрволе.
 
 ### Обслуживание сервера
 
@@ -197,9 +222,12 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 архив `-gst.tar.gz`, если он опубликован отдельно. При отсутствии модуля
 в архиве операция завершится до замены программы.
 
-Откат меняет программу и её модуль, а данные остаются текущими. Старая
-версия может не поддерживать новый формат базы. Сохраните также копию
-данных, сделанную до обновления. [Как восстановить библиотеку](administration.md#восстановление).
+Откат меняет программу и её модуль. Старая версия может не поддерживать
+актуальный формат данных. Перед преобразованием паролей мастер сохраняет
+закрытую копию в `/var/backups/crabserver`. В ней могут остаться старые
+пароли в открытом виде. Защитите её. Для перехода с хешей на версию до
+0.3.0 потребуется исходный `accs.db`. Мастер остановит несовместимый откат.
+[Как восстановить библиотеку](administration.md#восстановление).
 
 #### Удалить CrabServer
 
@@ -280,8 +308,10 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
    FFmpeg for video transcoding. The GStreamer worker requires glibc 2.36+
    and GStreamer 1.22+ on the host or in the container.
 4. Configure sign-in and startup at boot. Enable a password to use admin
-   features in Docker. Protect `accs.db` and backups because they contain
-   plain-text passwords. Review the summary and type `y` to apply.
+   features in Docker. New installations starting with 0.3.0 store Argon2id
+   password hashes. Protect `accs.db` and all backups. An older backup can
+   contain plain-text passwords. Review the summary and type `y` to apply.
+
 5. Open the dashboard URL printed by the installer. If you chose local
    access on a remote server, run this command on your computer with your SSH
    username and host. Keep it running and open [the tunnel](http://127.0.0.1:18090/).
@@ -300,20 +330,29 @@ Docker Compose, replace `--backend systemd` with `--backend docker`.
 curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en --backend systemd --configure
 ```
 
-1. Select **VPS · public address, HTTPS and password** and the interface
-   assigned to the host. Accept the public IPv4 or IPv6 address, or enter
-   your DNS name without a scheme, port or path. Behind NAT, enter the public
-   IP or domain and forward the same TCP port to the selected host IP.
-2. Choose the HTTPS port, for example `8091`. Set a strong password or keep
-   your existing accounts. Back up and apply. The installer checks the
-   listener and the password requirement locally, then prints your URL.
-3. The first self-signed certificate requires `openssl` on the host. Compare
-   the SHA-256 fingerprint with your browser before entering a password.
-   For players that require a trusted certificate, upload a matching chain
-   and key under **Advanced → HTTPS certificate** in the dashboard.
-4. Limit access to the chosen TCP port in the host and provider firewalls.
-   Test the URL from a separate network. The installer does not change
-   DNS, port forwarding or firewall rules.
+Select **VPS · public address, HTTPS and password**. Choose how to handle TLS.
+
+- **Yes, Let's Encrypt for the IP with automatic renewal.** Select the
+  interface and public IPv4 or IPv6. Allow TCP 80 for the initial challenge
+  and subsequent renewals. Use a free port 80 or a webroot that serves
+  `/.well-known/acme-challenge/` for this IP. Confirm the terms if you agree.
+  This mode needs systemd on the host, even with Docker, and Certbot 5.4+
+  with IP support. The installer offers a private Python environment when needed.
+  Allow the HTTPS port you select. Forward both ports if behind NAT.
+- **No, I will use a domain through a reverse proxy.** The server binds to
+  loopback. Enter the domain now or later with `--configure`. Set up DNS and
+  HTTPS on the proxy and keep the internal HTTP port private. Only set a
+  trusted proxy IP if that proxy overwrites `X-Real-IP` on every request.
+- **Local certificate.** The default certificate is self-signed. Check its
+  SHA-256 fingerprint before signing in. Some players will reject it.
+  You can upload your own matching certificate chain and private key.
+
+Set a password and verify the displayed URL from another network. The installer
+does not change DNS or firewall rules. For IP certificates, check renewals
+with `sudo systemctl list-timers --all 'crabserver-acme-*'`. The host timer
+runs three times a day and the server reloads the certificate automatically.
+If you plan to downgrade to a version before 0.3.0, keep a private copy of
+your original `accs.db`. Older versions cannot read Argon2id accounts.
 
 ### Manage the server
 

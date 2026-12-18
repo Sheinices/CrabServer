@@ -1640,6 +1640,7 @@ async function refresh() {
   const id = ++generation
   clearTimeout(refreshTimer)
   try {
+    if (securityPanel.holdingSecret) return
     const [info, list] = await Promise.all([request('/version'), request('/torrents', { action: 'summary' })])
     if (id !== generation) return
     if (info.role === 'viewer') info.read_only = true
@@ -1665,7 +1666,7 @@ async function refresh() {
     else if (routeState.view === 'search') drawSearchView()
     else if (routeState.view === 'detail') await drawDetail(routeState.hash, id)
   } catch (error) {
-    if (id !== generation) return
+    if (id !== generation || securityPanel.holdingSecret) return
     $('health').textContent = tr('Нет связи')
     $('health').className = 'status-pill offline'
     $('about-state').textContent = tr('Нет связи')

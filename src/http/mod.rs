@@ -160,6 +160,10 @@ impl App {
         }
     }
 
+    pub(crate) async fn flush_login_history(&self) {
+        self.security.flush_history(&self.library).await;
+    }
+
     pub fn tls_router(&self) -> Router {
         Self {
             services: self.services.clone(),
@@ -225,10 +229,17 @@ impl App {
             .route("/security.css", get(web::security_css))
             .route("/security.js", get(web::security_js))
             .route("/login/logo.png", get(web::logo))
-            .route("/auth/login", post(security::sessions::login).layer(DefaultBodyLimit::max(16 * 1024)))
+            .route(
+                "/auth/login",
+                post(security::sessions::login).layer(DefaultBodyLimit::max(16 * 1024)),
+            )
             .route("/auth/logout", post(security::sessions::logout))
-            .route("/security", get(security::control::status)
-                .post(security::control::modify).layer(DefaultBodyLimit::max(16 * 1024)))
+            .route(
+                "/security",
+                get(security::control::status)
+                    .post(security::control::modify)
+                    .layer(DefaultBodyLimit::max(16 * 1024)),
+            )
             .route("/docs", get(web::guide))
             .route("/docs/", get(web::guide))
             .route("/dav", any(dav::handle))

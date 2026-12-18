@@ -16,8 +16,8 @@ use axum::{
 use super::{App, body, waf::Trace};
 pub(super) use accounts::Role;
 pub(super) use accounts::hash_password;
-use sessions::{Client, Kind};
 pub(super) use sessions::Security;
+use sessions::{Client, Kind};
 
 #[derive(Clone, Copy)]
 pub struct Access {
@@ -190,18 +190,29 @@ fn waf_path(path: &str) -> bool {
 }
 
 pub(super) fn secure_cookie(app: &App) -> bool {
-    app.secure || app.library.args.public_url.as_ref().is_some_and(|url| url.scheme() == "https")
+    app.secure
+        || app
+            .library
+            .args
+            .public_url
+            .as_ref()
+            .is_some_and(|url| url.scheme() == "https")
 }
 
 fn login_asset(path: &str) -> bool {
-    matches!(path, "/login" | "/login.css" | "/login.js" | "/login/logo.png" | "/auth/login")
+    matches!(
+        path,
+        "/login" | "/login.css" | "/login.js" | "/login/logo.png" | "/auth/login"
+    )
 }
 
 fn login_required(request: &Request) -> Response {
     let headers = request.headers();
     if matches!(request.uri().path(), "/" | "/index.html")
         && request.method() == Method::GET
-        && headers.get(header::ACCEPT).is_some_and(|v| v.to_str().is_ok_and(|s| s.contains("text/html")))
+        && headers
+            .get(header::ACCEPT)
+            .is_some_and(|v| v.to_str().is_ok_and(|s| s.contains("text/html")))
     {
         return Redirect::to("/login").into_response();
     }
@@ -211,14 +222,34 @@ fn login_required(request: &Request) -> Response {
     challenge()
 }
 
-pub async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Response {
-    // Use the actual socket peer, never a caller-provided forwarding header.
-    let remote = request
+fn client_address(request: &Request, proxy: Option<IpAddr>) -> Option<IpAddr> {
+    let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .map(|addr| addr.0.ip().to_canonical());
+        .map(|addr| addr.0.ip().to_canonical())?;
+    if Some(peer) == proxy.map(|ip| ip.to_canonical()) {
+        // The configured proxy must replace this field. Do not select an
+        // address from a forwarded chain or accept multiple field lines.
+        let mut values = request.headers().get_all("x-real-ip").iter();
+        if let Some(value) = values.next()
+            && values.next().is_none()
+            && let Ok(text) = value.to_str()
+            && let Ok(ip) = text.parse::<IpAddr>()
+        {
+            let ip = ip.to_canonical();
+            if !ip.is_unspecified() && !ip.is_multicast() && !ip.is_loopback() {
+                return Some(ip);
+            }
+        }
+    }
+    Some(peer)
+}
+
+pub async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Response {
+    let remote = client_address(&request, app.library.args.trusted_proxy);
     let path = request.uri().path();
-    let private = waf_path(path) || login_asset(path)
+    let private = waf_path(path)
+        || login_asset(path)
         || matches!(path, "/auth/logout" | "/security" | "/version")
         || (app.security.enabled && matches!(path, "/" | "/index.html"));
     let (mut trace, denial) = Trace::begin(&app.filter, &mut request, remote);
@@ -307,38 +338,56 @@ async fn authorize(
             return (StatusCode::FORBIDDEN, "origin is not allowed").into_response();
         }
     }
-    let client = Client { ip: remote, agent: trace.client_name() };
+    let client = Client {
+        ip: remote,
+        agent: trace.client_name(),
+    };
     let own_origin = origin.as_ref().is_none_or(|value| {
         value.as_bytes() == app.origin(headers).as_bytes()
             || args.public_url.as_ref().is_some_and(|url| {
                 value.as_bytes() == url.origin().ascii_serialization().as_bytes()
             })
     });
-    let cross_site = headers.get("sec-fetch-site").is_some_and(|v| v == "cross-site");
+    let cross_site = headers
+        .get("sec-fetch-site")
+        .is_some_and(|v| v == "cross-site");
     let security_path = matches!(path, "/security" | "/auth/login" | "/auth/logout");
     if security_path && (!own_origin || cross_site) {
         trace.reason = Some("origin");
         return StatusCode::FORBIDDEN.into_response();
     }
-    if security_path && request.method() == Method::POST && !headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(';').next().is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json")))
+    if security_path
+        && request.method() == Method::POST
+        && !headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| {
+                v.split(';')
+                    .next()
+                    .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"))
+            })
     {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
     let identity = if preflight || login_asset(path) {
         None
     } else {
-        match app.security.authenticate(headers, client, secure_cookie(app)).await {
+        match app
+            .security
+            .authenticate(headers, client, secure_cookie(app))
+            .await
+        {
             Ok(value) => value,
             Err(error) => return error.into_response(),
         }
     };
     let role = identity.as_ref().map(|id| id.role);
     let guest = app.security.enabled && identity.is_none();
-    trace.account = identity.as_ref().map(|id| id.name.chars().take(64).collect());
-    let public = login_asset(path) || path == "/echo"
+    trace.account = identity
+        .as_ref()
+        .map(|id| id.name.chars().take(64).collect());
+    let public = login_asset(path)
+        || path == "/echo"
         || path == "/robots.txt"
         || (args.public_media && (dlna || media(path)))
         || (args.searchwa
@@ -346,12 +395,14 @@ async fn authorize(
                 || path.starts_with("/search/")
                 || path.starts_with("/torznab/search/")));
     let management = path == "/security"
+        || (args.httpauth && path == "/gst/settings" && request.method() == Method::POST)
         || path.starts_with("/shutdown")
         || path == "/power"
         || (path.starts_with("/ssl/") && path != "/ssl/cert")
         || waf_path(path)
         || matches!(path, "/torznab/test" | "/mcp");
-    let admin = ((local && !args.httpauth) || role == Some(Role::Admin)) && own_origin && !cross_site;
+    let admin =
+        ((local && !args.httpauth) || role == Some(Role::Admin)) && own_origin && !cross_site;
     trace.admin = admin;
     // Cross-site media tags may omit Origin. Allow playback of a known
     // hash, but never let such a tag import a URL or save a new magnet.
@@ -365,22 +416,25 @@ async fn authorize(
         StatusCode::NO_CONTENT.into_response()
     } else if guest && !public {
         if headers.contains_key(header::AUTHORIZATION) {
-            let bearer = headers.get(header::AUTHORIZATION)
-                .and_then(|h| h.to_str().ok()).is_some_and(|v| v.to_ascii_lowercase().starts_with("bearer "));
-            app.security.failure(client, if bearer { Kind::Device } else { Kind::Basic });
+            let bearer = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|h| h.to_str().ok())
+                .is_some_and(|v| v.to_ascii_lowercase().starts_with("bearer "));
+            app.security
+                .failure(client, if bearer { Kind::Device } else { Kind::Basic });
             trace.bad_credentials();
         }
         login_required(&request)
     } else if management && !admin {
         trace.reason = Some("admin_required");
         StatusCode::FORBIDDEN.into_response()
-    } else if role == Some(Role::User) && path == "/gst/settings" && request.method() == Method::POST {
-        trace.reason = Some("admin_required");
-        StatusCode::FORBIDDEN.into_response()
     } else if role == Some(Role::Viewer)
         && ((request.method() == Method::POST
-            && !matches!(path, "/settings" | "/torrents" | "/viewed" | "/cache" | "/auth/logout"))
-            || matches!(path, "/gst/remove" | "/msx/proxy"))
+            && !matches!(
+                path,
+                "/settings" | "/torrents" | "/viewed" | "/cache" | "/auth/logout"
+            ))
+            || path == "/msx/proxy")
     {
         trace.reason = Some("viewer");
         StatusCode::FORBIDDEN.into_response()
@@ -417,17 +471,18 @@ async fn authorize(
         let response = if request.method() == Method::POST {
             body::command(next.run(request), slot).await
         } else {
-            // Seeking must cancel an in-flight media read immediately.
-            body::with_permit(next.run(request).await, slot)
+            // A revoked client may still be waiting for the first piece.
+            let response = match lease {
+                Some(lease) => lease.serve(next.run(request)).await,
+                None => next.run(request).await,
+            };
+            body::with_permit(response, slot)
         };
         if security_path && response.status() == StatusCode::UNAUTHORIZED {
             app.security.failure(client, Kind::Browser);
             trace.bad_credentials();
         }
-        match lease {
-            Some(lease) => lease.hold(response),
-            None => response,
-        }
+        response
     };
     let headers = response.headers_mut();
     headers.insert(header::SERVER, HeaderValue::from_static("CrabServer"));

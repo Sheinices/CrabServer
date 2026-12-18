@@ -36,6 +36,7 @@ const securityPanel = (() => {
   let editing = false
   let secret = false
   let recovery = false
+  let confirmingFactor = false
   let revision = 0
 
   const time = value => new Date(value * 1000).toLocaleString(panelLocale, {
@@ -154,7 +155,9 @@ const securityPanel = (() => {
       event.preventDefault()
       if (busy) return
       submit.disabled = true
-      run(send).finally(() => { submit.disabled = false })
+      run(send).finally(() => {
+        submit.disabled = false
+      })
     }
     content.append(form)
     form.querySelector('input:enabled, select:enabled')?.focus()
@@ -401,7 +404,8 @@ const securityPanel = (() => {
       more.remove()
       for (const attempt of data.history.slice(shown, shown + limit)) {
         const result = attempt.success ? say('Вход выполнен', 'Signed in') : say('Ошибка входа', 'Failed sign-in')
-        const line = row(attempt.user || result, attempt.client, attempt.ip, time(attempt.at))
+        const visitor = attempt.user || say('Неизвестный пользователь', 'Unknown account')
+        const line = row(visitor, attempt.client, attempt.ip, time(attempt.at))
         line.append(node('span', attempt.success ? 'security-ok' : 'security-failed', result))
       }
       shown += limit
@@ -465,7 +469,13 @@ const securityPanel = (() => {
     code.pattern = '[0-9]{6}'
     code.maxLength = 6
     actions(form, say('Подтвердить', 'Confirm'), async () => {
-      const result = await request('/security', { action: 'enable_totp', code: code.value })
+      let result
+      confirmingFactor = true
+      try {
+        result = await request('/security', { action: 'enable_totp', code: code.value })
+      } finally {
+        confirmingFactor = false
+      }
       clear()
       secret = recovery = true
       heading(say('Сохраните запасные коды', 'Save the recovery codes'),
@@ -476,10 +486,7 @@ const securityPanel = (() => {
       const footer = node('div', 'security-actions')
       footer.append(
         button(say('Копировать коды', 'Copy codes'), () => copy(result.recovery_codes.join('\n'))),
-        button(say('Коды сохранены, войти', 'Saved, sign in'), () => {
-          clear()
-          location.replace('/login#settings/security')
-        }, 'primary'),
+        button(say('Коды сохранены, войти', 'Saved, sign in'), signInAgain, 'primary'),
       )
       content.append(list, footer)
     })
@@ -513,15 +520,35 @@ const securityPanel = (() => {
     handlers[section]()
   }
 
-  async function choose(next) {
-    if (recovery) return
-    if ((editing || secret) && !await ask({
+  function signInAgain() {
+    clear()
+    location.replace('/login#settings/security')
+  }
+
+  async function confirmLeave() {
+    if (confirmingFactor) return false
+    if (recovery) {
+      const saved = await ask({
+        heading: say('Сохранили запасные коды?', 'Have you saved the recovery codes?'),
+        body: say('Коды показываются один раз. После закрытия потребуется войти заново.',
+          'These codes are shown once. You will need to sign in again after closing.'),
+        okLabel: say('Коды сохранены, войти', 'Saved, sign in'),
+      })
+      if (saved) signInAgain()
+      return false
+    }
+    if (!editing && !secret) return true
+    return ask({
       heading: say('Закрыть без сохранения?', 'Close without saving?'),
       body: secret
         ? say('Секретные данные исчезнут с экрана.', 'Secret values will disappear from this screen.')
         : say('Введённые данные будут потеряны.', 'Your edits will be lost.'),
       okLabel: tr('Закрыть'),
-    })) return
+    })
+  }
+
+  async function choose(next) {
+    if (!await confirmLeave()) return
     section = next
     if (next === 'history') await load()
     else render()
@@ -531,6 +558,10 @@ const securityPanel = (() => {
   reload.onclick = () => run(load)
 
   $('nav-logout').onclick = action(async () => {
+    if (recovery || confirmingFactor) {
+      await confirmLeave()
+      return
+    }
     if (hasPendingSettings() && !await ask({
       heading: tr('Выйти без сохранения?'),
       body: tr('В настройках остались изменения. При выходе они будут потеряны.'),
@@ -543,7 +574,14 @@ const securityPanel = (() => {
 
   return {
     get holdingSecret() {
-      return recovery
+      return recovery || confirmingFactor
+    },
+    get pending() {
+      return active && (editing || secret)
+    },
+    async canLeave() {
+      if (busy) return false
+      return confirmLeave()
     },
     activate(visible) {
       if (visible === active) return

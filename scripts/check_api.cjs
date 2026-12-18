@@ -2,6 +2,8 @@
 'use strict'
 
 const assert = require('node:assert/strict')
+const { writeFileSync } = require('node:fs')
+const { join } = require('node:path')
 const SwaggerParser = require('@apidevtools/swagger-parser')
 const { chromium, webkit } = require('playwright')
 const { withServer } = require('./test_server.cjs')
@@ -54,10 +56,36 @@ async function inspect(engine, address, count) {
   }
 }
 
+async function inspectProtected(args) {
+  const account = { owner: 'local-test-password' }
+  await withServer([...args, '--httpauth'], async ({ address }) => {
+    const basic = Buffer.from('owner:' + account.owner).toString('base64')
+    const reply = await fetch(address + '/openapi.json', {
+      headers: { Authorization: 'Basic ' + basic },
+    })
+    assert.equal(reply.status, 200)
+    const schema = await SwaggerParser.validate(await reply.json())
+    const login = schema.paths['/auth/login'].post
+    assert.deepEqual(login.security, [])
+    const result = login.responses['200'].content['application/json'].schema
+    assert.deepEqual(result.oneOf.map(item => item.required), [['role'], ['second_factor']])
+    for (const method of ['get', 'post']) {
+      const access = schema.paths['/security'][method].security
+      assert.deepEqual(access, [{ basicAuth: [] }, { panelSession: [] }])
+    }
+    console.log('Protected OpenAPI, sign-in challenge and admin access OK')
+  }, {
+    prepare(folder) {
+      writeFileSync(join(folder, 'accs.db'), JSON.stringify(account), { mode: 0o600 })
+    },
+  })
+}
+
 async function main() {
   const worker = process.env.CRAB_TEST_GST_WORKER
   const args = ['--offline', '--webdav', '--msx']
   if (worker) args.push('--gst', '--gst-worker', worker)
+  await inspectProtected(args)
   await withServer(args, async ({ address, request }) => {
     const schema = await SwaggerParser.validate(await request('/openapi.json'))
     assert.equal(Boolean(schema.paths['/gst/echo']), Boolean(worker))

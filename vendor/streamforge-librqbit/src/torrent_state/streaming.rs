@@ -163,6 +163,7 @@ impl TorrentStreams {
 
 pub struct FileStream {
     torrent: ManagedTorrentHandle,
+    in_memory: bool,
     responsive: bool,
     metadata: Arc<TorrentMetadata>,
     streams: Arc<TorrentStreams>,
@@ -241,7 +242,7 @@ impl AsyncRead for FileStream {
         let mut count = bytes_to_read;
         let start = Instant::now();
 
-        let have = poll_try_io!(self.torrent.shared.spawner.block_in_place(|| {
+        let mut read = || {
             self.torrent.with_state(|state| {
                 let mut read_available = |chunks: &crate::chunk_tracker::ChunkTracker,
                                           files: &dyn TorrentStorage,
@@ -278,7 +279,12 @@ impl AsyncRead for FileStream {
                     state => anyhow::bail!("cannot read torrent in state {}", state.name()),
                 }
             })
-        }));
+        };
+        let have = poll_try_io!(if self.in_memory {
+            read()
+        } else {
+            self.torrent.shared.spawner.block_in_place(read)
+        });
 
         if !have {
             return Poll::Pending;
@@ -429,15 +435,16 @@ impl ManagedTorrent {
             .metadata
             .load_full()
             .context("torrent metadata is not resolved")?;
-        let (fd_len, fd_offset) = self.with_storage_and_file(
+        let (fd_len, fd_offset, in_memory) = self.with_storage_and_file(
             file_id,
-            |_fd, fi| (fi.len, fi.offset_in_torrent),
+            |files, fi| (fi.len, fi.offset_in_torrent, files.is_memory_backed()),
             &metadata,
         )?;
         anyhow::ensure!(position <= fd_len, "invalid initial stream position");
         let streams = self.streams()?;
         let blocking_permit = self.shared().spawner.semaphore().acquire_owned().await?;
         let s = FileStream {
+            in_memory,
             responsive: false,
             stream_id: streams.next_id(),
             streams: streams.clone(),

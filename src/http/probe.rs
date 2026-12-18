@@ -76,7 +76,7 @@ impl Input {
         app: &App,
         active: Arc<Active>,
         file: &File,
-        mark_viewed: bool,
+        playback: Option<super::security::Access>,
     ) -> Result<Self> {
         let server = TcpListener::bind("127.0.0.1:0")
             .await
@@ -88,17 +88,18 @@ impl Input {
         );
         let app = app.clone();
         let file = file.clone();
-        let route = Router::new().route(
-            &path,
-            get(move |method: Method, headers: HeaderMap| {
-                let app = app.clone();
-                let file = file.clone();
-                let active = active.clone();
-                async move {
-                    media::serve_file(&app, active, &file, &method, &headers, mark_viewed).await
-                }
-            }),
-        );
+        let route =
+            Router::new().route(
+                &path,
+                get(move |method: Method, headers: HeaderMap| {
+                    let app = app.clone();
+                    let file = file.clone();
+                    let active = active.clone();
+                    async move {
+                        media::serve_file(&app, active, &file, &method, &headers, playback).await
+                    }
+                }),
+            );
         let task = tokio::spawn(async move { axum::serve(server, route).await });
         Ok(Self {
             url,
@@ -112,7 +113,7 @@ pub async fn analyze(app: &App, active: Arc<Active>, file: &File) -> Result<Valu
         return Err(ApiError::missing());
     }
     let _slot = SLOTS.try_acquire().map_err(ApiError::busy)?;
-    let input = Input::open(app, active, file, false).await?;
+    let input = Input::open(app, active, file, None).await?;
     let result = tokio::time::timeout(Duration::from_secs(60), inspect(app, &input.url))
         .await
         .map_err(ApiError::timeout)?;

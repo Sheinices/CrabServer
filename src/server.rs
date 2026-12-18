@@ -193,6 +193,7 @@ async fn supervise(app: App, mut servers: Servers, mount: Option<Mount>) -> Resu
             Err(anyhow::anyhow!("timed out draining HTTP listeners"))
         }
     };
+    app.flush_login_history().await;
     discovery.await?;
     result.and(drained).and(unmounted)
 }

@@ -16,8 +16,18 @@ fn log_filter(debug: bool) -> EnvFilter {
     }
 }
 
-#[tokio::main(worker_threads = 4)]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // Avoid competing for the same cores on small servers. Keep the existing
+    // ceiling on larger hosts and the multi-thread runtime for blocking I/O.
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+
+async fn run() -> Result<()> {
     let args = Args::parse();
     if args.hash_password {
         use std::io::Read;

@@ -95,9 +95,15 @@ class SecurityTests(unittest.TestCase):
             with self.subTest(record=record), self.assertRaises(install.InstallError):
                 install.read_accounts(self.path)
 
+    def test_proxy_ip_can_be_preserved_or_cleared_when_reconfiguring(self):
+        with patch("builtins.input", side_effect=["", "", "-"]):
+            self.assertEqual(install.choose_proxy_ip(""), "")
+            self.assertEqual(install.choose_proxy_ip("172.20.0.1"), "172.20.0.1")
+            self.assertEqual(install.choose_proxy_ip("172.20.0.1"), "")
+
     def test_proxy_mode_prompts_for_a_domain_and_never_opens_public_http(self):
         settings = install.Settings(address=IP, vps_host=IP, auth=True, port=8091)
-        answers = ["2", "2", IP, "https://bad", "Media.Example.Org"]
+        answers = ["2", "2", IP, "https://bad", "Media.Example.Org", "0.0.0.0", "172.20.0.1"]
         with patch("builtins.input", side_effect=answers):
             settings.edit_address(docker=True)
         self.assertTrue(settings.proxy)
@@ -110,6 +116,7 @@ class SecurityTests(unittest.TestCase):
         self.assertIn("--public-url https://media.example.org", unit)
         self.assertIn('"127.0.0.1:8091:8090"', compose)
         self.assertIn('CRAB_LAN: "false"', compose)
+        self.assertIn('CRAB_TRUSTED_PROXY: "172.20.0.1"', compose)
         self.assertNotIn(IP, unit + compose)
         self.assertNotIn("--ssl", unit + compose)
         install.show_result("Test", install.Systemd(), settings)
@@ -121,7 +128,7 @@ class SecurityTests(unittest.TestCase):
 
     def test_pending_domain_still_requires_login_and_disables_tls_locally(self):
         settings = install.Settings()
-        answers = ["2", "2", "", "", "", "", "operator", ""]
+        answers = ["2", "2", "", "", "", "", "", "operator", ""]
         with patch("builtins.input", side_effect=answers), patch("getpass.getpass", return_value=PASSWORD):
             with patch.object(install, "check_port"):
                 settings.edit({}, docker=False, running=False)

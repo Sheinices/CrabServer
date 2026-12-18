@@ -43,6 +43,7 @@ def write_examples(directory):
         rust / "src/main.rs": example("rust.md", "rust", "async fn main"),
         linux / "crabserver.service": example("linux.md", "ini", "[Unit]"),
         linux / "crabserver.env.example": example("linux.md", "ini", "CRAB_LAN="),
+        directory / "init_access.py": example("access.md", "python", "--hash-password"),
     }
     for path, content in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,6 +61,15 @@ def package():
             shutil.copyfile(ROOT / name, tree / name)
         for source in (ROOT / "docs").glob("*.md"):
             shutil.copyfile(source, tree / "docs" / source.name)
+        results = tree / "docs" / "benchmarks"
+        results.mkdir()
+        for source in (ROOT / "docs" / "benchmarks").glob("*.jsonl"):
+            shutil.copyfile(source, results / source.name)
+
+        # The comparison imports the process and HTTP helpers from check_memory.
+        (tree / "scripts").mkdir()
+        for name in ("compare_streaming.py", "check_memory.py"):
+            shutil.copyfile(ROOT / "scripts" / name, tree / "scripts" / name)
 
         guide = "CrabServer-Guide.html"
         shutil.copyfile(DIST / guide, tree / guide)

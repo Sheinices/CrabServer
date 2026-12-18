@@ -1,3 +1,4 @@
+// Modified by CrabServer. See PATCH.md for the peer receive buffer.
 use std::{io::IoSliceMut, time::Duration};
 
 use crate::{Error, Result};
@@ -9,8 +10,9 @@ use futures::TryFutureExt;
 use peer_binary_protocol::{Handshake, Message, MessageDeserializeError};
 use tokio::io::AsyncReadExt;
 
-// This should be greater than MAX_MSG_LEN
-const BUFLEN: usize = 0x8000; // 32kb
+// Two 16 KiB blocks plus their headers exceed 32 KiB. Leave room for
+// several complete messages while retaining a power-of-two ring size.
+const BUFLEN: usize = 64 * 1024;
 
 /// A ringbuffer for reading bittorrent messages from socket.
 /// Messages may thus span 2 slices (notably, Piece message and UtMetadata messages), which is reflected in their contents.

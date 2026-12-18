@@ -131,6 +131,12 @@ impl<U: StorageFactory + ?Sized> StorageFactory for Box<U> {
 }
 
 pub trait TorrentStorage: Send + Sync {
+    /// True only when reads and writes are bounded copies that do no disk I/O.
+    /// Wrappers which can block must keep the conservative default.
+    fn is_memory_backed(&self) -> bool {
+        false
+    }
+
     /// Whether this storage requires explicit piece admission.
     ///
     /// Conventional storage does not require admission.
@@ -246,6 +252,10 @@ pub trait TorrentStorage: Send + Sync {
 }
 
 impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
+    fn is_memory_backed(&self) -> bool {
+        (**self).is_memory_backed()
+    }
+
     fn restored_pieces(&self) -> Vec<u32> {
         (**self).restored_pieces()
     }

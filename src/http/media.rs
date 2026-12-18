@@ -1,3 +1,5 @@
+mod buffers;
+
 use std::{collections::HashMap, io, sync::Arc};
 
 use axum::{
@@ -82,6 +84,7 @@ pub fn check_size(app: &App, file: &File) -> Result<()> {
 
 pub async fn play(
     State(app): State<App>,
+    Extension(access): Extension<Access>,
     Path((hash, id)): Path<(String, String)>,
     method: Method,
     headers: HeaderMap,
@@ -96,7 +99,7 @@ pub async fn play(
     let meta = active.metadata().await.map_err(ApiError::timeout)?;
     let id = file_id(&meta, Some(&id))?;
     let file = meta.file(id).ok_or_else(ApiError::missing)?;
-    serve(&app, active, file, &method, &headers).await
+    serve_file(&app, active, file, &method, &headers, Some(access)).await
 }
 
 pub async fn stream(
@@ -133,7 +136,9 @@ pub async fn stream(
     } else if save {
         action.record("save");
     }
-    if access.viewer() && (save || !(play || m3u || query.contains_key("stat") || query.contains_key("preload"))) {
+    if access.viewer()
+        && (save || !(play || m3u || query.contains_key("stat") || query.contains_key("preload")))
+    {
         access.require_library()?;
     }
     let active = if access.guest || access.viewer() || app.library.args.rdb {
@@ -199,7 +204,7 @@ pub async fn stream(
         let file = meta
             .file(file_id(&meta, id)?)
             .ok_or_else(ApiError::missing)?;
-        return serve(&app, active, file, &method, &headers).await;
+        return serve_file(&app, active, file, &method, &headers, Some(access)).await;
     }
     Ok(StatusCode::OK.into_response())
 }
@@ -208,23 +213,15 @@ pub fn etag(hash: &str, file: &File) -> String {
     format!("\"{:x}\"", Sha1::digest(format!("{hash}/{}", file.path)))
 }
 
-pub async fn serve(
-    app: &App,
-    active: Arc<Active>,
-    file: &File,
-    method: &Method,
-    headers: &HeaderMap,
-) -> Result<Response> {
-    serve_file(app, active, file, method, headers, true).await
-}
-
+// Internal probes have no viewer. Real playback always consumes a matching
+// preload, even when the account cannot change the shared history.
 pub(super) async fn serve_file(
     app: &App,
     active: Arc<Active>,
     file: &File,
     method: &Method,
     headers: &HeaderMap,
-    mark_viewed: bool,
+    playback: Option<Access>,
 ) -> Result<Response> {
     check_size(app, file)?;
     let timestamp = app
@@ -258,19 +255,20 @@ pub(super) async fn serve_file(
         return Ok(plan.respond(Body::empty()));
     }
     let live = app.library.start(&active).await.map_err(ApiError::busy)?;
-    active.prepare_reader(&live, mark_viewed.then_some(file.id));
+    active.prepare_reader(&live, playback.map(|_| file.id));
     let parts = std::mem::take(&mut plan.parts);
     let suffix = std::mem::take(&mut plan.suffix);
     let first = &parts[0].span;
+    let length = first.end - first.start;
     let mut reader = live
-        .reader(file, first.start, first.end - first.start)
+        .reader(file, first.start, length)
         .await
         .map_err(ApiError::busy)?;
     // Read before committing a 200/206 so a dead swarm gets a real error.
-    let mut initial = vec![0; BUFFER.min((first.end - first.start) as usize)];
+    let mut initial = vec![0; length.min(BUFFER as u64) as usize];
     let count = reader.read(&mut initial).await.map_err(ApiError::timeout)?;
     initial.truncate(count);
-    if mark_viewed && !app.library.args.rdb {
+    if playback.is_some_and(|access| !access.guest && !access.viewer()) && !app.library.args.rdb {
         let viewed = Viewed {
             hash: active.hash.clone(),
             file_index: file.id as i32,
@@ -279,6 +277,11 @@ pub(super) async fn serve_file(
         if let Err(error) = app.library.store.mark(viewed, true).await {
             tracing::warn!(%error, "could not mark file as viewed");
         }
+    }
+    // Players often probe a small header or index with a single Range.
+    // Release the reader as soon as the whole response fits in this buffer.
+    if parts.len() == 1 && count as u64 == length {
+        return Ok(plan.respond(Body::from(initial)));
     }
     let body = payload(
         live,
@@ -301,6 +304,7 @@ fn payload(
 ) -> impl Stream<Item = io::Result<Bytes>> {
     async_stream::try_stream! {
         let mut first = Some((first, initial));
+        let buffers = Arc::new(buffers::Pool::default());
         for part in parts {
             if !part.prefix.is_empty() {
                 yield part.prefix;
@@ -312,14 +316,8 @@ fn payload(
                 let span = part.span;
                 live.reader(&file, span.start, span.end - span.start).await.map_err(io::Error::other)?
             };
-            loop {
-                let mut buf = vec![0; BUFFER];
-                let n = reader.read(&mut buf).await?;
-                if n == 0 {
-                    break;
-                }
-                buf.truncate(n);
-                yield Bytes::from(buf);
+            while let Some(bytes) = buffers.read(&mut reader).await? {
+                yield bytes;
             }
             if !suffix.is_empty() {
                 yield Bytes::from_static(b"\r\n");

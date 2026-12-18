@@ -53,6 +53,7 @@ pub(super) struct Hls {
 
 struct Session {
     id: String,
+    access: super::security::Access,
     generation: uuid::Uuid,
     active: Arc<Active>,
     file: File,
@@ -218,9 +219,19 @@ impl Hls {
         Ok(info.clone())
     }
 
-    async fn open(&self, app: &App, hash: &str, query: &Options, viewer: bool) -> Result<Arc<Session>> {
+    async fn open(
+        &self,
+        app: &App,
+        hash: &str,
+        query: &Options,
+        access: super::security::Access,
+    ) -> Result<Arc<Session>> {
         let config = self.config.read().clone();
-        let mode = if viewer { settings::Source::Play } else { config.source };
+        let mode = if access.viewer() {
+            settings::Source::Play
+        } else {
+            config.source
+        };
         let (active, file) = source(app, hash, query, mode).await?;
         let info = self.analyze(app, &active, &file).await?;
         if query.audio >= info.audio_count().max(1) {
@@ -261,6 +272,7 @@ impl Hls {
         }
         let session = Arc::new(Session {
             id: id.clone(),
+            access,
             generation: uuid::Uuid::new_v4(),
             active,
             file,
@@ -353,7 +365,11 @@ pub async fn inspect(
     Query(query): Query<Options>,
 ) -> Result<Json<Value>> {
     let hls = service(&app)?;
-    let mode = if access.viewer() { settings::Source::Play } else { hls.config.read().source };
+    let mode = if access.viewer() {
+        settings::Source::Play
+    } else {
+        hls.config.read().source
+    };
     let (active, file) = source(&app, &hash, &query, mode).await?;
     let info = hls.analyze(&app, &active, &file).await?;
     Ok(Json(json!(info)))
@@ -385,12 +401,24 @@ pub async fn heartbeat(
 
 pub async fn remove(
     State(app): State<App>,
+    identity: Option<axum::Extension<super::security::sessions::Identity>>,
     Query(params): Query<media::Params>,
 ) -> Result<Json<Value>> {
     let id = params
         .get("hash")
         .or_else(|| params.get("id"))
         .ok_or_else(|| ApiError::bad("missing hash"))?;
+    if let Some(axum::Extension(identity)) = identity {
+        let released = app.security.finish_hls(&identity, id);
+        // A viewer can relinquish their own slot, but cannot stop a shared
+        // playback worker. The normal idle timeout reclaims unused workers.
+        if identity.role == super::security::Role::Viewer {
+            if !released {
+                return Err(ApiError::missing());
+            }
+            return Ok(Json(json!({"success": true})));
+        }
+    }
     close_session(&app, id).await?;
     Ok(Json(json!({"success": true})))
 }

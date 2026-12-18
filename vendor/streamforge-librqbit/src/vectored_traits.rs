@@ -1,3 +1,4 @@
+// Modified by CrabServer. See PATCH.md for short TCP control messages.
 use std::{future::poll_fn, io::IoSliceMut, pin::Pin, task::Poll};
 
 use tokio::io::AsyncRead;
@@ -52,6 +53,13 @@ impl AsyncReadVectored for tokio::net::tcp::OwnedReadHalf {
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::task::ready!(this.as_ref().poll_read_ready(cx)?);
                     continue;
+                }
+                // A peer using Nagle may wait for the ACK of a small control
+                // message before sending the metadata or the first block.
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                Ok(n @ 1..=1023) => {
+                    let _ = this.as_ref().set_quickack(true);
+                    return Poll::Ready(Ok(n));
                 }
                 res => return Poll::Ready(res),
             }

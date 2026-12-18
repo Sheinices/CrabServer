@@ -233,6 +233,10 @@ pub struct Args {
     #[arg(long, env = "CRAB_PUBLIC_URL")]
     pub public_url: Option<url::Url>,
 
+    /// Accept X-Real-IP only from this exact reverse proxy address. Requires authentication.
+    #[arg(long, env = "CRAB_TRUSTED_PROXY", requires = "httpauth")]
+    pub trusted_proxy: Option<IpAddr>,
+
     /// Additional web origins allowed to call the API. Repeatable, '*' allows any origin.
     #[arg(long, env = "CRAB_ORIGIN", value_delimiter = ',')]
     pub origin: Vec<String>,

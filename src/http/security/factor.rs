@@ -29,13 +29,24 @@ pub(super) fn qr_code(name: &str, secret: &str) -> Result<Vec<String>> {
     let uri = format!(
         "otpauth://totp/CrabServer:{name}?secret={secret}&issuer=CrabServer&digits=6&period=30"
     );
-    let code = qrcode::QrCode::new(uri.as_bytes()).context("cannot render authenticator QR code")?;
+    let code =
+        qrcode::QrCode::new(uri.as_bytes()).context("cannot render authenticator QR code")?;
     let width = code.width();
-    Ok(code.into_colors().chunks(width).map(|row| {
-        row.iter().map(|pixel| {
-            if *pixel == qrcode::Color::Dark { '1' } else { '0' }
-        }).collect()
-    }).collect())
+    Ok(code
+        .into_colors()
+        .chunks(width)
+        .map(|row| {
+            row.iter()
+                .map(|pixel| {
+                    if *pixel == qrcode::Color::Dark {
+                        '1'
+                    } else {
+                        '0'
+                    }
+                })
+                .collect()
+        })
+        .collect())
 }
 
 fn decimal(key: &hmac::Key, step: u64) -> String {
@@ -43,7 +54,7 @@ fn decimal(key: &hmac::Key, step: u64) -> String {
     let bytes = tag.as_ref();
     let offset = usize::from(bytes[19] & 15);
     let mut window = [0; 4];
-    window.copy_from_slice(&bytes[offset..offset+4]);
+    window.copy_from_slice(&bytes[offset..offset + 4]);
     let value = (u32::from_be_bytes(window) & 0x7fff_ffff) % 1_000_000;
     format!("{value:06}")
 }
@@ -51,8 +62,13 @@ fn decimal(key: &hmac::Key, step: u64) -> String {
 impl Factor {
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            BASE32_NOPAD.decode(self.secret.as_bytes()).is_ok_and(|bytes| bytes.len() == 20)
-                && self.recovery.iter().all(|v| hex::decode(v).is_ok_and(|d| d.len() == 32)),
+            BASE32_NOPAD
+                .decode(self.secret.as_bytes())
+                .is_ok_and(|bytes| bytes.len() == 20)
+                && self
+                    .recovery
+                    .iter()
+                    .all(|v| hex::decode(v).is_ok_and(|d| d.len() == 32)),
             "invalid second factor"
         );
         Ok(())
@@ -79,9 +95,11 @@ impl Factor {
     pub fn consume(&mut self, code: &str, now: u64) -> bool {
         if code.len() == 16 {
             let digest = digest_hex(&code.to_ascii_uppercase());
-            let Some(index) = self.recovery.iter().position(|stored| {
-                bool::from(stored.as_bytes().ct_eq(digest.as_bytes()))
-            }) else {
+            let Some(index) = self
+                .recovery
+                .iter()
+                .position(|stored| bool::from(stored.as_bytes().ct_eq(digest.as_bytes())))
+            else {
                 return false;
             };
             self.recovery.swap_remove(index);
@@ -96,7 +114,7 @@ impl Factor {
         let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &raw);
         let step = now / 30;
         let mut matched = None;
-        for check in step.saturating_sub(1)..=step+1 {
+        for check in step.saturating_sub(1)..=step + 1 {
             let expected = decimal(&key, check);
             if bool::from(expected.as_bytes().ct_eq(code.as_bytes())) && check > self.counter {
                 matched = Some(check);

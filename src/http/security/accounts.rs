@@ -3,15 +3,12 @@
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
-    io::Write,
+    io::{Read, Write},
     path::Path,
 };
 
 use anyhow::{Context, Result, ensure};
-use argon2::{
-    Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
-    password_hash::SaltString,
-};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -85,7 +82,10 @@ pub(super) fn random<const N: usize>() -> Result<[u8; N]> {
 }
 
 pub(crate) fn hash_password(password: &[u8]) -> Result<String> {
-    ensure!(!password.is_empty() && password.len() <= 4096, "invalid password length");
+    ensure!(
+        !password.is_empty() && password.len() <= 4096,
+        "invalid password length"
+    );
     let salt = SaltString::encode_b64(&random::<16>()?)
         .map_err(|_| anyhow::anyhow!("cannot generate password salt"))?;
     Argon2::default()
@@ -95,9 +95,8 @@ pub(crate) fn hash_password(password: &[u8]) -> Result<String> {
 }
 
 pub(super) fn verify(hash: &str, password: &[u8]) -> bool {
-    PasswordHash::new(hash).is_ok_and(|hash| {
-        Argon2::default().verify_password(password, &hash).is_ok()
-    })
+    PasswordHash::new(hash)
+        .is_ok_and(|hash| Argon2::default().verify_password(password, &hash).is_ok())
 }
 
 pub(super) fn valid_name(name: &str) -> bool {
@@ -155,9 +154,13 @@ enum Stored {
 }
 
 pub(super) fn load(path: &Path, read_only: bool) -> Result<Accounts> {
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
     let info = fs::symlink_metadata(path).context("--httpauth requires a readable accs.db")?;
-    ensure!(info.is_file() && info.len() <= 8 * 1024 * 1024, "invalid accs.db");
-    let data = Zeroizing::new(fs::read(path)?);
+    ensure!(info.is_file() && info.len() <= MAX_BYTES, "invalid accs.db");
+    let file = fs::File::open(path)?;
+    let mut data = Zeroizing::new(Vec::with_capacity(info.len() as usize));
+    (&file).take(MAX_BYTES + 1).read_to_end(&mut data)?;
+    ensure!(data.len() as u64 <= MAX_BYTES, "accs.db is too large");
     let records: BTreeMap<String, Stored> =
         serde_json::from_slice(&data).map_err(|_| anyhow::anyhow!("invalid accs.db"))?;
     let mut users = Accounts::new();
@@ -174,6 +177,16 @@ pub(super) fn load(path: &Path, read_only: bool) -> Result<Accounts> {
         users.insert(name, user);
     }
     validate(&users)?;
+    #[cfg(unix)]
+    if !read_only {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = file.metadata()?.permissions();
+        if permissions.mode() & 0o077 != 0 {
+            permissions.set_mode(permissions.mode() & 0o600);
+            file.set_permissions(permissions)?;
+        }
+    }
+    drop(file);
     if !read_only && upgrade {
         save(path, &users)?;
     }
@@ -186,7 +199,10 @@ pub(super) fn save(path: &Path, users: &Accounts) -> Result<()> {
     let mut pending = NamedTempFile::new_in(dir)?;
     serde_json::to_writer_pretty(pending.as_file_mut(), users)?;
     pending.write_all(b"\n")?;
-    ensure!(pending.as_file().metadata()?.len() <= 8 * 1024 * 1024, "accs.db is too large");
+    ensure!(
+        pending.as_file().metadata()?.len() <= 8 * 1024 * 1024,
+        "accs.db is too large"
+    );
     pending.as_file().sync_all()?;
     pending.persist(path)?;
     Ok(())

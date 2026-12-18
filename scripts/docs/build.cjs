@@ -14,6 +14,7 @@ const tool = name => require.resolve(name, { paths: [path.join(root, 'target/doc
 const groups = {
   'Начало работы': {
     guide: 'Обзор',
+    comparison: 'Сравнение с TorrServer',
     usage: 'Первый просмотр',
     troubleshooting: 'Решение проблем',
   },

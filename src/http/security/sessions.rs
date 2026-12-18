@@ -8,7 +8,10 @@ use std::{
 
 use anyhow::{Context, ensure};
 use axum::http::{HeaderMap, StatusCode, header};
-use base64::{Engine as _, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use parking_lot::Mutex;
 use ring::hmac;
 use serde::{Deserialize, Serialize};
@@ -16,7 +19,10 @@ use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use crate::{http::{ApiError, Result}, library::Library};
+use crate::{
+    http::{ApiError, Result},
+    library::Library,
+};
 
 use super::{
     accounts::{self, Account, Accounts, Role, random},
@@ -68,11 +74,13 @@ pub(super) struct Visit {
 }
 
 impl Visit {
-    fn expired(&self, now: u64) -> bool {
+    fn expired(&self, now: u64, streams: &Streams) -> bool {
         if self.identity.kind == Kind::Browser {
             now >= self.started + COOKIE_TTL
         } else {
-            now >= self.seen + CACHE_TTL
+            // A TV can read an entire film with a single GET. Keep the
+            // credential revocable until the last open response finishes.
+            now >= self.seen + CACHE_TTL && !streams.in_use(&self.identity.id)
         }
     }
 }
@@ -91,7 +99,8 @@ pub(super) struct State {
     pub users: Arc<Accounts>,
     pub live: HashMap<[u8; 32], Visit>,
     pub history: VecDeque<Event>,
-    dirty: bool,
+    revision: u64,
+    saved_revision: u64,
 }
 
 impl State {
@@ -105,7 +114,7 @@ impl State {
             success: user.is_some(),
         });
         self.history.truncate(HISTORY_SIZE);
-        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn invalidate(&mut self, mut filter: impl FnMut(&Identity) -> bool) {
@@ -119,12 +128,12 @@ impl State {
         });
     }
 
-    fn expire(&mut self, time: u64) {
+    fn expire(&mut self, time: u64, streams: &Streams) {
         self.live.retain(|_, visit| {
             if visit.pending.as_ref().is_some_and(|p| p.until <= time) {
                 visit.pending = None;
             }
-            if visit.expired(time) {
+            if visit.expired(time, streams) {
                 visit.identity.revoked.cancel();
                 return false;
             }
@@ -148,7 +157,10 @@ pub(in crate::http) struct Security {
 }
 
 pub(super) fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 pub(super) fn forbidden() -> ApiError {
@@ -160,7 +172,11 @@ pub(super) fn unauthorized() -> ApiError {
 }
 
 pub(in crate::http) fn cookie_name(secure: bool) -> &'static str {
-    if secure { "__Host-crab_session" } else { "crab_session" }
+    if secure {
+        "__Host-crab_session"
+    } else {
+        "crab_session"
+    }
 }
 
 fn keyed(key: &hmac::Key, parts: &[&[u8]]) -> [u8; 32] {
@@ -179,8 +195,19 @@ pub(super) fn secret_token() -> anyhow::Result<String> {
 }
 
 impl Security {
+    #[cfg(feature = "external-media")]
+    pub(in crate::http) fn finish_hls(&self, identity: &Identity, id: &str) -> bool {
+        self.streams.finish_hls(identity, id)
+    }
+
     pub(in crate::http) fn new(library: &Library) -> anyhow::Result<Self> {
         let args = &library.args;
+        if let Some(proxy) = args.trusted_proxy {
+            ensure!(
+                args.httpauth && !proxy.is_unspecified() && !proxy.is_multicast(),
+                "--trusted-proxy requires --httpauth and a specific proxy IP"
+            );
+        }
         if let Some(url) = &args.public_url {
             ensure!(
                 matches!(url.scheme(), "http" | "https")
@@ -198,9 +225,18 @@ impl Security {
         let users = if !args.httpauth {
             Accounts::new()
         } else if let Some(account) = &args.embedded_account {
-            ensure!(accounts::valid_name(&account.0) && !account.1.is_empty(), "invalid embedded account");
-            embedded = Some(keyed(&pepper, &[account.0.as_bytes(), account.1.as_bytes()]));
-            Accounts::from([(account.0.clone(), Account::new(String::new(), Role::Admin, 0))])
+            ensure!(
+                accounts::valid_name(&account.0) && !account.1.is_empty(),
+                "invalid embedded account"
+            );
+            embedded = Some(keyed(
+                &pepper,
+                &[account.0.as_bytes(), account.1.as_bytes()],
+            ));
+            Accounts::from([(
+                account.0.clone(),
+                Account::new(String::new(), Role::Admin, 0),
+            )])
         } else {
             accounts::load(&path, args.rdb)?
         };
@@ -216,7 +252,8 @@ impl Security {
                 users: Arc::new(users),
                 live: HashMap::new(),
                 history,
-                dirty: false,
+                revision: 0,
+                saved_revision: 0,
             }),
             edits: AsyncMutex::new(()),
             streams: Streams::default(),
@@ -233,23 +270,30 @@ impl Security {
 
     pub(in crate::http) async fn maintain(&self, library: &Library) {
         self.streams.expire();
-        let history = {
-            let mut state = self.state.lock();
-            state.expire(now());
-            if !self.writable || !state.dirty {
+        self.state.lock().expire(now(), &self.streams);
+        self.flush_history(library).await;
+    }
+
+    pub(in crate::http) async fn flush_history(&self, library: &Library) {
+        let (history, revision) = {
+            let state = self.state.lock();
+            if !self.writable || state.saved_revision == state.revision {
                 return;
             }
-            state.dirty = false;
-            state.history.clone()
+            (state.history.clone(), state.revision)
         };
-        if let Err(error) = library.store.save("login_history", &history).await {
-            self.state.lock().dirty = true;
-            tracing::warn!(%error, "could not save login history");
+        match library.store.save("login_history", &history).await {
+            Ok(()) => self.state.lock().saved_revision = revision,
+            Err(error) => tracing::warn!(%error, "could not save login history"),
         }
     }
 
     // All callers hold edits for the complete read/change/persist transaction.
-    pub(super) async fn commit(&self, users: Accounts, revoke: impl Fn(&Identity) -> bool) -> Result<()> {
+    pub(super) async fn commit(
+        &self,
+        users: Accounts,
+        revoke: impl Fn(&Identity) -> bool,
+    ) -> Result<()> {
         if !self.writable {
             return Err(forbidden());
         }
@@ -257,7 +301,9 @@ impl Security {
         let users = tokio::task::spawn_blocking(move || {
             accounts::save(&path, &users)?;
             Ok::<_, anyhow::Error>(users)
-        }).await.context("account storage task failed")??;
+        })
+        .await
+        .context("account storage task failed")??;
         let mut state = self.state.lock();
         state.users = Arc::new(users);
         state.invalidate(revoke);
@@ -267,24 +313,39 @@ impl Security {
     // Cap both simultaneous Argon2 allocations and requests waiting for one.
     // The blocking task owns the permits even if the client disconnects.
     pub(super) async fn password_work<T: Send + 'static>(
-        &self, job: impl FnOnce() -> T + Send + 'static,
+        &self,
+        job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T> {
-        let queued = self.queue.clone().try_acquire_owned()
+        let queued = self
+            .queue
+            .clone()
+            .try_acquire_owned()
             .map_err(|_| ApiError::busy("login queue full"))?;
-        let running = self.workers.clone().acquire_owned().await
+        let running = self
+            .workers
+            .clone()
+            .acquire_owned()
+            .await
             .map_err(|_| ApiError::busy("login unavailable"))?;
         Ok(tokio::task::spawn_blocking(move || {
             let _capacity = (queued, running);
             job()
-        }).await.context("password task failed")?)
+        })
+        .await
+        .context("password task failed")?)
     }
 
     pub(super) async fn check_password(
-        &self, users: &Accounts, name: &str, password: Zeroizing<String>,
+        &self,
+        users: &Accounts,
+        name: &str,
+        password: Zeroizing<String>,
     ) -> Result<bool> {
         use subtle::ConstantTimeEq;
         if let Some(tag) = self.embedded {
-            return Ok(bool::from(keyed(&self.pepper, &[name.as_bytes(), password.as_bytes()]).ct_eq(&tag)));
+            return Ok(bool::from(
+                keyed(&self.pepper, &[name.as_bytes(), password.as_bytes()]).ct_eq(&tag),
+            ));
         }
         // Verify a real hash on an unknown login as well.
         let account = users.get(name);
@@ -293,7 +354,9 @@ impl Security {
         };
         let hash = candidate.password_hash.clone();
         let enabled = account.is_some_and(|user| !user.disabled);
-        let valid = self.password_work(move || accounts::verify(&hash, password.as_bytes())).await?;
+        let valid = self
+            .password_work(move || accounts::verify(&hash, password.as_bytes()))
+            .await?;
         Ok(valid && enabled)
     }
 
@@ -301,7 +364,7 @@ impl Security {
         let mut state = self.state.lock();
         let visit = state.live.get_mut(key)?;
         let time = now();
-        if visit.expired(time) {
+        if visit.expired(time, &self.streams) {
             visit.identity.revoked.cancel();
             state.live.remove(key);
             return None;
@@ -312,8 +375,13 @@ impl Security {
     }
 
     fn start(
-        &self, key: [u8; 32], client: Client, name: &str, kind: Kind,
-        device_id: Option<&str>, users: &Arc<Accounts>,
+        &self,
+        key: [u8; 32],
+        client: Client,
+        name: &str,
+        kind: Kind,
+        device_id: Option<&str>,
+        users: &Arc<Accounts>,
     ) -> Result<Identity> {
         let mut state = self.state.lock();
         if !Arc::ptr_eq(&state.users, users) {
@@ -322,16 +390,23 @@ impl Security {
         if let Some(active) = state.live.get(&key) {
             return Ok(active.identity.clone());
         }
-        let user = users.get(name).filter(|u| !u.disabled).ok_or_else(unauthorized)?;
+        let user = users
+            .get(name)
+            .filter(|u| !u.disabled)
+            .ok_or_else(unauthorized)?;
         let role = if let Some(id) = device_id {
-            let device = user.devices.iter().find(|d| d.id == id).ok_or_else(unauthorized)?;
+            let device = user
+                .devices
+                .iter()
+                .find(|d| d.id == id)
+                .ok_or_else(unauthorized)?;
             user.device_role(device)
         } else {
             user.role
         };
         let time = now();
         if state.live.len() >= MAX_SESSIONS {
-            state.expire(time);
+            state.expire(time, &self.streams);
             if state.live.len() >= MAX_SESSIONS {
                 return Err(ApiError::busy("session limit reached"));
             }
@@ -346,13 +421,16 @@ impl Security {
             revoked: CancellationToken::new(),
         };
         state.record(client, kind, Some(name));
-        state.live.insert(key, Visit {
-            identity: identity.clone(),
-            client,
-            started: time,
-            seen: time,
-            pending: None,
-        });
+        state.live.insert(
+            key,
+            Visit {
+                identity: identity.clone(),
+                client,
+                started: time,
+                seen: time,
+                pending: None,
+            },
+        );
         Ok(identity)
     }
 
@@ -361,13 +439,18 @@ impl Security {
     }
 
     pub(super) async fn authenticate(
-        &self, headers: &HeaderMap, client: Client, secure: bool,
+        &self,
+        headers: &HeaderMap,
+        client: Client,
+        secure: bool,
     ) -> Result<Option<Identity>> {
         if !self.enabled {
             return Ok(None);
         }
         let Some(value) = headers.get(header::AUTHORIZATION) else {
-            let cookie = headers.get_all(header::COOKIE).iter()
+            let cookie = headers
+                .get_all(header::COOKIE)
+                .iter()
                 .filter_map(|v| v.to_str().ok())
                 .flat_map(|v| v.split(';'))
                 .filter_map(|v| v.trim().split_once('='))
@@ -380,12 +463,18 @@ impl Security {
         let Some((scheme, token)) = value.to_str().ok().and_then(|v| v.split_once(' ')) else {
             return Ok(None);
         };
-        if token.len()>8192 {
+        if token.len() > 8192 {
             return Ok(None);
         }
         let ip = client.ip.map(|ip| ip.to_string()).unwrap_or_default();
-        let agent = headers.get(header::USER_AGENT).map(|v| v.as_bytes()).unwrap_or_default();
-        let key = keyed(&self.pepper, &[b"header", value.as_bytes(), ip.as_bytes(), agent]);
+        let agent = headers
+            .get(header::USER_AGENT)
+            .map(|v| v.as_bytes())
+            .unwrap_or_default();
+        let key = keyed(
+            &self.pepper,
+            &[b"header", value.as_bytes(), ip.as_bytes(), agent],
+        );
         if let Some(identity) = self.cached(&key, client) {
             return Ok(Some(identity));
         }
@@ -398,7 +487,10 @@ impl Security {
             if STANDARD.decode_vec(token, &mut decoded).is_err() {
                 return Ok(None);
             }
-            let Some((name, password)) = std::str::from_utf8(&decoded).ok().and_then(|v| v.split_once(':')) else {
+            let Some((name, password)) = std::str::from_utf8(&decoded)
+                .ok()
+                .and_then(|v| v.split_once(':'))
+            else {
                 return Ok(None);
             };
             (Some(name), password)
@@ -412,15 +504,21 @@ impl Security {
                     continue;
                 }
                 if let Some(device) = user.devices.iter().find(|d| d.digest == digest) {
-                    return self.start(key, client, name, Kind::Device, Some(&device.id), &users).map(Some);
+                    return self
+                        .start(key, client, name, Kind::Device, Some(&device.id), &users)
+                        .map(Some);
                 }
             }
         }
         if let Some(name) = login
-            && self.check_password(&users, name, Zeroizing::new(secret.into())).await?
+            && self
+                .check_password(&users, name, Zeroizing::new(secret.into()))
+                .await?
             && users[name].totp.is_none()
         {
-            return self.start(key, client, name, Kind::Basic, None, &users).map(Some);
+            return self
+                .start(key, client, name, Kind::Basic, None, &users)
+                .map(Some);
         }
         Ok(None)
     }
@@ -438,7 +536,10 @@ struct Login {
 fn session_header(app: &crate::http::App, secret: &str, age: u64) -> String {
     let secure = super::secure_cookie(app);
     let flag = if secure { "; Secure" } else { "" };
-    format!("{}={secret}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{flag}", cookie_name(secure))
+    format!(
+        "{}={secret}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{flag}",
+        cookie_name(secure)
+    )
 }
 
 pub(in crate::http) async fn login(
@@ -452,10 +553,15 @@ pub(in crate::http) async fn login(
     if !security.enabled {
         return Err(forbidden());
     }
-    let login: Login = serde_json::from_slice(&body).map_err(|_| ApiError::bad("invalid request"))?;
+    let login: Login =
+        serde_json::from_slice(&body).map_err(|_| ApiError::bad("invalid request"))?;
     let password = Zeroizing::new(login.password);
     let users = security.state.lock().users.clone();
-    if password.len() > 4096 || !security.check_password(&users, &login.name, password).await? {
+    if password.len() > 4096
+        || !security
+            .check_password(&users, &login.name, password)
+            .await?
+    {
         return Err(unauthorized());
     }
     let _edit = security.edits.lock().await;
@@ -467,7 +573,10 @@ pub(in crate::http) async fn login(
             return Ok(Json(serde_json::json!({"second_factor": true})).into_response());
         }
         let mut next = (*users).clone();
-        let factor = next.get_mut(&login.name).and_then(|u| u.totp.as_mut()).ok_or_else(unauthorized)?;
+        let factor = next
+            .get_mut(&login.name)
+            .and_then(|u| u.totp.as_mut())
+            .ok_or_else(unauthorized)?;
         if !factor.consume(login.code.trim(), now()) {
             return Err(unauthorized());
         }
@@ -478,16 +587,112 @@ pub(in crate::http) async fn login(
     let current = security.state.lock().users.clone();
     let identity = security.start(key, client, &login.name, Kind::Browser, None, &current)?;
     Ok((
-        [(header::SET_COOKIE, session_header(&app, &secret, COOKIE_TTL))],
+        [(
+            header::SET_COOKIE,
+            session_header(&app, &secret, COOKIE_TTL),
+        )],
         Json(serde_json::json!({"role": identity.role})),
-    ).into_response())
+    )
+        .into_response())
 }
 
 pub(in crate::http) async fn logout(
     axum::extract::State(app): axum::extract::State<crate::http::App>,
     axum::Extension(identity): axum::Extension<Identity>,
 ) -> impl axum::response::IntoResponse {
-    app.security.state.lock().invalidate(|item| item.id == identity.id);
-    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, session_header(&app, "", 0))])
+    app.security
+        .state
+        .lock()
+        .invalidate(|item| item.id == identity.id);
+    (
+        StatusCode::NO_CONTENT,
+        [(header::SET_COOKIE, session_header(&app, "", 0))],
+    )
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+
+    fn visit(kind: Kind) -> Visit {
+        Visit {
+            identity: Identity {
+                id: "current".into(),
+                name: "viewer".into(),
+                role: Role::Viewer,
+                device: None,
+                kind,
+                max_streams: 1,
+                revoked: CancellationToken::new(),
+            },
+            client: Client {
+                ip: None,
+                agent: "Player",
+            },
+            started: 0,
+            seen: 0,
+            pending: None,
+        }
+    }
+
+    #[test]
+    fn a_long_response_keeps_player_credentials_revocable_until_drop() {
+        for kind in [Kind::Device, Kind::Basic, Kind::Browser] {
+            let visit = visit(kind);
+            let streams = Streams::default();
+            let request = Request::get("/play/movie/1").body(Body::empty()).unwrap();
+            let lease = streams.reserve(&visit.identity, &request).unwrap().unwrap();
+            assert_eq!(visit.expired(COOKIE_TTL, &streams), kind == Kind::Browser);
+            drop(lease);
+            assert!(visit.expired(COOKIE_TTL, &streams));
+        }
+    }
+
+    #[tokio::test]
+    async fn revocation_cancels_the_wait_for_the_first_piece() {
+        let visit = visit(Kind::Device);
+        let streams = Streams::default();
+        let request = Request::get("/play/movie/1").body(Body::empty()).unwrap();
+        let lease = streams.reserve(&visit.identity, &request).unwrap().unwrap();
+        let response = lease.serve(std::future::pending());
+        tokio::pin!(response);
+        assert!(futures_util::poll!(&mut response).is_pending());
+        visit.identity.revoked.cancel();
+        assert_eq!(response.await.status(), StatusCode::UNAUTHORIZED);
+        assert!(!streams.in_use(&visit.identity.id));
+    }
+
+    #[cfg(feature = "external-media")]
+    #[tokio::test]
+    async fn stopping_hls_releases_only_the_callers_slot_after_the_last_segment() {
+        let visit = visit(Kind::Device);
+        let identity = &visit.identity;
+        let mut other = identity.clone();
+        other.id = "another".into();
+        let streams = Streams::default();
+        let hash = "a".repeat(40);
+        let id = format!("{hash}.TV");
+        let get = |path: &str| Request::get(path).body(Body::empty()).unwrap();
+        let master = get(&format!("/gst/{}/master.m3u8?sid=TV", hash.to_uppercase()));
+        let segment = get(&format!("/gst/{id}/seg/1.ts"));
+        let heartbeat = get(&format!("/gst/{id}/heartbeat"));
+        let next = get("/play/another/1");
+        let ok = || std::future::ready(axum::response::Response::new(Body::empty()));
+
+        let lease = streams.reserve(identity, &master).unwrap().unwrap();
+        drop(lease.serve(ok()).await);
+        assert_eq!(streams.count(&identity.name), 1);
+        assert!(streams.reserve(identity, &heartbeat).unwrap().is_none());
+        assert!(streams.reserve(identity, &next).is_err());
+        assert!(!streams.finish_hls(&other, &id));
+
+        let lease = streams.reserve(identity, &segment).unwrap().unwrap();
+        let data = lease.serve(ok()).await;
+        assert!(streams.finish_hls(identity, &id));
+        assert!(streams.reserve(identity, &next).is_err());
+        drop(data);
+        assert_eq!(streams.count(&identity.name), 0);
+        assert!(streams.reserve(identity, &next).unwrap().is_some());
+    }
+}

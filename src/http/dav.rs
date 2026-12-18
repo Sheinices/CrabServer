@@ -133,6 +133,7 @@ fn multistatus(path: &[String], node: Node, children: Vec<Node>) -> Response {
 
 pub async fn handle(
     State(app): State<App>,
+    axum::Extension(access): axum::Extension<super::security::Access>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -188,5 +189,5 @@ pub async fn handle(
         .acquire(&hash)
         .await
         .map_err(|_| ApiError::missing())?;
-    media::serve(&app, active, &file, &method, &headers).await
+    media::serve_file(&app, active, &file, &method, &headers, Some(access)).await
 }

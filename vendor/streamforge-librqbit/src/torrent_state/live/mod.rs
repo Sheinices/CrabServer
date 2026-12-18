@@ -483,7 +483,7 @@ impl TorrentStateLive {
             addr: checked_peer.addr,
             incoming: true,
             on_bitfield_notify: Default::default(),
-            flow_control: Mutex::new(PeerFlowControl::new(self.max_request_window())),
+            flow_control: Mutex::new(PeerFlowControl::new(&self)),
             state: self.clone(),
             tx,
             counters,
@@ -547,7 +547,7 @@ impl TorrentStateLive {
             addr,
             incoming: false,
             on_bitfield_notify: Default::default(),
-            flow_control: Mutex::new(PeerFlowControl::new(state.max_request_window())),
+            flow_control: Mutex::new(PeerFlowControl::new(&state)),
             state: state.clone(),
             tx,
             counters,
@@ -1165,18 +1165,43 @@ impl TorrentStateLive {
 }
 
 const DEFAULT_PEER_REQUEST_WINDOW: usize = 128;
+const INITIAL_STREAM_WINDOW: usize = 48;
+const WINDOW_SAMPLE: u32 = 32;
 
 struct PeerFlowControl {
     i_am_choked: bool,
     request_window: usize,
+    stream_window: usize,
+    last_sample: Instant,
 }
 
 impl PeerFlowControl {
-    fn new(max_request_window: usize) -> Self {
+    fn new(state: &TorrentStateLive) -> Self {
+        let request_window = state.max_request_window();
         Self {
             i_am_choked: true,
-            request_window: max_request_window,
+            request_window,
+            stream_window: if state.is_progressive_mode() {
+                INITIAL_STREAM_WINDOW
+            } else {
+                request_window
+            },
+            last_sample: Instant::now(),
         }
+    }
+
+    // Aim for about 100 ms of queued data on fast links. Keep slow peers
+    // close to the playback position, and always honor the peer's reqq.
+    fn observe_blocks(&mut self) {
+        let now = Instant::now();
+        let micros = now.duration_since(self.last_sample).as_micros().max(1);
+        self.last_sample = now;
+        let blocks = u128::from(WINDOW_SAMPLE) * 100_000 / micros;
+        self.stream_window = INITIAL_STREAM_WINDOW.max(blocks as usize);
+    }
+
+    fn window(&self) -> usize {
+        self.stream_window.min(self.request_window)
     }
 }
 
@@ -2019,7 +2044,7 @@ impl PeerHandler {
         self.counters
             .fetched_bytes
             .fetch_add(piece.len() as u64, Ordering::Relaxed);
-        self.counters.fetched_chunks.fetch_add(1, Ordering::Relaxed);
+        let previous = self.counters.fetched_chunks.fetch_add(1, Ordering::Relaxed);
 
         let should_process = self
             .state
@@ -2043,6 +2068,12 @@ impl PeerHandler {
         if !should_process {
             return Ok(());
         }
+        if self.state.is_progressive_mode()
+            && previous.wrapping_add(1).is_multiple_of(WINDOW_SAMPLE)
+        {
+            self.lock_flow_control("sample stream rate")
+                .observe_blocks();
+        }
 
         // This one is used to calculate download speed.
         self.state
@@ -2055,7 +2086,7 @@ impl PeerHandler {
             .fetched_bytes
             .fetch_add(piece.len() as u64, Ordering::Relaxed);
 
-        fn write_to_disk(
+        fn process_chunk(
             state: &TorrentStateLive,
             addr: PeerHandle,
             counters: &AtomicPeerCounters,
@@ -2171,11 +2202,17 @@ impl PeerHandler {
                 None => return Ok(()),
             };
 
-            let verified = match state
-                .file_ops()
-                .check_piece(chunk_info.piece_index)
-                .with_context(|| format!("error checking piece={index}"))
+            // Large pieces can keep a runtime worker busy even in a RAM cache.
+            // Offload their hash once, without yielding for every 16 KiB copy.
+            let check = || state.file_ops().check_piece(chunk_info.piece_index);
+            let result = if state.files.is_memory_backed()
+                && state.lengths.piece_length(chunk_info.piece_index) > 4 * 1024 * 1024
             {
+                state.shared.spawner.block_in_place(check)
+            } else {
+                check()
+            };
+            let verified = match result.with_context(|| format!("error checking piece={index}")) {
                 Ok(verified) => verified,
                 Err(error) => {
                     let mut guard = state.lock_write("progressive_hash_io_failure");
@@ -2329,14 +2366,17 @@ impl PeerHandler {
             Ok(())
         }
 
-        self.state
-            .shared
-            .spawner
-            .block_in_place_with_semaphore(|| {
-                write_to_disk(&self.state, self.addr, &self.counters, &piece, &chunk_info)
-            })
-            .await
-            .with_context(|| format!("error processing received chunk {chunk_info:?}"))?;
+        let write = || process_chunk(&self.state, self.addr, &self.counters, &piece, &chunk_info);
+        if self.state.files.is_memory_backed() {
+            write()
+        } else {
+            self.state
+                .shared
+                .spawner
+                .block_in_place_with_semaphore(write)
+                .await
+        }
+        .with_context(|| format!("error processing received chunk {chunk_info:?}"))?;
 
         Ok(())
     }
@@ -2403,7 +2443,7 @@ impl PeerHandler {
     fn can_send_request(&self) -> bool {
         let (i_am_choked, request_window) = {
             let flow = self.lock_flow_control("can_send_request");
-            (flow.i_am_choked, flow.request_window)
+            (flow.i_am_choked, flow.window())
         };
 
         if i_am_choked {

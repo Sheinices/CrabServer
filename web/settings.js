@@ -64,9 +64,13 @@ function selectedPanel(tab) {
   return $(tab.getAttribute('aria-controls'))
 }
 
-function selectSettingsTab(key, changeHash = false) {
+async function selectSettingsTab(key, changeHash = false) {
   const requested = settingsTabs.find(tab => !tab.hidden && tab.dataset.tab === key)
   const active = requested && !requested.disabled ? requested : $('tab-general')
+  if (active !== currentTab && securityPanel.pending && !await securityPanel.canLeave()) {
+    history.replaceState(null, '', '#settings/security')
+    return
+  }
   for (const tab of settingsTabs) {
     const selected = tab === active
     tab.setAttribute('aria-selected', String(selected))
@@ -89,7 +93,7 @@ function selectSettingsTab(key, changeHash = false) {
 
 for (const tab of settingsTabs) {
   tab.onclick = () => selectSettingsTab(tab.dataset.tab, true)
-  tab.onkeydown = event => {
+  tab.onkeydown = async event => {
     const visible = settingsTabs.filter(button => !button.hidden && !button.disabled)
     const index = visible.indexOf(tab)
     const n = visible.length
@@ -100,8 +104,8 @@ for (const tab of settingsTabs) {
     else if (event.key === 'End') next = n - 1
     else return
     event.preventDefault()
-    selectSettingsTab(visible[next].dataset.tab, true)
-    visible[next].focus({ preventScroll: true })
+    await selectSettingsTab(visible[next].dataset.tab, true)
+    currentTab.focus({ preventScroll: true })
   }
 }
 
@@ -116,7 +120,7 @@ async function confirmNavigation() {
     const target = location.hash
     history.replaceState(null, '', name === 'general' ? '#settings' : '#settings/' + name)
     leaving = true
-    const discard = await ask({
+    const discard = securityPanel.holdingSecret ? await securityPanel.canLeave() : await ask({
       heading: tr('Выйти без сохранения?'),
       body: tr('В настройках остались изменения. При выходе они будут потеряны.'),
       okLabel: tr('Выйти'),

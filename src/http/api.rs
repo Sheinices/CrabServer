@@ -245,10 +245,15 @@ pub async fn settings(
 ) -> Result<Response> {
     let req: Request = decode(&body)?;
     action.record(&req.action);
-    if matches!(access.role, Some(super::security::Role::User | super::security::Role::Viewer))
-        && !matches!(req.action.as_str(), "get" | "defaults")
+    if matches!(
+        access.role,
+        Some(super::security::Role::User | super::security::Role::Viewer)
+    ) && !matches!(req.action.as_str(), "get" | "defaults")
     {
-        return Err(ApiError(StatusCode::FORBIDDEN, "administrator required".into()));
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "administrator required".into(),
+        ));
     }
     let mut patch = match req.action.as_str() {
         "get" | "defaults" => {

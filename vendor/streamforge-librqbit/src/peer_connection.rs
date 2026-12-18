@@ -358,9 +358,13 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             trace!("sent unchoke");
 
             let mut broadcast_closed = false;
+            let mut pending = None;
 
             loop {
                 let req = loop {
+                    if let Some(req) = pending.take() {
+                        break req;
+                    }
                     break tokio::select! {
                         r = have_broadcast.recv(), if !broadcast_closed => match r {
                             Ok(id) => {
@@ -387,7 +391,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                     };
                 };
 
-                tokio::task::yield_now().await;
+                tokio::task::consume_budget().await;
 
                 let mut uploaded_add = None;
 
@@ -401,6 +405,24 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 };
 
                 let len = match req {
+                    WriterRequest::Message(msg @ Message::Request(_)) => {
+                        // Coalesce only requests already available. Never wait
+                        // for another block, or pass a queued cancel or choke.
+                        let mut len = msg.serialize(&mut *write_buf, ext_msg_ids)?;
+                        for _ in 1..64 {
+                            match outgoing_chan.try_recv() {
+                                Ok(WriterRequest::Message(next @ Message::Request(_))) => {
+                                    len += next.serialize(&mut write_buf[len..], ext_msg_ids)?;
+                                }
+                                Ok(other) => {
+                                    pending = Some(other);
+                                    break;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        len
+                    }
                     WriterRequest::Message(msg) => msg.serialize(&mut *write_buf, ext_msg_ids)?,
                     WriterRequest::UtMetadata(utm) => {
                         Message::Extended(ExtendedMessage::UtMetadata(utm.as_borrowed()))
@@ -489,7 +511,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 let message = read_buf.read_message(&mut read, rwtimeout).await?;
                 trace!("received: {:?}", &message);
 
-                tokio::task::yield_now().await;
+                tokio::task::consume_budget().await;
 
                 if let Message::Extended(ExtendedMessage::Handshake(h)) = &message {
                     *extended_handshake_ref.write() = Some(h.peer_extended_messages());

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::{App, body, routes};
-use crate::http::security::{sessions::cookie_name, secure_cookie};
+use crate::http::security::{secure_cookie, sessions::cookie_name};
 
 pub(super) fn document(app: &App) -> Value {
     let args = &app.library.args;
@@ -56,7 +56,8 @@ pub(super) fn document(app: &App) -> Value {
         spec["security"] = json!([{"basicAuth": []}, {"deviceKey": []}, {"panelSession": []}]);
         spec["paths"]["/auth/login"]["post"]["security"] = json!([]);
         for verb in ["get", "post"] {
-            spec["paths"]["/security"][verb]["security"] = json!([{"basicAuth": []}, {"panelSession": []}]);
+            spec["paths"]["/security"][verb]["security"] =
+                json!([{"basicAuth": []}, {"panelSession": []}]);
         }
         spec["paths"]["/echo"]["get"]["security"] = json!([]);
         if args.public_media {
@@ -66,7 +67,8 @@ pub(super) fn document(app: &App) -> Value {
                 "/subs/{hash}/{id}",
                 "/playlist",
             ] {
-                spec["paths"][path]["get"]["security"] = json!([{}, {"basicAuth": []}, {"deviceKey": []}, {"panelSession": []}]);
+                spec["paths"][path]["get"]["security"] =
+                    json!([{}, {"basicAuth": []}, {"deviceKey": []}, {"panelSession": []}]);
             }
         }
         if args.searchwa {
@@ -293,6 +295,28 @@ fn responses(method: &str, path: &str) -> Value {
     }
     if path == "/msx/imdb/{id}" {
         entries["307"] = json!({"description": "Ссылка на изображение постера"});
+    }
+    if path == "/auth/login" {
+        success["description"] = json!("Сеанс создан или требуется второй фактор");
+        success["content"]["application/json"]["schema"] = json!({
+            "oneOf": [
+                {
+                    "type": "object",
+                    "required": ["role"],
+                    "properties": {
+                        "role": {"type": "string", "enum": ["admin", "user", "viewer"]}
+                    }
+                },
+                {
+                    "type": "object",
+                    "description": "Повторите запрос с именем, паролем и кодом подтверждения",
+                    "required": ["second_factor"],
+                    "properties": {
+                        "second_factor": {"type": "boolean", "enum": [true]}
+                    }
+                }
+            ]
+        });
     }
     if path == "/echo" {
         success["headers"] = json!({"X-CrabServer-Version": {"schema": {"type": "string"}}});

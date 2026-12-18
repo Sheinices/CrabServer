@@ -147,7 +147,7 @@ impl Worker {
         file: &File,
     ) -> super::Result<Info> {
         let container = container(file).map_err(ApiError::bad)?;
-        let bridge = probe::Input::open(app, active.clone(), file, false).await?;
+        let bridge = probe::Input::open(app, active.clone(), file, None).await?;
         let bytes = self
             .execute(
                 Request {

@@ -288,6 +288,8 @@ impl StreamConnector {
                 return Ok(None);
             }
             let conn = self.tcp_connect(addr).await?;
+            // Handshakes and block requests are short, latency-sensitive writes.
+            let _ = conn.set_nodelay(true);
             debug!(?addr, "connected over TCP");
             Ok::<_, librqbit_dualstack_sockets::Error>(Some(conn))
         };

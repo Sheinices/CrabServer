@@ -53,7 +53,7 @@ function stopPlayer() {
   video.replaceChildren()
   video.load()
   $('player').hidden = true
-  if (old.id && server.role !== 'viewer') {
+  if (old.id) {
     // The full ID includes a random suffix unique to this player instance.
     fetch('/gst/remove?hash=' + old.id, { cache: 'no-store', keepalive: true }).catch(() => {})
   }

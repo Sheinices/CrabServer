@@ -1,3 +1,4 @@
+// Modified by CrabServer. See PATCH.md for peer TCP latency.
 use std::{
     net::{Ipv6Addr, SocketAddr},
     sync::Arc,
@@ -190,6 +191,7 @@ impl Accept for TcpListener {
         ),
     )> {
         let (stream, addr) = self.accept().await.context("error accepting TCP")?;
+        let _ = stream.set_nodelay(true);
         let (read, write) = stream.into_split();
         Ok((addr, (read, write)))
     }

@@ -103,7 +103,9 @@ impl Engine {
                 proxy_url: self.args.proxyurl.clone(),
                 enable_tcp: !settings.disable_tcp,
                 peer_opts: Some(PeerConnectionOptions {
-                    max_request_window: Some(48),
+                    // The engine starts at 48 blocks and grows the queue
+                    // only for peers that deliver them fast enough.
+                    max_request_window: Some(256),
                     connect_timeout: Some(Duration::from_secs(8)),
                     read_write_timeout: Some(Duration::from_secs(30)),
                     ..Default::default()

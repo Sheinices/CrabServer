@@ -20,13 +20,31 @@ const PIECE: usize = 64 * 1024;
 const BLOCK: usize = 16 * 1024;
 
 async fn connect(listener: &TcpListener, id: u8, pieces: u8) -> Result<TcpStream> {
+    connect_with_window(listener, id, pieces, None).await
+}
+
+async fn connect_with_window(
+    listener: &TcpListener,
+    id: u8,
+    pieces: u8,
+    window: Option<usize>,
+) -> Result<TcpStream> {
     let (mut stream, _) = listener.accept().await?;
     let mut handshake = [0; 68];
     stream.read_exact(&mut handshake).await?;
     assert_eq!(&handshake[1..20], b"BitTorrent protocol");
     handshake[20..28].fill(0);
+    if window.is_some() {
+        handshake[25] = 0x10;
+    }
     handshake[48..].fill(id);
     stream.write_all(&handshake).await?;
+    if let Some(window) = window {
+        let hello = format!("d4:reqqi{window}ee");
+        stream.write_u32((hello.len() + 2) as u32).await?;
+        stream.write_all(&[20, 0]).await?;
+        stream.write_all(hello.as_bytes()).await?;
+    }
     // Bitfield followed by Unchoke.
     stream
         .write_all(&[0, 0, 0, 2, 5, pieces, 0, 0, 0, 1, 1])
@@ -51,14 +69,18 @@ async fn block_message(stream: &mut TcpStream, kind: u8) -> Result<(usize, usize
     }
 }
 
-async fn send_block(stream: &mut TcpStream, index: usize, offset: usize) -> Result<()> {
+fn piece_message(index: usize, offset: usize) -> Vec<u8> {
     let mut message = Vec::with_capacity(BLOCK + 13);
     message.extend_from_slice(&((BLOCK + 9) as u32).to_be_bytes());
     message.push(7);
     message.extend_from_slice(&(index as u32).to_be_bytes());
     message.extend_from_slice(&(offset as u32).to_be_bytes());
     message.extend_from_slice(&data(index * PIECE + offset, BLOCK));
-    stream.write_all(&message).await?;
+    message
+}
+
+async fn send_block(stream: &mut TcpStream, index: usize, offset: usize) -> Result<()> {
+    stream.write_all(&piece_message(index, offset)).await?;
     Ok(())
 }
 
@@ -81,6 +103,127 @@ async fn receive(stream: &mut TcpStream, kind: u8) -> Result<Vec<u8>> {
             return Ok(bytes);
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn batched_requests_preserve_order_and_the_negotiated_window() -> Result<()> {
+    let size = 2 * MIB as usize;
+    let seed = Seeder::with_piece_length(vec![("clip.mp4", data(0, size))], size as u32).await?;
+    let meta = Metadata::parse(seed.torrent.clone())?;
+    seed.session.stop().await;
+
+    for (advertised, expected) in [(None, 48), (Some(3), 3)] {
+        let dir = tempfile::tempdir()?;
+        let peer = TcpListener::bind("127.0.0.1:0").await?;
+        let args = Args::parse_from([
+            "test",
+            "--offline",
+            "--path",
+            dir.path().to_str().unwrap(),
+            "--peer",
+            &peer.local_addr()?.to_string(),
+        ]);
+        let engine = Engine::new(Arc::new(args));
+        let record = Record::new(meta.hash.clone());
+        let live = engine
+            .start(
+                &meta,
+                &record,
+                &Settings::default(),
+                CancellationToken::new(),
+            )
+            .await?;
+        let reader = live.reader(meta.file(1).unwrap(), 0, size as u64).await?;
+        timeout(Duration::from_secs(5), async {
+            let mut source = connect_with_window(&peer, 41, 0x80, advertised).await?;
+            for index in 0..expected {
+                assert_eq!(block_message(&mut source, 6).await?, (0, index * BLOCK));
+            }
+            // A peer that has sent no data must not receive another request.
+            assert!(
+                timeout(Duration::from_millis(100), block_message(&mut source, 6))
+                    .await
+                    .is_err()
+            );
+            send_block(&mut source, 0, 0).await?;
+            assert_eq!(block_message(&mut source, 6).await?, (0, expected * BLOCK));
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+        drop(reader);
+        live.close().await;
+        engine.stop().await;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn corrupt_piece_is_discarded_before_reading_from_another_peer() -> Result<()> {
+    let seed = Seeder::new(2 * PIECE).await?;
+    let meta = Metadata::parse(seed.torrent.clone())?;
+    seed.session.stop().await;
+    let dir = tempfile::tempdir()?;
+    let bad = TcpListener::bind("127.0.0.1:0").await?;
+    let good = TcpListener::bind("127.0.0.1:0").await?;
+    let args = Args::parse_from([
+        "test",
+        "--offline",
+        "--path",
+        dir.path().to_str().unwrap(),
+        "--peer",
+        &bad.local_addr()?.to_string(),
+        "--peer",
+        &good.local_addr()?.to_string(),
+    ]);
+    let engine = Engine::new(Arc::new(args));
+    let settings = Settings {
+        cache_size: PIECE as u64,
+        responsive_mode: false,
+        ..Default::default()
+    };
+    let record = Record::new(meta.hash.clone());
+    let live = engine
+        .start(&meta, &record, &settings, CancellationToken::new())
+        .await?;
+    let mut reader = live.reader(meta.file(1).unwrap(), 0, PIECE as u64).await?;
+    timeout(Duration::from_secs(6), async {
+        let mut source = connect(&bad, 45, 0x80).await?;
+        for offset in (0..PIECE).step_by(BLOCK) {
+            assert_eq!(block_message(&mut source, 6).await?, (0, offset));
+            let mut message = piece_message(0, offset);
+            if offset == BLOCK {
+                message[13] ^= 1;
+            }
+            source.write_all(&message).await?;
+        }
+        // The failed digest must disconnect the peer and free the only slot.
+        source.read_to_end(&mut Vec::new()).await?;
+        assert_eq!(live.cache.verified_in(0, PIECE as u64), 0);
+        let mut buf = vec![0; PIECE];
+        assert!(
+            timeout(Duration::from_millis(80), reader.read(&mut buf))
+                .await
+                .is_err()
+        );
+
+        let mut replacement = connect(&good, 46, 0x80).await?;
+        for offset in (0..PIECE).step_by(BLOCK) {
+            assert_eq!(block_message(&mut replacement, 6).await?, (0, offset));
+            send_block(&mut replacement, 0, offset).await?;
+        }
+        let mut count = 0;
+        while count < PIECE {
+            count += reader.read(&mut buf[count..]).await?;
+        }
+        assert_eq!(buf, data(0, PIECE));
+        assert_eq!(live.cache.verified_in(0, PIECE as u64), PIECE as u64);
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    drop(reader);
+    live.close().await;
+    engine.stop().await;
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

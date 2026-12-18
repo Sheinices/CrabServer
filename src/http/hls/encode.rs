@@ -109,7 +109,13 @@ pub(super) async fn part(app: &App, session: &Session, number: u32) -> Result<Pa
             return worker.part(app, &hls.workers, session, number).await;
         }
         let _slot = hls.workers.acquire().await.map_err(ApiError::busy)?;
-        let bridge = probe::Input::open(app, session.active.clone(), &session.file, true).await?;
+        let bridge = probe::Input::open(
+            app,
+            session.active.clone(),
+            &session.file,
+            Some(session.access),
+        )
+        .await?;
         let temp = NamedTempFile::new().map_err(ApiError::busy)?;
         let status = video_command(&bridge.url, session, number)
             .stdout(Stdio::from(temp.reopen().map_err(ApiError::busy)?))
@@ -145,7 +151,7 @@ pub(super) async fn captions(
             .acquire()
             .await
             .map_err(ApiError::busy)?;
-        let bridge = probe::Input::open(app, session.active.clone(), &session.file, false).await?;
+        let bridge = probe::Input::open(app, session.active.clone(), &session.file, None).await?;
         if let Some(worker) = &service(app)?.native {
             return worker
                 .captions(&bridge.url, session, index, start, seconds)

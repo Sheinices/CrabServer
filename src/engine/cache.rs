@@ -104,6 +104,7 @@ pub struct Cache {
     pub capacity: u64,
     pub piece_length: u64,
     pub total: u64,
+    in_memory: bool,
     slots: Mutex<Slots>,
     pub changed: Notify,
 }
@@ -136,6 +137,7 @@ impl Cache {
             capacity,
             piece_length,
             total,
+            in_memory: matches!(backing, Backing::Memory(_)),
             slots: Mutex::new(Slots {
                 backing: Some(backing),
                 budget,
@@ -411,6 +413,10 @@ impl Storage {
 }
 
 impl TorrentStorage for Storage {
+    fn is_memory_backed(&self) -> bool {
+        self.cache.in_memory
+    }
+
     fn restored_pieces(&self) -> Vec<u32> {
         self.cache
             .slots

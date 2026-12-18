@@ -1,12 +1,7 @@
 //! Same-origin administrator operations. Secrets are sent once, on enrollment.
 //! Never serialize the persistence types into an API response.
 
-use axum::{
-    Extension, Json,
-    body::Bytes,
-    extract::State,
-    http::StatusCode,
-};
+use axum::{Extension, Json, body::Bytes, extract::State, http::StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -29,39 +24,46 @@ pub(in crate::http) async fn status(
     }
     let current = identity.as_ref().map(|Extension(i)| i.id.as_str());
     let state = security.state.lock();
-    let accounts: Vec<_> = state.users.iter().map(|(name, user)| {
-        let devices: Vec<_> = user.devices.iter().map(|d| {
+    let accounts: Vec<_> = state
+        .users
+        .iter()
+        .map(|(name, user)| {
+            let devices: Vec<_> = user.devices.iter().map(|d| {
             json!({
                 "id": d.id, "name": d.name, "created": d.created, "role": user.device_role(d),
             })
         }).collect();
-        json!({
-            "name": name,
-            "role": user.role,
-            "disabled": user.disabled,
-            "max_streams": user.max_streams,
-            "streams": security.streams.count(name),
-            "devices": devices,
-            "totp": user.totp.is_some(),
+            json!({
+                "name": name,
+                "role": user.role,
+                "disabled": user.disabled,
+                "max_streams": user.max_streams,
+                "streams": security.streams.count(name),
+                "devices": devices,
+                "totp": user.totp.is_some(),
+            })
         })
-    }).collect();
+        .collect();
     let mut live: Vec<_> = state.live.values().collect();
     live.sort_by_key(|v| std::cmp::Reverse(v.seen));
-    let sessions: Vec<_> = live.into_iter().map(|v| {
-        let id = &v.identity;
-        json!({
-            "id": id.id,
-            "current": current == Some(&id.id),
-            "user": id.name,
-            "role": id.role,
-            "kind": id.kind,
-            "device": id.device,
-            "ip": v.client.ip,
-            "client": v.client.agent,
-            "started": v.started,
-            "seen": v.seen,
+    let sessions: Vec<_> = live
+        .into_iter()
+        .map(|v| {
+            let id = &v.identity;
+            json!({
+                "id": id.id,
+                "current": current == Some(&id.id),
+                "user": id.name,
+                "role": id.role,
+                "kind": id.kind,
+                "device": id.device,
+                "ip": v.client.ip,
+                "client": v.client.agent,
+                "started": v.started,
+                "seen": v.seen,
+            })
         })
-    }).collect();
+        .collect();
     Json(json!({
         "managed": true,
         "enabled": true,
@@ -91,22 +93,38 @@ enum Change {
         password: Option<String>,
         current_password: Option<String>,
     },
-    Remove { name: String },
+    Remove {
+        name: String,
+    },
     Issue {
         name: String,
         label: String,
         #[serde(default)]
         role: Role,
     },
-    Revoke { name: String, id: String },
-    Disconnect { id: String },
-    BeginTotp { password: String },
-    EnableTotp { code: String },
-    DisableTotp { password: String, code: String },
+    Revoke {
+        name: String,
+        id: String,
+    },
+    Disconnect {
+        id: String,
+    },
+    BeginTotp {
+        password: String,
+    },
+    EnableTotp {
+        code: String,
+    },
+    DisableTotp {
+        password: String,
+        code: String,
+    },
 }
 
 fn account<'a>(users: &'a mut Accounts, name: &str) -> Result<&'a mut Account> {
-    users.get_mut(name).ok_or_else(|| ApiError::bad("unknown account"))
+    users
+        .get_mut(name)
+        .ok_or_else(|| ApiError::bad("unknown account"))
 }
 
 fn validate_limit(max_streams: u16) -> Result<()> {
@@ -120,14 +138,22 @@ impl Security {
     async fn encode(&self, password: String) -> Result<String> {
         let password = Zeroizing::new(password);
         if password.chars().count() < 12 || password.len() > 1024 {
-            return Err(ApiError::bad("use at least 12 characters and at most 1024 bytes"));
+            return Err(ApiError::bad(
+                "use at least 12 characters and at most 1024 bytes",
+            ));
         }
-        let hash = self.password_work(move || accounts::hash_password(password.as_bytes())).await??;
+        let hash = self
+            .password_work(move || accounts::hash_password(password.as_bytes()))
+            .await??;
         Ok(hash)
     }
 
     async fn confirm(&self, users: &Accounts, owner: &Identity, password: String) -> Result<()> {
-        if owner.revoked.is_cancelled() || !self.check_password(users, &owner.name, Zeroizing::new(password)).await? {
+        if owner.revoked.is_cancelled()
+            || !self
+                .check_password(users, &owner.name, Zeroizing::new(password))
+                .await?
+        {
             return Err(unauthorized());
         }
         Ok(())
@@ -138,17 +164,32 @@ impl Security {
         let qr = factor::qr_code(&owner.name, &secret)?;
         let result = json!({"secret": secret, "qr": qr});
         let mut state = self.state.lock();
-        let visit = state.live.values_mut().find(|v| v.identity.id == owner.id).ok_or_else(unauthorized)?;
-        visit.pending = Some(Pending { secret, until: now() + 300 });
+        let visit = state
+            .live
+            .values_mut()
+            .find(|v| v.identity.id == owner.id)
+            .ok_or_else(unauthorized)?;
+        visit.pending = Some(Pending {
+            secret,
+            until: now() + 300,
+        });
         Ok(result)
     }
 
     fn take_enrollment(&self, owner: &Identity, code: &str) -> Result<(Factor, Vec<String>)> {
         let mut state = self.state.lock();
-        let visit = state.live.values_mut().find(|v| v.identity.id == owner.id).ok_or_else(unauthorized)?;
-        let pending = visit.pending.as_ref().filter(|p| p.until > now())
+        let visit = state
+            .live
+            .values_mut()
+            .find(|v| v.identity.id == owner.id)
+            .ok_or_else(unauthorized)?;
+        let pending = visit
+            .pending
+            .as_ref()
+            .filter(|p| p.until > now())
             .ok_or_else(|| ApiError::bad("start two-factor setup again"))?;
-        let result = Factor::enroll(&pending.secret, code.trim(), now())?.ok_or_else(unauthorized)?;
+        let result =
+            Factor::enroll(&pending.secret, code.trim(), now())?.ok_or_else(unauthorized)?;
         visit.pending = None;
         Ok(result)
     }
@@ -164,7 +205,8 @@ pub(in crate::http) async fn modify(
         return Err(forbidden());
     }
     let Extension(owner) = identity.ok_or_else(forbidden)?;
-    let change: Change = serde_json::from_slice(&body).map_err(|_| ApiError::bad("invalid request"))?;
+    let change: Change =
+        serde_json::from_slice(&body).map_err(|_| ApiError::bad("invalid request"))?;
     let _edit = security.edits.lock().await;
     if owner.role != Role::Admin || owner.revoked.is_cancelled() {
         return Err(forbidden());
@@ -174,12 +216,20 @@ pub(in crate::http) async fn modify(
     let mut revoked_device = None;
     let mut reply = json!({"ok": true});
     match change {
-        Change::Create { name, password, role, max_streams } => {
+        Change::Create {
+            name,
+            password,
+            role,
+            max_streams,
+        } => {
             if !accounts::valid_name(&name) || name.trim() != name || name.chars().count() > 64 {
                 return Err(ApiError::bad("invalid username"));
             }
             if users.contains_key(&name) {
-                return Err(ApiError(StatusCode::CONFLICT, "username already exists".into()));
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "username already exists".into(),
+                ));
             }
             if users.len() >= 256 {
                 return Err(ApiError::bad("account limit reached"));
@@ -188,14 +238,23 @@ pub(in crate::http) async fn modify(
             let hash = security.encode(password).await?;
             users.insert(name, Account::new(hash, role, max_streams));
         }
-        Change::Update { name, role, disabled, max_streams, password, current_password } => {
+        Change::Update {
+            name,
+            role,
+            disabled,
+            max_streams,
+            password,
+            current_password,
+        } => {
             if name == owner.name && (role != Role::Admin || disabled) {
                 return Err(ApiError::bad("cannot disable or demote yourself"));
             }
             validate_limit(max_streams)?;
             if let Some(password) = password {
                 if name == owner.name {
-                    security.confirm(&users, &owner, current_password.unwrap_or_default()).await?;
+                    security
+                        .confirm(&users, &owner, current_password.unwrap_or_default())
+                        .await?;
                 }
                 let user = account(&mut users, &name)?;
                 user.password_hash = security.encode(password).await?;
@@ -228,10 +287,14 @@ pub(in crate::http) async fn modify(
         Change::Issue { name, label, role } => {
             let user = account(&mut users, &name)?;
             let label = label.trim();
-            if user.disabled || role == Role::Admin || (role == Role::User && user.role == Role::Viewer) {
+            if user.disabled
+                || role == Role::Admin
+                || (role == Role::User && user.role == Role::Viewer)
+            {
                 return Err(forbidden());
             }
-            if label.is_empty() || label.chars().count() > 64 || label.chars().any(char::is_control) {
+            if label.is_empty() || label.chars().count() > 64 || label.chars().any(char::is_control)
+            {
                 return Err(ApiError::bad("invalid device name"));
             }
             if user.devices.len() >= 64 {
@@ -244,19 +307,30 @@ pub(in crate::http) async fn modify(
             let id = uuid::Uuid::new_v4().simple().to_string();
             reply = json!({"id": id, "token": token.as_str(), "name": name});
             user.devices.push(Device {
-                id, name: label.into(), role, created: now(), digest: factor::digest_hex(&token),
+                id,
+                name: label.into(),
+                role,
+                created: now(),
+                digest: factor::digest_hex(&token),
             });
         }
         Change::Revoke { name, id } => {
             let user = account(&mut users, &name)?;
-            let index = user.devices.iter().position(|d| d.id == id)
+            let index = user
+                .devices
+                .iter()
+                .position(|d| d.id == id)
                 .ok_or_else(|| ApiError::bad("unknown device"))?;
             user.devices.remove(index);
             revoked_device = Some(id);
         }
         Change::Disconnect { id } => {
             let mut state = security.state.lock();
-            if !state.live.values().any(|v| v.identity.id == id && v.identity.kind == Kind::Browser) {
+            if !state
+                .live
+                .values()
+                .any(|v| v.identity.id == id && v.identity.kind == Kind::Browser)
+            {
                 return Err(ApiError::bad("unknown browser session"));
             }
             state.invalidate(|item| item.id == id);
@@ -282,7 +356,11 @@ pub(in crate::http) async fn modify(
         Change::DisableTotp { password, code } => {
             security.confirm(&users, &owner, password).await?;
             let user = account(&mut users, &owner.name)?;
-            if !user.totp.as_mut().is_some_and(|factor| factor.consume(code.trim(), now())) {
+            if !user
+                .totp
+                .as_mut()
+                .is_some_and(|factor| factor.consume(code.trim(), now()))
+            {
                 return Err(unauthorized());
             }
             user.totp = None;
@@ -290,9 +368,13 @@ pub(in crate::http) async fn modify(
             reply["login_required"] = json!(true);
         }
     }
-    security.commit(users, |auth| {
-        invalidate.as_ref() == Some(&auth.name)
-            || revoked_device.as_ref().is_some_and(|id| auth.device.as_ref() == Some(id))
-    }).await?;
+    security
+        .commit(users, |auth| {
+            invalidate.as_ref() == Some(&auth.name)
+                || revoked_device
+                    .as_ref()
+                    .is_some_and(|id| auth.device.as_ref() == Some(id))
+        })
+        .await?;
     Ok(Json(reply))
 }

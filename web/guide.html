@@ -749,6 +749,7 @@ th:first-child {
         <nav id="results" aria-label="Результаты поиска" hidden></nav>
         <nav id="chapters" aria-label="Разделы руководства">
 <section><h2>Начало работы</h2><a href="#guide">Обзор</a>
+<a href="#comparison">Сравнение с TorrServer</a>
 <a href="#usage">Первый просмотр</a>
 <a href="#troubleshooting">Решение проблем</a></section>
 <section><h2>Установка</h2><a href="#install">Команды установки</a>
@@ -781,6 +782,8 @@ th:first-child {
 Сервер передаёт нужные части торрента по мере загрузки. При перемотке он
 запрашивает данные с нового места. Для повторного просмотра сохраните раздачу
 в библиотеке. Чтобы смотреть без интернета, заранее скачайте весь файл.</p>
+<p><a href="#comparison">Чем CrabServer отличается от TorrServer</a> — скорость прямого
+потока, потребление памяти, права доступа и совместимость с плеерами.</p>
 <h2 id="guide--выберите-способ-запуска">Выберите способ запуска</h2>
 <table>
 <thead>
@@ -826,7 +829,9 @@ th:first-child {
 <p><strong>Чтение без интернета.</strong> Если у вас архив <code>CrabServer-Documentation.zip</code>,
 распакуйте его и откройте <code>CrabServer-Guide.html</code> в браузере. Поиск работает
 локально. На клавиатуре его можно открыть клавишей <code>/</code>. В папке <code>examples</code>
-лежат файлы службы Linux и <a href="#mobile">примеры для разработчиков</a>.</p>
+лежат файлы службы Linux, <code>init_access.py</code> для создания администратора
+и <a href="#mobile">примеры для разработчиков</a>. В <code>docs/benchmarks</code> сохранены
+замеры скорости, в <code>scripts</code> — скрипты для их повторения на Linux.</p>
 <h2 id="guide--смотреть-и-управлять">Смотреть и управлять</h2>
 <ul>
 <li><a href="#usage">Веб-панель, телевизор и внешние плееры</a> — добавить фильм, выбрать
@@ -858,6 +863,239 @@ th:first-child {
 <li><a href="#api">HTTP API</a> — отправлять запросы, получать прогресс и читать диапазоны файла.</li>
 </ul>
 <p><a href="#project">Кратко о проекте</a> · <a href="#license">Лицензия</a></p>
+</article>
+<article id="comparison" data-group="Начало работы" tabindex="-1">
+<h1 id="comparison--crabserver-и-torrserver">CrabServer и TorrServer</h1>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#comparison--скорость-и-память">Скорость и память</a> · <a href="#comparison--как-повторить-замер">Как повторить замер</a> · <a href="#usage--подключение-телевизора">Подключение плееров</a></p>
+<p>Если вы смотрите видео через <strong>PRISMA</strong>, в настройках плеера достаточно
+указать адрес CrabServer. Тот же сервер можно подключить к <strong>Lampa</strong>,
+<strong>VoKino</strong> и другим клиентам TorrServer. Основные отличия заметны при
+быстрой перемотке, одновременном просмотре нескольких раздач и доступе
+с разных устройств через интернет.</p>
+<p>Здесь сравниваются CrabServer 0.3.0 и <a href="https://github.com/YouROK/TorrServer/releases/tag/MatriX.152" target="_blank" rel="noopener noreferrer">TorrServer MatriX.152</a>.
+У обеих программ есть прямой поток, библиотека, веб-панель, HTTPS, WAF
+и режим GStreamer. Наличие аппаратного кодировщика зависит от платформы.</p>
+<h2 id="comparison--что-меняется-для-владельца-сервера">Что меняется для владельца сервера</h2>
+<table>
+<thead>
+<tr>
+<th>Задача</th>
+<th>CrabServer</th>
+<th>TorrServer MatriX.152</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ограничить кэш нескольких фильмов</td>
+<td><code>CacheSize</code> для одной раздачи и <code>--memory-mib</code> для всех кэшей в RAM</td>
+<td><a href="https://github.com/YouROK/TorrServer/blob/MatriX.152/server/torr/storage/torrstor/storage.go" target="_blank" rel="noopener noreferrer">Отдельный кэш</a> с заданной ёмкостью для каждой раздачи</td>
+</tr>
+<tr>
+<td>Дать телевизору доступ только к просмотру</td>
+<td>Роль зрителя, отдельный ключ устройства, лимит одновременных просмотров</td>
+<td><a href="https://github.com/YouROK/TorrServer/blob/MatriX.152/server/web/auth/auth.go" target="_blank" rel="noopener noreferrer">HTTP Basic</a> с именем и паролем из файла учётных записей</td>
+</tr>
+<tr>
+<td>Защитить вход администратора</td>
+<td>Argon2id с отдельной солью для каждого пароля, второй фактор TOTP, одноразовые коды восстановления</td>
+<td>В штатном <code>accs.db</code> пары имён и паролей в открытом виде</td>
+</tr>
+<tr>
+<td>Встроить сервер в приложение</td>
+<td>Библиотека на Rust, <a href="#apple">XCFramework для iOS и tvOS</a>, <a href="#android">AAR для Android</a></td>
+<td>Движок на Go. Существующая интеграция через API Go потребует адаптации</td>
+</tr>
+<tr>
+<td>Перенести клиент с HTTP API</td>
+<td>Поддерживаются основные операции с раздачами, файлами и воспроизведением</td>
+<td>Клиенты, жёстко привязанные к строке версии <code>MatriX</code> или внутренним форматам, рассчитаны на оригинальный сервер</td>
+</tr>
+</tbody>
+</table>
+<p>Если в настройках каждой раздачи задать 64 МиБ и запустить CrabServer
+с <code>--memory-mib 128</code>, две большие раздачи смогут держать по 64 МиБ данных.
+При нехватке места сервер сначала освободит кэш неактивной раздачи.
+Если весь бюджет занят просмотрами, для следующего фильма понадобится
+освободить место. Память самого процесса, сетевых соединений и кодировщиков
+учитывается отдельно. <a href="#memory--что-ограничивает-сервер">Как выбрать размер кэша</a>.</p>
+<h2 id="comparison--безопасность-на-примере-телевизора">Безопасность на примере телевизора</h2>
+<p>Для домашней приставки создайте зрителя, выпустите ключ и укажите его
+в плеере вместо пароля. Зритель может смотреть доступные раздачи, но не
+управляет библиотекой и настройками. Если вы продадите приставку, отзовите
+только её ключ. Сервер прервёт активную передачу, а другие устройства
+продолжат работать. Уже полученные плеером данные могут ещё воспроизводиться
+из его буфера.</p>
+<p>Для администратора включите <a href="#access--второй-фактор">второй фактор</a>.
+В панели видны активные сеансы и последние входы. <a href="#waf">Журнал WAF</a>
+помогает выяснить, какой клиент запрашивал файл и почему запрос отклонён.
+Файл <code>accs.db</code> и его копии по-прежнему требуют защиты. В них есть данные
+для проверки паролей и секреты второго фактора. Для доступа через интернет
+используйте HTTPS. Хеширование пароля защищает его при хранении, а HTTPS
+защищает логин, пароль, ключ и содержимое запросов в сети.</p>
+<h2 id="comparison--скорость-и-память">Скорость и память</h2>
+<p>Прямой поток сохраняет исходное разрешение и качество видео, включая 4K.
+CrabServer объединяет готовые запросы блоков к пиру и подбирает длину
+очереди по скорости его ответов. Для отправки плееру сервер повторно
+использует буферы HTTP. Короткие операции с кэшем в RAM выполняются
+в том же потоке, который обрабатывает запрос.</p>
+<p>По умолчанию CrabServer ждёт, пока получит всю часть и сверит её хеш.
+Если включить <a href="#settings">«Быстрое чтение»</a>, плеер может получить
+первые блоки раньше. При повреждении части видео может исказиться до
+повторной загрузки. Другим пирам сервер отдаёт только проверенные части.</p>
+<h3 id="comparison--результаты-на-linux-arm64">Результаты на Linux ARM64</h3>
+<p>На одном компьютере запускали сид, сервер и HTTP-клиент, который читал
+файл целиком. Серверы по очереди передавали один и тот же ролик 4K H.264 в
+контейнере MPEG-TS (289 932 096 байт). В каждой строке приведены медианы
+10 запусков с пустым кэшем. Скорость учитывает ожидание первого байта.
+Пик RSS показывает, сколько оперативной памяти занимал процесс сервера.</p>
+<p><strong>Оба сервера ждут проверки части</strong></p>
+<table>
+<thead>
+<tr>
+<th>Часть</th>
+<th>Сервер</th>
+<th class="align-right">МиБ/с</th>
+<th class="align-right">Первый байт, мс</th>
+<th class="align-right">Пик RSS, МиБ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>256 КиБ</td>
+<td>CrabServer</td>
+<td class="align-right">654</td>
+<td class="align-right">4,5</td>
+<td class="align-right">81,9</td>
+</tr>
+<tr>
+<td>256 КиБ</td>
+<td>TorrServer</td>
+<td class="align-right">434</td>
+<td class="align-right">56,5</td>
+<td class="align-right">134,7</td>
+</tr>
+<tr>
+<td>2 МиБ</td>
+<td>CrabServer</td>
+<td class="align-right">610</td>
+<td class="align-right">9,2</td>
+<td class="align-right">81,8</td>
+</tr>
+<tr>
+<td>2 МиБ</td>
+<td>TorrServer</td>
+<td class="align-right">599</td>
+<td class="align-right">59,2</td>
+<td class="align-right">155,5</td>
+</tr>
+</tbody>
+</table>
+<p>При частях по 256 КиБ CrabServer передал файл быстрее в 9 парах из 10.
+При 2 МиБ он выиграл в 6 парах. Разница медиан во втором случае всего
+1,8%, а разброс отдельных запусков больше. На крупных частях в этом
+режиме скорости близки.</p>
+<p><strong>Быстрое чтение включено у обоих серверов</strong></p>
+<table>
+<thead>
+<tr>
+<th>Часть</th>
+<th>Сервер</th>
+<th class="align-right">МиБ/с</th>
+<th class="align-right">Первый байт, мс</th>
+<th class="align-right">Пик RSS, МиБ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>256 КиБ</td>
+<td>CrabServer</td>
+<td class="align-right">806</td>
+<td class="align-right">4,1</td>
+<td class="align-right">82,0</td>
+</tr>
+<tr>
+<td>256 КиБ</td>
+<td>TorrServer</td>
+<td class="align-right">483</td>
+<td class="align-right">55,7</td>
+<td class="align-right">135,6</td>
+</tr>
+<tr>
+<td>2 МиБ</td>
+<td>CrabServer</td>
+<td class="align-right">697</td>
+<td class="align-right">3,6</td>
+<td class="align-right">81,9</td>
+</tr>
+<tr>
+<td>2 МиБ</td>
+<td>TorrServer</td>
+<td class="align-right">589</td>
+<td class="align-right">54,2</td>
+<td class="align-right">154,3</td>
+</tr>
+</tbody>
+</table>
+<p>При частях по 256 КиБ CrabServer передал файл быстрее во всех 10 парах.
+При частях по 2 МиБ он опередил TorrServer в 7 парах из 10. Выигрыш по
+медианной скорости составил 67% и 18% соответственно.</p>
+<h3 id="comparison--условия-измерения">Условия измерения</h3>
+<p>Тест проходил в виртуальной машине Debian 13.8 на Apple M4 с двумя
+виртуальными процессорами и 2304 МиБ RAM. Оба сервера использовали кэш
+в RAM на 64 МиБ и чтение вперёд на 95%. Один сид libtorrent 2.0.11.0,
+соединение TCP через <code>127.0.0.1</code>, прямой HTTP без TLS, входа, отдельной
+предзагрузки и перекодирования. Ограничения скорости сняты.</p>
+<p>Использовались сборка CrabServer 0.3.0 в режиме <code>release</code> для
+<code>aarch64-unknown-linux-musl</code> (Rust 1.95.0) и готовый файл
+<code>TorrServer-linux-arm64</code> из выпуска MatriX.152. Замер сделан до добавления
+этой таблицы во встроенную справку. Поэтому контрольная сумма локальной
+сборки отличается от файла в GitHub Releases.
+<a href="https://github.com/Sheinices/CrabServer/tree/main/docs/benchmarks" target="_blank" rel="noopener noreferrer">Результаты каждого запуска и параметры</a>
+также входят в архив документации.</p>
+<p>Скорость в домашней сети ограничивают и другие факторы. Если раздача
+отдаёт 5 МиБ/с, сервер не сможет постоянно получать из неё 10 МиБ/с.
+Для просмотра 4K важны также стабильность Wi-Fi, поддержка кодека на
+приставке и запас данных перед точкой просмотра. При перекодировании
+результат зависит от CPU, GPU и выбранных фильтров.
+<a href="#gstreamer">Режимы передачи 4K и звука</a> · <a href="#memory--сравнение-с-torrserver">Ранние замеры памяти с ограничением скорости</a>.</p>
+<h2 id="comparison--как-повторить-замер">Как повторить замер</h2>
+<p>На Linux понадобятся Python 3.11 или новее, <code>python3-libtorrent</code>,
+<code>ffmpeg</code> с libx264, <code>iproute2</code>, <code>util-linux</code> и <code>sudo</code>. Запускайте под обычным
+пользователем из корня исходников или распакованного
+<a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-Documentation.zip" target="_blank" rel="noopener noreferrer">архива документации</a>.
+Положите в текущий каталог
+исполняемые файлы <code>CrabServer</code> и <code>TorrServer</code> для вашей архитектуры.
+Вместо своего фильма можно создать тестовый ролик в пустом рабочем каталоге.</p>
+<pre><code class="language-sh">ffmpeg -v error -f lavfi -i testsrc2=size=3840x2160:rate=24 -t 6 \
+  -c:v libx264 -pix_fmt yuv420p -threads 3 -preset ultrafast -crf 20 \
+  -g 48 -an -f mpegts test.ts
+ffmpeg -v error -stream_loop 5 -i test.ts -c copy -f mpegts clip.ts
+</code></pre>
+<p><a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/compare_streaming.py" target="_blank" rel="noopener noreferrer">Скрипт сравнения</a>
+создаёт торрент и запускает один сид, локальный трекер и HTTP-клиент.
+Команда ниже изолирует их от внешней сети. Права root нужны для создания
+сетевого пространства имён и включения <code>lo</code>. Оба сервера и тест запускаются
+от вашего пользователя.</p>
+<pre><code class="language-sh">sudo unshare --net sh -ec '
+  ip link set lo up
+  exec runuser -u &quot;$SUDO_USER&quot; -- python3 scripts/compare_streaming.py \
+    --crab ./CrabServer --torr ./TorrServer --rounds 10 --piece-kib 256 clip.ts
+' &gt; comparison.jsonl
+tail -n 2 comparison.jsonl
+</code></pre>
+<p>При каждом запуске у сервера пустые библиотека и кэш. Порядок программ
+меняется после каждой пары. Оба сервера получают одну и ту же magnet-ссылку,
+одного TCP-пира и HTTP-запрос <code>Range</code> на весь файл. Скрипт проверяет HTTP 206,
+диапазон, длину и SHA-256 полученных байтов. В начале файла отчёта записаны
+настройки и контрольные суммы, в конце — медианы. Для проверки крупных
+частей повторите команду с <code>--piece-kib 2048</code> и другим именем файла отчёта.
+Пример включает быстрое чтение у обоих серверов. Чтобы дождаться проверки
+каждой части у обоих серверов, добавьте <code>--verified</code> перед <code>clip.ts</code>.</p>
+<p>Время отсчитывается от запроса плеера к готовому серверу. Оно включает
+получение метаданных и проверку данных клиентом. <code>first_byte_ms</code> показывает
+ожидание первого байта. <code>mib_per_second</code> учитывает всю передачу, включая
+это ожидание. <code>idle_mib</code> и <code>peak_mib</code> — RSS до запроса и максимальный RSS
+серверного процесса по <code>/proc/PID/status</code>. Сид и клиент в RSS сервера не входят.</p>
 </article>
 <article id="usage" data-group="Начало работы" tabindex="-1">
 <h1 id="usage--от-первого-запуска-до-просмотра">От первого запуска до просмотра</h1>
@@ -1149,7 +1387,7 @@ FFmpeg, но параметры нативного GStreamer отсутству�
 </tr>
 <tr>
 <td><code>401</code></td>
-<td>Нужен логин и пароль. Проверьте, передаёт ли их плеер и при запросах медиаданных.</td>
+<td>Проверьте логин и <a href="#access--как-подключить-телевизор">ключ устройства</a> при каждом запросе. С TOTP пароль для HTTP Basic не подходит.</td>
 </tr>
 <tr>
 <td><code>403</code></td>
@@ -1169,7 +1407,7 @@ FFmpeg, но параметры нативного GStreamer отсутству�
 </tr>
 <tr>
 <td><code>429</code></td>
-<td>Слишком частые запросы. Проверьте частоту опроса и общий IP прокси.</td>
+<td>Проверьте лимит просмотров пользователя, частоту опроса и общий IP прокси. Остановите ненужный просмотр и повторите запрос после <code>Retry-After</code>.</td>
 </tr>
 <tr>
 <td><code>503</code></td>
@@ -1229,33 +1467,43 @@ FFmpeg, но параметры нативного GStreamer отсутству�
 архитектуры и контрольной суммой. Rust для этого не понадобится.</p>
 <h3 id="install--что-выбрать-в-мастере">Что выбрать в мастере</h3>
 <ol>
-<li><strong>Способ запуска.</strong> Для службы Debian или Ubuntu выберите <strong>1 — systemd</strong>.
+<li>
+<p><strong>Способ запуска.</strong> Для службы Debian или Ubuntu выберите <strong>1 — systemd</strong>.
 Для контейнера выберите <strong>2 — Docker Compose</strong>. Заранее установите
 <a href="https://docs.docker.com/compose/install/" target="_blank" rel="noopener noreferrer">Docker Engine и Compose</a>.
-Мастер собирает локальный образ с готовой программой.</li>
-<li><strong>Действие.</strong> При первом запуске выберите установку. Для уже установленной
+Мастер собирает локальный образ с готовой программой.</p>
+</li>
+<li>
+<p><strong>Действие.</strong> При первом запуске выберите установку. Для уже установленной
 службы можно проверить обновления, обновить программу, изменить параметры,
-выполнить откат или удалить программу. У systemd можно сменить пользователя.</li>
-<li><strong>Адрес, порт и кэш.</strong> Для доступа только с этого компьютера или через
+выполнить откат или удалить программу. У systemd можно сменить пользователя.</p>
+</li>
+<li>
+<p><strong>Адрес, порт и кэш.</strong> Для доступа только с этого компьютера или через
 <a href="#linux--3-запустите-и-откройте-панель">туннель SSH</a> оставьте локальный
 режим. Для телевизора дома выберите IP домашней сети. Для прямого подключения
 извне выберите <a href="#install--внешний-адрес-vps">внешний адрес VPS</a>.
-По умолчанию порт <code>8090</code>, кэш 128 МиБ.</li>
-<li><strong>Видео.</strong> Для плеера с поддержкой исходного формата подойдёт прямой поток.
+По умолчанию порт <code>8090</code>, кэш 128 МиБ.</p>
+</li>
+<li>
+<p><strong>Видео.</strong> Для плеера с поддержкой исходного формата подойдёт прямой поток.
 Для HLS с выбором звука и передачей исходного 4K выберите
 <a href="#gstreamer">GStreamer</a>. Для HLS с перекодированием доступен FFmpeg.
 Для GStreamer нужны glibc 2.36+ и GStreamer 1.22+ (Debian 12+, Ubuntu 24.04+
-или образ мастера). Дополнительные пакеты устанавливаются через apt.</li>
-<li><strong>Вход.</strong> Можно создать логин и пароль, изменить существующую запись,
-добавить пользователя или отключить вход по паролю в локальном режиме
-и домашней сети. В режиме VPS пароль обязателен. При вводе пароль
-не отображается. Он хранится открытым текстом в <code>accs.db</code>. Ограничьте
-доступ к этому файлу и резервным копиям. В Docker включите пароль для
-доступа к WAF и другим функциям администратора. Для внешнего доступа нужен
-<a href="#access">защищённый канал</a>. Не открывайте порт HTTP в интернет.</li>
-<li><strong>Автозапуск и подтверждение.</strong> Проверьте сводку и подтвердите запуск.
+или образ мастера). Дополнительные пакеты устанавливаются через apt.</p>
+</li>
+<li>
+<p><strong>Вход.</strong> На VPS логин и пароль обязательны. На домашнем сервере
+можно подключиться без них из доверенной сети. Для управления WAF
+и другими функциями администратора в Docker включите вход. Мастер
+скрывает пароль при вводе. Начиная с 0.3.0 он записывает хеш Argon2id.
+Для телевизора <a href="#access--как-подключить-телевизор">выпустите отдельный ключ</a>.</p>
+</li>
+<li>
+<p><strong>Автозапуск и подтверждение.</strong> Проверьте сводку и подтвердите запуск.
 Enter принимает значение в скобках. В последнем вопросе Enter отменяет
-изменения. После проверки мастер покажет адрес панели.</li>
+изменения. После проверки мастер покажет адрес панели.</p>
+</li>
 </ol>
 <h3 id="install--внешний-адрес-vps">Внешний адрес VPS</h3>
 <p>При новой установке выберите <strong>VPS · внешний адрес, HTTPS и пароль</strong> в
@@ -1264,38 +1512,56 @@ Enter принимает значение в скобках. В последне
 <pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang ru --backend systemd --configure
 </code></pre>
 <p>Для контейнера замените <code>--backend systemd</code> на <code>--backend docker</code>.</p>
+<p>Выберите <strong>VPS</strong>. В ответ на вопрос <strong>Установить сертификат на CrabServer?</strong>
+выберите один из трёх режимов. Если мастер не нашёл сетевой интерфейс
+для прямого подключения, можно использовать домен через прокси.</p>
+<h4 id="install--да-lets-encrypt-для-ip-с-автопродлением">Да, Let's Encrypt для IP с автопродлением</h4>
 <ol>
-<li>Выберите <strong>VPS</strong>. Если доступно несколько интерфейсов, выберите IP,
-назначенный серверу. Мастер поддерживает публичные IPv4 и IPv6.</li>
-<li>Подтвердите предложенный внешний IP или введите домен без <code>https://</code>,
-порта и пути. Если у VPS только частный IP, укажите внешний адрес,
-выданный провайдером. При NAT направьте тот же порт TCP с внешнего
-адреса на IP сервера.</li>
-<li>Выберите порт HTTPS, например <code>8091</code>. Остальные параметры можно оставить
-через Enter. Для сохранения логина выберите <strong>Использовать сохранённые
-учётные записи</strong>. Все эти учётные записи получат доступ, поэтому заранее
-проверьте пароли.</li>
-<li>Подтвердите резервную копию и применение. Мастер запустит сервер
-только по HTTPS, проверит ответ на выбранном интерфейсе, версию и
-требование пароля. Затем он покажет адрес, например <code>https://media.example.org:8091</code>.
-Скопируйте свой адрес в браузер или плеер.</li>
+<li>Выберите IP сетевого интерфейса и укажите публичный IPv4 или IPv6.
+Если сервер за NAT, укажите внешний IP и направьте на сервер TCP 80
+и выбранный порт HTTPS, например <code>8091</code>. Проверьте сетевые правила
+провайдера и файрвол сервера. Мастер не меняет их.</li>
+<li>Для проверки владения IP выберите свободный TCP 80 или каталог сайта
+(webroot). Во втором случае веб-сервер должен отдавать файлы из
+<code>&lt;каталог&gt;/.well-known/acme-challenge/</code> по HTTP для этого IP. Проверка
+должна проходить и при каждом продлении.</li>
+<li>Подтвердите условия Let's Encrypt, если согласны с ними. IP попадёт
+в открытый журнал сертификатов. Нужны systemd на хосте и Certbot 5.4+
+с поддержкой IP. Если подходящей версии нет, мастер предложит установить
+её в отдельное окружение Python. Это относится и к Docker Compose.</li>
+<li>Укажите порт HTTPS, задайте пароль и подтвердите изменения. Скопируйте
+адрес из итогового сообщения. Откройте его с устройства в другой сети.
+Локальная проверка мастера не может подтвердить доступ через файрвол
+провайдера.</li>
 </ol>
-<p>Для <a href="#access--веб-плееры">веб-плеера на другом сайте</a> может потребоваться
-отдельное разрешение источника. Логин и пароль указывайте в настройках
-клиента отдельно от адреса.</p>
-<p>Для первого сертификата нужен <code>openssl</code>. Если его нет, установите пакет
-<code>openssl</code> на хосте. Перед вводом пароля сравните отпечаток SHA-256
-из терминала с отпечатком сертификата в браузере. Самоподписанный
-сертификат могут отклонить браузеры и телевизоры. Для домена установите
-доверенную цепочку и ключ через <strong>Расширенные → Сертификат HTTPS</strong>.
-Файл <code>crabserver.pem</code> содержит закрытый ключ. Не передавайте его плееру.
-<a href="#access--https">Настройка HTTPS</a>.</p>
-<p><strong>Проверка снаружи.</strong> Мастер не меняет правила сети или DNS. Разрешите
-выбранный порт TCP в сетевом экране VPS и панели провайдера только для
-нужных клиентов. Проверьте адрес с другого подключения, например через
-мобильную сеть. Если при смене домена сохранился старый сертификат, загрузите
-сертификат для нового имени. Чтобы закрыть прямой доступ, повторите
-<code>--configure</code>, выберите локальный режим и уберите разрешение порта.</p>
+<p><a href="https://letsencrypt.org/2026/03/11/shorter-certs-certbot" target="_blank" rel="noopener noreferrer">Сертификат Let's Encrypt на IP</a>
+действует примерно шесть дней. Таймер проверяет продление трижды в сутки.
+Сервер подхватит обновлённый сертификат в течение минуты. Проверьте таймер
+и результат последней попытки продления</p>
+<pre><code class="language-sh">sudo systemctl list-timers --all 'crabserver-acme-*'
+sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
+</code></pre>
+<p>Для Docker замените имя службы на <code>crabserver-acme-docker.service</code>.
+Файл <code>crabserver-acme.pem</code> в папке данных включает закрытый ключ. Не
+передавайте его клиентам. Мастер хранит параметры продления отдельно,
+в <code>/var/lib/crabserver-acme-systemd</code> или <code>/var/lib/crabserver-acme-docker</code>.</p>
+<h4 id="install--нет-подключу-домен-через-обратный-прокси">Нет, подключу домен через обратный прокси</h4>
+<p>Порт HTTP останется на <code>127.0.0.1</code>. Укажите домен без <code>https://</code>, порта
+и пути или оставьте поле пустым и задайте его позже с <code>--configure</code>.
+Настройте DNS, сертификат домена и HTTPS на прокси. Откройте для клиентов
+порт прокси. Порт CrabServer не публикуйте. Для журнала запросов можно
+задать один доверенный IP прокси, если тот заменяет <code>X-Real-IP</code>.
+<a href="#access--домен-через-обратный-прокси">Пример nginx и настройка WAF</a>.</p>
+<h4 id="install--локальный-сертификат-crabserver">Локальный сертификат CrabServer</h4>
+<p>Подходит для ручного управления сертификатом. При первом запуске без
+своего сертификата мастер создаёт самоподписанный с помощью <code>openssl</code>.
+Сверьте отпечаток SHA-256 перед входом. Браузер может показать предупреждение,
+а плеер — отказаться от подключения. Для своего домена установите подходящие
+цепочку и ключ в <strong>Расширенные → Сертификат HTTPS</strong> и следите за сроком
+действия.</p>
+<p>Во всех режимах проверьте <a href="#access--веб-плееры">разрешённые адреса веб-плееров</a>.
+Чтобы закрыть прямой доступ, повторите <code>--configure</code>, выберите локальный режим
+и уберите разрешение внешнего порта в файрволе.</p>
 <h3 id="install--обслуживание-сервера">Обслуживание сервера</h3>
 <p>Выполняйте команды на сервере. В примерах указана служба <code>--backend systemd</code>.
 Для установки через Docker Compose замените этот параметр на <code>--backend docker</code>.
@@ -1360,9 +1626,12 @@ Enter принимает значение в скобках. В последне
 <code>/var/backups/crabserver</code> и заменит программу. Для GStreamer мастер выберет
 архив <code>-gst.tar.gz</code>, если он опубликован отдельно. При отсутствии модуля
 в архиве операция завершится до замены программы.</p>
-<p>Откат меняет программу и её модуль, а данные остаются текущими. Старая
-версия может не поддерживать новый формат базы. Сохраните также копию
-данных, сделанную до обновления. <a href="#administration--восстановление">Как восстановить библиотеку</a>.</p>
+<p>Откат меняет программу и её модуль. Старая версия может не поддерживать
+актуальный формат данных. Перед преобразованием паролей мастер сохраняет
+закрытую копию в <code>/var/backups/crabserver</code>. В ней могут остаться старые
+пароли в открытом виде. Защитите её. Для перехода с хешей на версию до
+0.3.0 потребуется исходный <code>accs.db</code>. Мастер остановит несовместимый откат.
+<a href="#administration--восстановление">Как восстановить библиотеку</a>.</p>
 <h4 id="install--удалить-crabserver">Удалить CrabServer</h4>
 <pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --backend systemd --uninstall
 </code></pre>
@@ -1410,23 +1679,34 @@ with <code>sudo apt update &amp;&amp; sudo apt install python3 curl ca-certifica
 <pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en
 </code></pre>
 <ol>
-<li>Choose <strong>systemd</strong> on Debian or Ubuntu, or <strong>Docker Compose</strong> with
+<li>
+<p>Choose <strong>systemd</strong> on Debian or Ubuntu, or <strong>Docker Compose</strong> with
 <a href="https://docs.docker.com/compose/install/" target="_blank" rel="noopener noreferrer">Docker Engine and Compose</a> installed.
-The installer downloads a stable Linux build and verifies its SHA-256 checksum.</li>
-<li>Select <strong>Install CrabServer</strong>. Choose local access for the server itself
+The installer downloads a stable Linux build and verifies its SHA-256 checksum.</p>
+</li>
+<li>
+<p>Select <strong>Install CrabServer</strong>. Choose local access for the server itself
 or an SSH tunnel, a private IPv4 address for the home network, or
 <a href="#install--public-vps-address">VPS</a> for direct HTTPS access. Set the port and cache limit.
-Keep plain HTTP off the public internet.</li>
-<li>Choose direct streaming, GStreamer for HLS and audio selection, or
+Keep plain HTTP off the public internet.</p>
+</li>
+<li>
+<p>Choose direct streaming, GStreamer for HLS and audio selection, or
 FFmpeg for video transcoding. The GStreamer worker requires glibc 2.36+
-and GStreamer 1.22+ on the host or in the container.</li>
-<li>Configure sign-in and startup at boot. Enable a password to use admin
-features in Docker. Protect <code>accs.db</code> and backups because they contain
-plain-text passwords. Review the summary and type <code>y</code> to apply.</li>
-<li>Open the dashboard URL printed by the installer. If you chose local
+and GStreamer 1.22+ on the host or in the container.</p>
+</li>
+<li>
+<p>Configure sign-in and startup at boot. Enable a password to use admin
+features in Docker. New installations starting with 0.3.0 store Argon2id
+password hashes. Protect <code>accs.db</code> and all backups. An older backup can
+contain plain-text passwords. Review the summary and type <code>y</code> to apply.</p>
+</li>
+<li>
+<p>Open the dashboard URL printed by the installer. If you chose local
 access on a remote server, run this command on your computer with your SSH
 username and host. Keep it running and open <a href="http://127.0.0.1:18090/" target="_blank" rel="noopener noreferrer">the tunnel</a>.
-Replace the last <code>8090</code> if you chose a different server port.</li>
+Replace the last <code>8090</code> if you chose a different server port.</p>
+</li>
 </ol>
 <pre><code class="language-sh">ssh -N -L 127.0.0.1:18090:127.0.0.1:8090 user@server
 </code></pre>
@@ -1435,22 +1715,29 @@ Replace the last <code>8090</code> if you chose a different server port.</li>
 Docker Compose, replace <code>--backend systemd</code> with <code>--backend docker</code>.</p>
 <pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en --backend systemd --configure
 </code></pre>
-<ol>
-<li>Select <strong>VPS · public address, HTTPS and password</strong> and the interface
-assigned to the host. Accept the public IPv4 or IPv6 address, or enter
-your DNS name without a scheme, port or path. Behind NAT, enter the public
-IP or domain and forward the same TCP port to the selected host IP.</li>
-<li>Choose the HTTPS port, for example <code>8091</code>. Set a strong password or keep
-your existing accounts. Back up and apply. The installer checks the
-listener and the password requirement locally, then prints your URL.</li>
-<li>The first self-signed certificate requires <code>openssl</code> on the host. Compare
-the SHA-256 fingerprint with your browser before entering a password.
-For players that require a trusted certificate, upload a matching chain
-and key under <strong>Advanced → HTTPS certificate</strong> in the dashboard.</li>
-<li>Limit access to the chosen TCP port in the host and provider firewalls.
-Test the URL from a separate network. The installer does not change
-DNS, port forwarding or firewall rules.</li>
-</ol>
+<p>Select <strong>VPS · public address, HTTPS and password</strong>. Choose how to handle TLS.</p>
+<ul>
+<li><strong>Yes, Let's Encrypt for the IP with automatic renewal.</strong> Select the
+interface and public IPv4 or IPv6. Allow TCP 80 for the initial challenge
+and subsequent renewals. Use a free port 80 or a webroot that serves
+<code>/.well-known/acme-challenge/</code> for this IP. Confirm the terms if you agree.
+This mode needs systemd on the host, even with Docker, and Certbot 5.4+
+with IP support. The installer offers a private Python environment when needed.
+Allow the HTTPS port you select. Forward both ports if behind NAT.</li>
+<li><strong>No, I will use a domain through a reverse proxy.</strong> The server binds to
+loopback. Enter the domain now or later with <code>--configure</code>. Set up DNS and
+HTTPS on the proxy and keep the internal HTTP port private. Only set a
+trusted proxy IP if that proxy overwrites <code>X-Real-IP</code> on every request.</li>
+<li><strong>Local certificate.</strong> The default certificate is self-signed. Check its
+SHA-256 fingerprint before signing in. Some players will reject it.
+You can upload your own matching certificate chain and private key.</li>
+</ul>
+<p>Set a password and verify the displayed URL from another network. The installer
+does not change DNS or firewall rules. For IP certificates, check renewals
+with <code>sudo systemctl list-timers --all 'crabserver-acme-*'</code>. The host timer
+runs three times a day and the server reloads the certificate automatically.
+If you plan to downgrade to a version before 0.3.0, keep a private copy of
+your original <code>accs.db</code>. Older versions cannot read Argon2id accounts.</p>
 <h3 id="install--manage-the-server">Manage the server</h3>
 <p>Run these commands <strong>on the server</strong>. Replace <code>--backend systemd</code> with
 <code>--backend docker</code> for a container created by this installer. To change
@@ -2094,14 +2381,19 @@ CRAB_MEMORY_MIB=128
 <a href="#access--логин-и-пароль">авторизацию</a>. Для настройки сначала оставьте
 привязку к <code>127.0.0.1</code>.</p>
 <ol>
-<li>Подготовьте файл <code>accs.db</code> с учётной записью <strong>вне каталога проекта</strong>,
-например <code>$HOME/crabserver-private/accs.db</code>. Храните его с правами <code>600</code>.</li>
+<li>В <a href="#install">мастере Linux</a> достаточно включить вход при установке или
+с <code>--backend docker --configure</code>. Следующие команды нужны при ручном запуске
+из исходников. Подготовьте <a href="#access--первый-администратор-без-мастера">файл администратора</a>
+<strong>вне каталога проекта</strong>, например <code>$HOME/crabserver-private/accs.db</code>.
+Храните его с правами <code>600</code>.</li>
 <li>Остановите сервис и скопируйте данные во внутренний том с правами
-пользователя контейнера. Команда заменяет ранее заданные учётные записи.</li>
+пользователя контейнера. Если в томе уже есть <code>accs.db</code>, управляйте
+пользователями в панели. Команда ниже сохраняет существующий файл.</li>
 </ol>
 <pre><code class="language-sh">docker compose stop crabserver
 docker compose run --rm --no-deps -T --entrypoint /bin/sh crabserver -ec '
     umask 077
+    set -C
     cat &gt; /data/accs.db
 ' &lt; &quot;$HOME/crabserver-private/accs.db&quot;
 </code></pre>
@@ -2613,7 +2905,9 @@ python3 scripts/check_gst_memory.py --loops 1 --hdr
 Открывайте такой доступ только в доверенной сети. Не перенаправляйте порт
 незащищённой панели с роутера в интернет.</p>
 <h2 id="access--права-администратора">Права администратора</h2>
-<p>Без авторизации откройте <a href="http://127.0.0.1:8090/" target="_blank" rel="noopener noreferrer">локальную панель</a> именно
+<p>При включённом <code>--httpauth</code> для управления сервером войдите с ролью
+администратора. Другим пользователям видны только доступные им настройки.
+Без авторизации откройте <a href="http://127.0.0.1:8090/" target="_blank" rel="noopener noreferrer">локальную панель</a> именно
 на машине с сервером. Вход по сетевому IP без пароля даёт права обычного
 клиента. Для полноценного управления с другого устройства настройте авторизацию
 и защищённое соединение.</p>
@@ -2651,40 +2945,114 @@ python3 scripts/check_gst_memory.py --loops 1 --hdr
 и переходов с HTTPS на HTTP. Если запрос не доходит до сервера, проверьте
 разрешения сайта и схему адреса. Добавление сайта в WAF не изменит правила браузера.</p>
 <h2 id="access--логин-и-пароль">Логин и пароль</h2>
+<p>Самый простой способ на Linux — включить вход при <a href="#install">установке</a>
+или повторить мастер с <code>--configure</code>. Создайте администратора. После
+перезапуска войдите в панель и откройте <strong>Настройки → Безопасность</strong>.
+В этом разделе изменения применяются сразу. Для управления учётными
+записями нужен сервер с <code>--httpauth</code> и доступом на запись.</p>
+<h3 id="access--кто-что-может-делать">Кто что может делать</h3>
+<table>
+<thead>
+<tr>
+<th>Роль</th>
+<th>Права</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Только просмотр (<code>viewer</code>)</td>
+<td>Открывает доступные раздачи. Не может добавить торрент, удалить его или изменить общую историю.</td>
+</tr>
+<tr>
+<td>Пользователь (<code>user</code>)</td>
+<td>Может добавлять торренты из плеера и управлять библиотекой. Не управляет сервером и учётными записями.</td>
+</tr>
+<tr>
+<td>Администратор (<code>admin</code>)</td>
+<td>Управляет настройками, пользователями, WAF и остановкой сервера из собственной панели.</td>
+</tr>
+</tbody>
+</table>
+<p>В <strong>Пользователи → Добавить пользователя</strong> укажите имя, роль и пароль.
+Для нового пароля нужно от 12 символов до 1024 байт. Можно ограничить
+число одновременных просмотров на всю учётную запись. <code>0</code> снимает лимит,
+<code>1</code>–<code>100</code> задаёт число просмотров. Параллельные запросы диапазонов
+одного файла из одного сеанса делят одно место. При превышении лимита
+плеер получит HTTP 429. После обрыва HLS место может оставаться занятым
+до 30 секунд. Изменение пароля завершает сеансы и отзывает ключи пользователя.</p>
+<h3 id="access--как-подключить-телевизор">Как подключить телевизор</h3>
 <ol>
-<li>Определите <a href="#administration--где-лежат-данные">папку данных</a>.
-Создайте в ней текстовый файл <code>accs.db</code> в формате JSON, без расширения
-<code>.txt</code>. На Windows сохраните его в UTF-8 без BOM.</li>
-<li>Впишите своё имя пользователя и уникальный пароль. Имя не должно содержать
-двоеточие. Оба значения обязательны. Ниже показан только формат.</li>
+<li>Войдите как администратор и выберите <strong>Безопасность → Устройства → Выдать ключ</strong>.</li>
+<li>Выберите учётную запись и дайте ключу понятное имя, например «Гостиная».
+Для готовой библиотеки достаточно просмотра. Если плеер сам добавляет
+magnet-ссылки, нужны права пользователя у учётной записи и у ключа.
+Ключ устройства не даёт административных прав.</li>
+<li>Скопируйте ключ сразу. Сервер покажет его один раз. В настройках плеера
+укажите адрес сервера, логин выбранного пользователя и <strong>ключ вместо
+пароля</strong>. Клиент должен поддерживать HTTP Basic. Для своего приложения
+можно использовать <code>Authorization: Bearer &lt;ключ&gt;</code>. Не передавайте ключ в URL.</li>
+<li>Если устройство потеряно, нажмите <strong>Отозвать</strong> рядом с его названием.
+Чтобы отключить один браузер, откройте <strong>Входы</strong> и завершите его сеанс.
+В этом же разделе видны последние 256 событий входа. Завершение сеанса
+не запрещает повторный вход с действующим паролем или ключом.</li>
 </ol>
-<pre><code class="language-json">{
-  &quot;viewer&quot;: &quot;замените-на-собственный-пароль&quot;
-}
+<p>Для проверки локального подключения выполните <code>curl -u viewer http://127.0.0.1:8090/version</code>,
+подставив свой логин. На запрос пароля введите ключ. Маршрут <code>/echo</code>
+открыт даже при включённой авторизации. <a href="https://www.rfc-editor.org/rfc/rfc7617" target="_blank" rel="noopener noreferrer">HTTP Basic</a>
+и Bearer требуют защищённого канала при передаче через сеть. Оставьте
+<code>--public-media</code> выключенным, если доступ к медиассылкам должен требовать входа.</p>
+<h3 id="access--второй-фактор">Второй фактор</h3>
+<p>В панели администратора откройте <strong>Безопасность → Второй фактор</strong>.
+Введите свой пароль, нажмите <strong>Получить QR-код</strong> и отсканируйте код
+приложением-аутентификатором с поддержкой TOTP. QR-код создаётся локально.
+Подтвердите шестизначный код в течение пяти минут. Нажмите <strong>Копировать коды</strong>
+и сохраните восемь запасных кодов в защищённом месте отдельно от телефона.
+Каждый резервный код действует один раз.</p>
+<p>Войдите заново. Пароль этой учётной записи больше не подходит для Basic.
+Для телевизоров используйте ключи устройств. Если код уже использован,
+дождитесь следующего. При потере телефона войдите с запасным кодом,
+отключите второй фактор с помощью ещё одного кода и подключите новый
+аутентификатор. Серверу нужна запись в <code>accs.db</code>, чтобы исключить повторное
+использование кодов. В режиме <code>--rdb</code> вход с TOTP недоступен.</p>
+<h3 id="access--первый-администратор-без-мастера">Первый администратор без мастера</h3>
+<p>Остановите сервер. Если у вас уже есть <code>accs.db</code>, переходите к
+<a href="#administration--обновление">обновлению и резервным копиям</a>. Старый формат
+<code>{&quot;имя&quot;:&quot;пароль&quot;}</code> при запуске с <code>--httpauth</code> автоматически преобразуется
+в Argon2id, у всех старых записей сохраняются права администратора.
+Проверьте их на вкладке <strong>Пользователи</strong>. При <code>--rdb</code> файл не меняется.</p>
+<p>Для новой установки скопируйте <code>examples/init_access.py</code> из
+<a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-Documentation.zip" target="_blank" rel="noopener noreferrer">архива документации</a>
+в папку программы или сохраните там пример ниже как <code>init_access.py</code>.
+Запустите его из этой папки командой <code>python3 init_access.py</code> или
+<code>py init_access.py</code> в Windows. Если используете другой каталог данных,
+замените <code>data</code> на ваш путь. Пароль передаётся команде <code>--hash-password</code>
+через стандартный ввод без завершающего перевода строки.</p>
+<pre><code class="language-python">from getpass import getpass
+import json
+import os
+from pathlib import Path
+import subprocess
+
+binary = Path(&quot;CrabServer.exe&quot; if os.name == &quot;nt&quot; else &quot;CrabServer&quot;).resolve()
+directory = Path(&quot;data&quot;)
+directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+password = getpass(&quot;Пароль администратора: &quot;)
+if len(password) &lt; 12 or len(password.encode()) &gt; 1024 or password != getpass(&quot;Повторите: &quot;):
+    raise SystemExit(&quot;Проверьте длину и совпадение паролей&quot;)
+digest = subprocess.check_output([binary, &quot;--hash-password&quot;], input=password.encode())
+record = {&quot;admin&quot;: {&quot;role&quot;: &quot;admin&quot;, &quot;password_hash&quot;: digest.decode().strip()}}
+fd = os.open(directory / &quot;accs.db&quot;, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, &quot;w&quot;, encoding=&quot;utf-8&quot;) as output:
+    json.dump(record, output)
 </code></pre>
-<ol start="3">
-<li>Файл содержит пароли в открытом виде. Дайте доступ только владельцу процесса.
-На Linux для службы из руководства выполните</li>
-</ol>
-<pre><code class="language-sh">sudo chown crabserver:crabserver /var/lib/crabserver/accs.db
-sudo chmod 600 /var/lib/crabserver/accs.db
-</code></pre>
-<ol start="4">
-<li>Включите <code>--httpauth</code> и перезапустите сервер. Для systemd можно добавить
-<code>CRAB_HTTPAUTH=true</code> в <code>/etc/default/crabserver</code>. Для Docker используйте
-<a href="#docker--администрирование-и-автозапуск">инструкцию для контейнера</a>.</li>
-<li>Откройте панель и введите данные. Для проверки локального входа из терминала
-выполните <code>curl -u viewer http://127.0.0.1:8090/version</code>. Пароль запросит
-<code>curl</code>. Маршрут <code>/echo</code> открыт и при включённой авторизации.</li>
-</ol>
-<p>В файле можно указать несколько пар логин–пароль. У них нет разделения
-на роли. Даже пользователь с именем <code>viewer</code> сможет администрировать сервер
-при входе через его собственную панель. Не добавляйте пароль в URL потока.</p>
-<p><a href="https://www.rfc-editor.org/rfc/rfc7617" target="_blank" rel="noopener noreferrer">HTTP Basic</a> передаёт учётные данные
-без шифрования при обычном HTTP. Для передачи через сеть используйте HTTPS
-или защищённый туннель. Если плеер не передаёт пароль, сначала попробуйте
-другой плеер. Флаг <code>--public-media</code> разрешает доступ по медиассылке без входа
-для раздач из библиотеки. Оставьте его выключенным, если файлы должны быть закрыты.</p>
+<p>Скрипт не перезаписывает существующий файл. Предоставьте доступ к нему
+только пользователю службы. На Windows проверьте права в свойствах файла.
+Для службы Linux из руководства используйте владельца <code>crabserver:crabserver</code>
+и режим <code>600</code>. Защищайте также резервные копии. В <code>accs.db</code> могут храниться
+секреты TOTP.</p>
+<p>Запустите <code>./CrabServer --path ./data --httpauth</code> и войдите как <code>admin</code>.
+Для systemd добавьте <code>CRAB_HTTPAUTH=true</code> в <code>/etc/default/crabserver</code>
+и перезапустите службу. Для Docker используйте <a href="#docker--администрирование-и-автозапуск">инструкцию для контейнера</a>.</p>
 <h2 id="access--https">HTTPS</h2>
 <p>Для Linux используйте <a href="#install--внешний-адрес-vps">режим VPS</a>, если хотите
 настроить HTTPS через мастер. Он не включает обычный HTTP на внешнем IP.</p>
@@ -2730,12 +3098,29 @@ sudo chmod 600 /var/lib/crabserver/accs.db
 доступны в <strong>Расширенные → Сертификат HTTPS</strong> при включённом TLS.
 Распространяйте только открытый сертификат. Сгенерированный файл
 <code>crabserver.pem</code> на диске содержит и закрытый ключ.</p>
-<p>Если перед сервером стоит обратный прокси, укажите внешний адрес через
-<code>--public-url</code>, оставьте сам сервер доступным только прокси и настройте
-авторизацию. Для перемотки прокси должен пропускать запросы <code>Range</code> и ответы
-<code>206</code>. WAF учитывает IP прямого соединения. Локальный прокси может иметь
-права администратора, а клиенты за ним могут выглядеть как один адрес.
-<a href="#waf">Как читать журнал и фильтровать запросы</a>.</p>
+<h3 id="access--домен-через-обратный-прокси">Домен через обратный прокси</h3>
+<p>Мастер Linux позволяет <a href="#install--внешний-адрес-vps">оставить TLS на прокси</a>.
+Для ручного запуска укажите <code>--ip 127.0.0.1 --port 8090 --httpauth --public-url https://media.example.org</code>.
+Настройте DNS и действующий сертификат домена на своём прокси. Проверьте,
+что внутренний порт доступен только этому прокси. Пример для блока
+<code>server</code> с HTTPS в nginx на том же компьютере</p>
+<pre><code class="language-nginx">location / {
+    proxy_pass http://127.0.0.1:8090;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_buffering off;
+}
+</code></pre>
+<p>Для перемотки прокси должен пропускать <code>Range</code> и ответы <code>206</code>.
+Чтобы <a href="#waf">журнал WAF</a> и история входов различали клиентов, укажите
+<code>--trusted-proxy 127.0.0.1</code> или <code>CRAB_TRUSTED_PROXY=127.0.0.1</code>, только если
+nginx заменяет <code>X-Real-IP</code> адресом соединения, как в примере. Для Docker
+проверьте адрес источника <strong>со стороны контейнера</strong>. При сомнении оставьте
+поле пустым. Без настройки сервер учитывает IP прямого соединения.
+Не доверяйте заголовкам от произвольных клиентов и не включайте этот
+режим без авторизации.</p>
 <h2 id="access--локальные-источники">Локальные источники</h2>
 <p>Параметр <code>--allow-local-sources</code> разрешает обращения по ссылкам на <code>.torrent</code>
 и к явно заданным пирам в частной сети. Он может понадобиться, если
@@ -2801,7 +3186,17 @@ sudo chmod 600 /var/lib/crabserver/accs.db
 <li><strong>Дополнительные веб-плееры</strong> работают с <code>--lan</code>. Запишите полный адрес, например <code>https://player.example.org</code>, без маски, пути и строки запроса. Для нестандартного порта укажите его явно. <a href="#access--веб-плееры">Настройка доступа для веб-плееров</a>.</li>
 </ul>
 <p>Правила доменов относятся к заявленному источнику входящего HTTP-запроса. Они не фильтруют DNS, исходящие подключения или трафик торрент-пиров. Если приложение не передаёт заголовки источника, определить его сайт по ним невозможно.</p>
-<p>IP берётся из сетевого соединения. Заголовки <code>Forwarded</code> и <code>X-Forwarded-For</code> на него не влияют. За общим прокси сервер может видеть один адрес для многих клиентов, а при локальном проксировании запросы могут иметь права локального администратора. Учитывайте это при настройке авторизации, лимитов и блокировок.</p>
+<p>По умолчанию WAF видит IP сетевого соединения. Заголовки <code>Forwarded</code>
+и <code>X-Forwarded-For</code> не влияют на это значение. Если запросы приходят
+от одного обратного прокси, пользователи могут делить общий лимит запросов.
+Для раздельного учёта включите <code>--httpauth</code> и укажите <code>--trusted-proxy</code>
+с точным IP прокси. Прокси должен <strong>заменять</strong> <code>X-Real-IP</code> адресом клиента.
+Сервер принимает только одно значение от указанного прокси. Для запроса с
+двумя заголовками или некорректным адресом останется IP соединения.
+<a href="#access--домен-через-обратный-прокси">Как настроить nginx</a>.</p>
+<p>После успешной авторизации события запросов содержат имя учётной записи.
+Для разбора входов откройте <strong>Настройки → Безопасность → Входы</strong>.
+<a href="#access--как-подключить-телевизор">Как отозвать ключ одного устройства</a>.</p>
 <h2 id="waf--защита">Защита</h2>
 <table>
 <thead>
@@ -3049,6 +3444,9 @@ JSON для настроек или истории. Нажмите <strong>Со�
 <li>В папке могут находиться учётные записи <code>accs.db</code>, ключи сертификатов,
 конфигурация Telegram, списки трекеров, каталог поиска и кэш раздач.
 Отдельно учтите абсолютные пути к файлам, которые передавали при запуске.</li>
+<li>Если сертификат IP продлевает мастер, сохраните также закрытый каталог
+<code>/var/lib/crabserver-acme-systemd</code> или <code>/var/lib/crabserver-acme-docker</code>.
+На новом IP запустите <a href="#install--внешний-адрес-vps">настройку сертификата</a> заново.</li>
 </ul>
 <h2 id="administration--резервная-копия">Резервная копия</h2>
 <ol>
@@ -3072,6 +3470,12 @@ tar -tzf &quot;$backup&quot;
 Если сейчас нужна только копия, верните службу командой
 <code>sudo systemctl start crabserver</code>.</p>
 <h2 id="administration--обновление">Обновление</h2>
+<p><strong>Переход с 0.2.x на 0.3.0 и новее.</strong> При первом запуске с <code>--httpauth</code>
+и правом записи сервер заменяет строковые пароли в <code>accs.db</code> на записи
+с хешами Argon2id. Логин и пароль останутся прежними. Все старые пользователи
+получат роль администратора. Проверьте роли и выдайте <a href="#access--как-подключить-телевизор">ключи плеерам</a>.
+В режиме <code>--rdb</code> запись на диск отключена. Мастер сохраняет копию до миграции.
+При ручной установке сделайте её сами и ограничьте доступ к старым паролям.</p>
 <p>Для установки через мастер Linux используйте <a href="#install--обслуживание-сервера">команды обслуживания</a>.
 Проверка обновлений доступна и при остановленной службе. Перед откатом
 или сменой пользователя systemd мастер сохранит копию в <code>/var/backups/crabserver</code>.
@@ -3101,6 +3505,12 @@ curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8090/ec
 отдельно от клиента. В собственном приложении обновите <a href="#mobile">библиотеку</a>
 и пересоберите приложение.</p>
 <h2 id="administration--восстановление">Восстановление</h2>
+<p>Версии до 0.3.0 не читают хеши Argon2id. При откате используйте копию
+<code>accs.db</code>, сделанную <strong>до</strong> обновления. Мастер остановит откат, если
+обнаружит несовместимые записи. Ключи устройств, роли и второй фактор
+в старой версии работать не будут. Сначала закройте внешний доступ
+и проверьте вход локально. Учитывайте, что восстановление старой копии
+может вернуть отозванные ключи или ранее использованные запасные коды.</p>
 <p>Остановите процесс. Сохраните текущее состояние отдельно и восстановите
 копию <strong>в пустой каталог</strong>. Не объединяйте файлы нескольких версий базы.
 Укажите восстановленный каталог в <code>--path</code> либо верните ему прежнее имя.
@@ -4296,7 +4706,67 @@ curl -fsS &quot;$base/torrents&quot; --json &quot;{\&quot;action\&quot;:\&quot;d
 <p>За роутером <code>WebTorrentSTUN</code> задаёт адрес STUN в виде <code>хост:порт</code> (по умолчанию <code>stun.cloudflare.com:3478</code>). Внешний сервер STUN видит IP и UDP-порт. При пустом поле используется только прямое подключение. В режиме <code>--allow-local-sources</code> разрешены частные адреса и для локального теста используется адрес интерфейса. Relay-серверы TURN не подключаются. При ограничениях NAT соединение может не установиться.</p>
 <h2 id="api--администрирование">Администрирование</h2>
 <p><a href="#telegram">Telegram-бот</a> поддерживает управление в личном чате с явным списком разрешённых ID. При запросе администратора <code>GET /version</code> возвращает <code>telegram: true</code>, если клиент включён.</p>
-<p>Администратор работает с локального компьютера через loopback либо входит с <code>--httpauth</code>. Для браузера нужен собственный origin сервера. Открытие панели по LAN-адресу без пароля даёт права обычного клиента. Параметр <code>--lan</code> разрешает запросы веб-плееров с поддерживаемых доменов к маршрутам воспроизведения. Некоторые параметры сети, путей и доступа к индексаторам скрыты от таких запросов.</p>
+<p>При включённом <code>--httpauth</code> сервер различает администратора (<code>admin</code>),
+пользователя (<code>user</code>) и зрителя (<code>viewer</code>). Проверяйте <code>role</code> и <code>admin</code> в
+<code>GET /version</code>. Управление доступно администратору с собственного origin
+сервера. Без пароля административные права есть только у локального клиента.
+<code>--lan</code> открывает поддерживаемым веб-плеерам маршруты просмотра. Поля с
+настройками сети, путями и ключами индексаторов для них скрыты.</p>
+<h3 id="api--вход-и-ключи-устройств">Вход и ключи устройств</h3>
+<p>В плеере передавайте заголовок <code>Authorization: Bearer &lt;ключ устройства&gt;</code>
+или HTTP Basic с логином и ключом вместо пароля. Заголовок нужен и при
+повторных запросах диапазонов, плейлистов и сегментов. Не включайте секрет
+в URL, журнал или текст ошибки. С включённым вторым фактором обычный пароль
+для Basic не работает. <a href="#access--как-подключить-телевизор">Как выдать ключ</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Запрос</th>
+<th>Действие</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>POST /auth/login</code></td>
+<td>JSON с <code>name</code>, <code>password</code> и при необходимости <code>code</code>. В ответе роль и cookie сеанса на 12 часов с <code>HttpOnly</code> и <code>SameSite=Strict</code>. Через HTTPS устанавливается <code>Secure</code>.</td>
+</tr>
+<tr>
+<td><code>POST /auth/logout</code></td>
+<td>Завершить текущий сеанс и удалить cookie. Передайте пустой объект <code>{}</code>.</td>
+</tr>
+<tr>
+<td><code>GET /security</code></td>
+<td>Администратор получает учётные записи, устройства, сеансы и журнал входов.</td>
+</tr>
+<tr>
+<td><code>POST /security</code></td>
+<td>Выполнить одно действие от имени администратора. Для записи нужен управляемый файл <code>accs.db</code> и выключенный <code>--rdb</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Для POST указывайте <code>Content-Type: application/json</code>. Если <code>/auth/login</code>
+вернул HTTP 200 и <code>{&quot;second_factor&quot;:true}</code>, пароль принят, но сеанс ещё
+не создан. Повторите запрос с теми же <code>name</code> и <code>password</code> и добавьте <code>code</code>.
+Передайте шестизначный код приложения строкой, чтобы сохранить начальные
+нули, или используйте один резервный код. После успешного входа сервер
+возвращает <code>role</code> и устанавливает cookie.</p>
+<p>В <code>/security</code> передайте поле <code>action</code>. Для создания пользователя нужны <code>create</code>, <code>name</code>, <code>password</code>,
+<code>role</code> и при необходимости <code>max_streams</code>. Пример выдачи отдельного ключа
+для уже существующей учётной записи <code>family</code></p>
+<pre><code class="language-json">{
+  &quot;action&quot;: &quot;issue&quot;,
+  &quot;name&quot;: &quot;family&quot;,
+  &quot;label&quot;: &quot;Телевизор в гостиной&quot;,
+  &quot;role&quot;: &quot;viewer&quot;
+}
+</code></pre>
+<p>Ответ содержит <code>id</code> и <code>token</code>. Второй раз получить значение <code>token</code> нельзя.
+Для отзыва передайте <code>{&quot;action&quot;:&quot;revoke&quot;,&quot;name&quot;:&quot;family&quot;,&quot;id&quot;:&quot;&lt;id ключа&gt;&quot;}</code>.
+<code>disconnect</code> принимает <code>id</code> сеанса. Для изменения пользователей доступны
+<code>update</code> и <code>remove</code>. Второй фактор настраивается через <code>begin_totp</code>,
+<code>enable_totp</code> и <code>disable_totp</code>. При превышении <code>max_streams</code> возвращается
+HTTP 429. Поле <code>Retry-After</code> указывает время до следующей попытки в секундах.</p>
+<h3 id="api--остальные-методы-управления">Остальные методы управления</h3>
 <ul>
 <li><a href="#waf">Управление WAF</a> доступно администратору. <code>GET /waf</code> показывает фильтры, предупреждения, встроенные домены, ловушки и объект <code>protection</code>. В <code>POST /waf</code> можно передать весь объект <code>protection</code> для замены настроек защиты или опустить его, чтобы их сохранить. <code>POST /waf</code> принимает строки <code>whitelist</code>, <code>blacklist</code>, <code>referers</code> и необязательную строку <code>player_origins</code> с одним правилом на строку. В <code>player_origins</code> принимаются полные HTTP(S) адреса веб-плееров без пути и масок. Они работают при <code>--lan</code> и не отменяют запреты WAF. Поддерживаются отдельные IP, диапазоны и CIDR. В панели используется <code>POST /waf?checked=true</code>. Если строка некорректна или правила запретят текущий запрос, сервер вернёт HTTP 400 и оставит предыдущие списки.</li>
 <li><code>GET /waf/activity</code> возвращает журнал, сводки по IP, источникам и ботам и список временных блокировок. Фильтры и примеры приведены в <a href="#waf--api">описании журнала</a>.</li>
@@ -4342,6 +4812,16 @@ python3 scripts/check_memory.py --file-mib 64 --loops 2 --cache-mib 16 --piece-k
 <p>Скрипт собирает релиз и <code>examples/local_seed.rs</code>, запускает их отдельными процессами и добавляет magnet. Файл строится из блоков по 1 МиБ через SHAKE128 от десятичного номера блока. Для проверки неполной последней части в конце добавлено 16 байт. Если сборка уже актуальна, есть флаг <code>--skip-build</code>.</p>
 <p>После предзагрузки скрипт полностью вычитывает файл указанное число раз с проверкой каждого блока, делает восемь перемоток, десять прерванных запросов и до четырёх параллельных чтений. При <code>--reopens</code> он повторно добавляет раздачу, прогревает, читает 4 МиБ со смещением и закрывает. После каждого <code>drop</code> проверяет, что резерв и заполнение равны нулю. Скрипт опрашивает <code>ps -o rss= -p PID</code> и <code>/version</code> с интервалом примерно 100 мс. Это выборочные измерения, между ними возможны более высокие кратковременные пики.</p>
 <h2 id="memory--кэш-и-медленные-пиры">Кэш и медленные пиры</h2>
+<p>Размер кэша ограничивает данные раздачи. У каждого подключения к пиру
+есть отдельный буфер приёма на 64 КиБ. Для прямой передачи сервер повторно
+использует до восьми свободных буферов по 64 КиБ на HTTP-ответ. Они
+выделяются по мере необходимости и освобождаются после завершения ответа.
+Данные, которые сеть ещё отправляет плееру, учитываются отдельно.</p>
+<p>Один запрос к пиру обычно соответствует блоку 16 КиБ. Сначала сервер
+держит в очереди до 48 запросов на пира. Для быстрого пира очередь может
+вырасти до 256 запросов. Если пир объявил меньший лимит, действует он.
+Запросы резервируют место внутри кэша, поэтому длину очереди не нужно
+прибавлять к размеру кэша при расчёте RAM.</p>
 <p>При перемотке в MKV чтение заголовка и индекса часто повторяется. Проверенные части остаются в кэше до нехватки места. Сначала вытесняется часть вне активных окон чтения, к которой дольше всего не обращались. Лимит кэша сохраняется.</p>
 <p>Если пир перестал отдавать блоки нужной части, другой пир может продолжить загрузку с сохранением уже полученных блоков. Это уменьшает риск таймаута HLS, если в раздаче есть другой источник с нужными данными. Для проверки служит тест <code>tests/engine/slow_peer.rs</code> с двумя локальными TCP-пирами.</p>
 <h2 id="memory--результаты-прямого-потока-на-mac-с-apple-m4">Результаты прямого потока на Mac с Apple M4</h2>
@@ -4404,6 +4884,10 @@ python3 scripts/check_memory.py --file-mib 64 --loops 2 --cache-mib 16 --piece-k
 <p>При 100 полных проходах проверено 53 687 092 800 байт без учёта перемоток. В отдельном тесте на 1000 открытий RSS после 100-го закрытия составлял 19,41 МиБ, после 300-го — 21,56 МиБ, после 400-го и 1000-го — 22,44 МиБ. В прогоне на 5000 открытий RSS после 1000-го закрытия составлял 23,61 МиБ, после 2000-го — 24,95 МиБ. С 2500-го по 5000-е значение оставалось на уровне 25,08 МиБ. Резерв RAM после закрытия был нулевым во всех шести тестах.</p>
 <p>Последние две команды проверяют крайние случаи. В первом тесте в кэш помещается ровно одна часть. Отмена запроса во время загрузки этой части должна позволить получить данные по другому смещению. Во втором тесте в 8 МиБ предзагрузки помещается 512 мелких частей. Проверена загрузка обоих файлов целиком по два раза, с перемотками и прерываниями. Тесты <code>cancelling_a_partial_piece_wakes_a_seek_with_one_cache_slot</code> и <code>parked_preload_keeps_filling_after_the_first_batch_of_tiny_pieces</code> дополнительно проверяют, что сервер не ждёт пятисекундного таймера пира.</p>
 <h2 id="memory--сравнение-с-torrserver">Сравнение с TorrServer</h2>
+<p><a href="#comparison--скорость-и-память">Сравнение без ограничения скорости</a>
+показывает, как быстро оба сервера передают один и тот же файл по локальному
+соединению. В приведённом ниже более раннем тесте на Mac клиент ограничивал
+скорость чтения для измерения памяти при одинаковой нагрузке.</p>
 <p>Отдельный прогон сравнивал CrabServer с исходным TorrServer MatriX.152 на том же Mac. Для запуска Go-сервера использована тестовая точка входа, которая задаёт настройки до <code>web.Start()</code>. Обработчики запросов, кэш и торрент-движок взяты из исходников без изменений. Сборка Go 1.26.0 с <code>-trimpath</code>. Использовались два новых процесса каждого сервера, каждый со своей пустой базой.</p>
 <p>Оба сервера подключались к одному локальному HTTP-трекеру и одному отдельному TCP-пиру. DHT, uTP, LPD, UPnP, дополнительные трекеры и отдача частей выключены. Кэш в RAM равен 16 МиБ, предзагрузка — 50%, чтение вперёд — 95%, тайм-аут — 30 с. Файл тот же, что в первом тесте. Его v1-хеш — <code>ddcc04bb0b7710f0efe2b942e9641c4568215ca2</code>.</p>
 <p>В каждом процессе клиент добавлял magnet, запрашивал предзагрузку и читал файл одним HTTP-запросом с <code>Range</code> и ответом 206. Потребление данных ограничивалось в клиенте до 64 МиБ/с. Все полученные байты сверялись с файлом. RSS процесса сервера снимался примерно каждые 50 мс, включая две секунды после <code>drop</code>. Порядок в таблице соответствует порядку запуска.</p>
@@ -4644,10 +5128,25 @@ python3 scripts/check_gst_memory.py --loops 2 --hdr --sequential --gpu-tone
 <article id="project" data-group="О проекте" tabindex="-1">
 <h1 id="project--crabserver">CrabServer</h1>
 <p>CrabServer позволяет смотреть видео из торрента, пока оно загружается.
-Мы разрабатываем сервер в первую очередь для <strong>PRISMA</strong>. Смотреть видео
-также можно в <strong>Lampa</strong>, <strong>VoKino</strong> и других приложениях с поддержкой TorrServer.</p>
-<p>Сервер написан на Rust. В одном исполняемом файле собраны торрент-клиент,
-библиотека, веб-панель с плеером и HTTP API.</p>
+Подключить сервер можно в <strong>PRISMA</strong>, <strong>Lampa</strong>, <strong>VoKino</strong> и других
+приложениях с поддержкой TorrServer.
+В одном исполняемом файле собраны торрент-клиент на Rust, библиотека,
+веб-панель с плеером и HTTP API.</p>
+<h2 id="project--чем-crabserver-отличается-от-torrserver">Чем CrabServer отличается от TorrServer</h2>
+<ul>
+<li><strong>Прямой поток.</strong> В локальном тесте на Linux ARM64 CrabServer 0.3.0
+передал исходное 4K-видео со скоростью 806 МиБ/с, TorrServer MatriX.152 —
+483 МиБ/с. Это медианы 10 запусков с одним сидом, частями по 256 КиБ,
+кэшем 64 МиБ и включённым быстрым чтением. В интернете скорость зависит
+от пиров и сети.</li>
+<li><strong>Память.</strong> Можно задать размер кэша одной раздачи и общий лимит RAM
+для кэшей всех раздач. Это удобно, когда дома смотрят сразу несколько фильмов.</li>
+<li><strong>Доступ.</strong> Для телевизора можно выпустить отдельный ключ с правом просмотра.
+Его легко отозвать, сохранив доступ на остальных устройствах. Для панели
+доступны роли, второй фактор и журнал входов. Пароли хранятся в виде хешей Argon2id.</li>
+</ul>
+<p><a href="#comparison">Сравнение с TorrServer и методика замеров</a> ·
+<a href="#access--логин-и-пароль">Настройка доступа</a></p>
 <h2 id="project--установка-и-обновление-на-linux">Установка и обновление на Linux</h2>
 <p>Выполните команду в терминале сервера. Нужны <code>curl</code>, Python 3.9+ и права
 <code>sudo</code> или root. Для контейнера заранее установите
@@ -4657,10 +5156,10 @@ python3 scripts/check_gst_memory.py --loops 2 --hdr --sequential --gpu-tone
 <p>Выберите язык <strong>1 — Русский</strong> или <strong>2 — English</strong>, затем <strong>systemd</strong> или
 <strong>Docker Compose</strong>. Мастер предложит порт, кэш, логин и пароль, прямой поток,
 GStreamer или FFmpeg. Чтобы сменить настройки или пароль, повторите команду.</p>
-<p><strong>Для доступа к VPS по IP или домену</strong> выберите <strong>VPS · внешний адрес, HTTPS
-и пароль</strong>. Для уже установленного сервера добавьте <code>--configure</code>, как в
-<a href="#install--внешний-адрес-vps">инструкции для VPS</a>. Мастер покажет
-адрес с выбранным портом. Локальный режим оставляет доступ только с сервера.</p>
+<p><strong>На VPS</strong> выберите доступ по IP с сертификатом Let's Encrypt и автопродлением
+или подключите свой домен через обратный прокси. Во втором случае мастер
+оставит внутренний HTTP-порт на <code>127.0.0.1</code>. Для уже установленного сервера
+добавьте <code>--configure</code>, как в <a href="#install--внешний-адрес-vps">инструкции для VPS</a>.</p>
 <p><strong>English</strong> · Select <strong>2</strong> at the first prompt or start the <a href="#install--english">English installer</a> directly.</p>
 <pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en
 </code></pre>
@@ -4707,6 +5206,9 @@ For English prompts, add <code>--lang en</code> after <code>sh -s --</code>.</p>
 </table>
 <p><code>0.2.1</code> и <code>crabmedia</code> — примеры. Если установлены оба варианта, добавьте
 <code>--backend systemd</code> или <code>--backend docker</code>.
+Перед обновлением сохраните закрытую копию <code>accs.db</code>. При первом запуске
+с <code>--httpauth</code> сервер переводит старые пароли в хеши. Для отката на версию
+до 0.3 потребуется <a href="#administration--восстановление">исходный файл</a>.
 <a href="#install--обслуживание-сервера">Команды и резервные копии</a> · <a href="#install--установка-из-файлов">Установка из файлов</a> · <a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/install.py" target="_blank" rel="noopener noreferrer">Код мастера</a></p>
 <h2 id="project--скачать-для-своего-устройства">Скачать для своего устройства</h2>
 <table>

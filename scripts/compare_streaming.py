@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
-import signal
+import platform
 import socket
 import statistics
 import struct
@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from check_memory import HTTP, MIB, check, process, wait_for
+from check_memory import HTTP, MIB, check, process
 
 
 LOCAL = "127.0.0.1"
@@ -35,6 +35,11 @@ COMMON = {
     "DisableDHT": True,
     "DisablePEX": True,
     "DisableUPNP": True,
+    "DisableUpload": False,
+    "DownloadRateLimit": 0,
+    "UploadRateLimit": 0,
+    "ConnectionsLimit": 25,
+    "ForceEncrypt": False,
     "EnableLPD": False,
     "EnableBonjour": False,
 }
@@ -68,10 +73,49 @@ def tracker(peer):
             thread.join()
 
 
+@contextmanager
+def seed(source, piece_kib=256):
+    # Use an independent implementation that accepts both plain TCP and
+    # BitTorrent protocol encryption. Neither server is the other's seed.
+    import libtorrent as lt
+
+    files = lt.file_storage()
+    files.add_file(source.name, source.stat().st_size)
+    builder = lt.create_torrent(files, piece_kib * 1024, flags=lt.create_torrent.v1_only)
+    lt.set_piece_hashes(builder, str(source.parent))
+    metadata = lt.torrent_info(builder.generate())
+    session = lt.session({
+        "listen_interfaces": "127.0.0.1:0",
+        "enable_dht": False,
+        "enable_lsd": False,
+        "enable_natpmp": False,
+        "enable_upnp": False,
+        "enable_incoming_utp": False,
+        "enable_outgoing_utp": False,
+    })
+    handle = session.add_torrent({"ti": metadata, "save_path": str(source.parent)})
+    deadline = time.monotonic() + 60
+    while not handle.status().is_seeding or not session.listen_port():
+        check(time.monotonic() < deadline, "Seed failed to verify the input file")
+        time.sleep(0.1)
+    print(json.dumps({"libtorrent": lt.__version__, "piece_bytes": metadata.piece_length()}), flush=True)
+    try:
+        with tracker(f"{LOCAL}:{session.listen_port()}") as url:
+            query = urllib.parse.urlencode({"tr": url})
+            yield f"magnet:?xt=urn:btih:{metadata.info_hashes().v1}&{query}"
+    finally:
+        session.remove_torrent(handle)
+
+
 def memory(pid, name):
     lines = Path(f"/proc/{pid}/status").read_text().splitlines()
     row = next(line for line in lines if line.startswith(name + ":"))
     return round(int(row.split()[1]) / 1024, 2)
+
+
+def sha256(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").digest()
 
 
 def settings(url, **values):
@@ -86,7 +130,7 @@ def settings(url, **values):
         return json.loads(result) if result else None
 
 
-def configure(child, url):
+def configure(child, url, common):
     deadline = time.monotonic() + 30
     while child.poll() is None and time.monotonic() < deadline:
         try:
@@ -98,9 +142,9 @@ def configure(child, url):
             time.sleep(0.05)
     else:
         raise RuntimeError("Server did not start")
-    settings(url, **{**original, **COMMON})
+    settings(url, **{**original, **common})
     current = settings(url)
-    for field, expected in COMMON.items():
+    for field, expected in common.items():
         check(current.get(field) == expected, f"Unexpected {field}: {current.get(field)}")
     time.sleep(0.5)
 
@@ -112,8 +156,10 @@ def stream(url, size, expected):
     with HTTP.open(request, timeout=90) as reply:
         check(reply.status == 206, f"Unexpected status {reply.status}")
         check(int(reply.getheader("Content-Length")) == size, "Unexpected response length")
+        check(reply.getheader("Content-Range") == f"bytes 0-{size - 1}/{size}", "Invalid range")
         first = reply.read(1)
         delay = time.perf_counter() - start
+        check(bool(first), "No data received")
         digest.update(first)
         while block := reply.read(256 * 1024):
             digest.update(block)
@@ -126,7 +172,7 @@ def stream(url, size, expected):
     }
 
 
-def trial(name, binary, magnet, size, expected):
+def trial(name, binary, magnet, size, expected, common=COMMON):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         log = root / "server.log"
@@ -141,7 +187,7 @@ def trial(name, binary, magnet, size, expected):
         query = urllib.parse.urlencode({"link": magnet, "index": 1})
         try:
             with process(args, log) as server:
-                configure(server, base)
+                configure(server, base, common)
                 idle = memory(server.pid, "VmRSS")
                 result = stream(f"{base}/stream/clip.ts?{query}&play", size, expected)
                 result["idle_mib"] = idle
@@ -152,29 +198,35 @@ def trial(name, binary, magnet, size, expected):
             raise
 
 
-def run(args, work):
+def run(args):
     check(os.geteuid() != 0, "Run the benchmark as a regular user")
     check({n for _, n in socket.if_nameindex()} == {"lo"}, "Use an isolated network namespace")
     check(args.rounds > 0, "Use at least one pair of runs")
+    common = {**COMMON, "ResponsiveMode": not args.verified}
     source = args.media.resolve()
     size = source.stat().st_size
-    with source.open("rb") as file:
-        expected = hashlib.file_digest(file, "sha256").digest()
-    print(json.dumps({"bytes": size, "sha256": expected.hex(), "common": COMMON}), flush=True)
-    seed_log = work / "seed.log"
-    command = [args.seed.resolve(), source, "--piece-kib", "256"]
+    check(size > 0, "The test file is empty")
+    expected = sha256(source)
     targets = [("CrabServer", args.crab.resolve()), ("TorrServer", args.torr.resolve())]
+    context = {
+        "kernel": platform.release(),
+        "arch": platform.machine(),
+        "cpus": len(os.sched_getaffinity(0)),
+        "python": platform.python_version(),
+        "binaries": {name: sha256(binary).hex() for name, binary in targets},
+        "bytes": size,
+        "sha256": expected.hex(),
+        "common": common,
+    }
+    print(json.dumps(context), flush=True)
     samples = {name: [] for name, _ in targets}
-    with process(command, seed_log, signal.SIGINT) as seed:
-        info = json.loads(wait_for(seed, seed_log, r'^\{.*"magnet":.*\}$'))
-        with tracker(info["peer"]) as url:
-            magnet = info["magnet"] + "&" + urllib.parse.urlencode({"tr": url})
-            for index in range(args.rounds):
-                for name, binary in targets:
-                    result = trial(name, binary, magnet, size, expected)
-                    print(json.dumps({"round": index + 1, "server": name, **result}), flush=True)
-                    samples[name].append(result)
-                targets.reverse()
+    with seed(source, args.piece_kib) as magnet:
+        for index in range(args.rounds):
+            for name, binary in targets:
+                result = trial(name, binary, magnet, size, expected, common)
+                print(json.dumps({"round": index + 1, "server": name, **result}), flush=True)
+                samples[name].append(result)
+            targets.reverse()
     for name, values in samples.items():
         median = {key: statistics.median(v[key] for v in values) for key in values[0]}
         print(json.dumps({"server": name, "median": median}))
@@ -184,11 +236,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--crab", type=Path, required=True, help="CrabServer binary")
     parser.add_argument("--torr", type=Path, required=True, help="TorrServer binary")
-    parser.add_argument("--seed", type=Path, required=True, help="local_seed example binary")
     parser.add_argument("--rounds", type=int, default=10)
+    parser.add_argument(
+        "--verified",
+        action="store_true",
+        help="Wait for complete verified pieces on both servers (disable ResponsiveMode)",
+    )
+    parser.add_argument(
+        "--piece-kib", type=int, default=256,
+        choices=[16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384],
+        help="BitTorrent piece size in KiB",
+    )
     parser.add_argument("media", type=Path)
-    with tempfile.TemporaryDirectory() as tmp:
-        run(parser.parse_args(), Path(tmp))
+    run(parser.parse_args())
 
 
 if __name__ == "__main__":

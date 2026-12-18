@@ -256,6 +256,37 @@ def domain_name(value):
     return domain
 
 
+def proxy_ip(value):
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        address = None
+    require(
+        address and not address.is_unspecified and not address.is_multicast and "%" not in value,
+        "Укажите один IP прокси без порта или введите «-», чтобы отключить доверие.",
+        "Enter one proxy IP without a port, or type '-' to disable trust.",
+    )
+    return str(address)
+
+
+def choose_proxy_ip(previous):
+    say(
+        "Если прокси перезаписывает X-Real-IP, укажите его IP со стороны CrabServer. "
+        "Тогда WAF и журнал покажут адрес клиента. Enter сохраняет текущую настройку. "
+        "Введите «-», чтобы игнорировать заголовок.",
+        "If the proxy overwrites X-Real-IP, enter its IP as seen by CrabServer. "
+        "WAF and logs will use the client's address. Press Enter to keep the current setting. "
+        "Type '-' to ignore the header.",
+    )
+    label = tr("Доверенный IP прокси", "Trusted proxy IP")
+    while True:
+        reply = input(f"{label} [{previous or '-'}] ").strip() or previous
+        try:
+            return proxy_ip(reply) if reply and reply != "-" else ""
+        except InstallError as error:
+            print(error)
+
+
 def public_ip(value):
     host = public_host(value)
     try:
@@ -726,6 +757,7 @@ class Settings:
     tls_mode: str = "self"
     domain: str = ""
     webroot: str = ""
+    trusted_proxy: str = ""
 
     @property
     def proxy(self):
@@ -743,6 +775,7 @@ class Settings:
         external = env.get("CRAB_INSTALLER_VPS_HOST", "")
         tls_mode = env.get("CRAB_INSTALLER_TLS", "self")
         domain = env.get("CRAB_INSTALLER_DOMAIN", "")
+        trusted = env.get("CRAB_TRUSTED_PROXY", "")
         require(
             tls_mode in ("self", "proxy", "acme")
             and (tls_mode != "acme" or external)
@@ -761,6 +794,7 @@ class Settings:
             vps_host=public_host(external) if external else "",
             tls_mode=tls_mode,
             domain=domain_name(domain) if domain else "",
+            trusted_proxy=proxy_ip(trusted) if trusted else "",
             webroot=env.get("CRAB_INSTALLER_WEBROOT", ""),
             memory=int(env.get("CRAB_MEMORY_MIB", 128)),
             media=media,
@@ -782,6 +816,7 @@ class Settings:
             "CRAB_INSTALLER_TLS": self.tls_mode if self.acme or self.proxy else None,
             "CRAB_INSTALLER_DOMAIN": self.domain or None,
             "CRAB_INSTALLER_WEBROOT": self.webroot or None,
+            "CRAB_TRUSTED_PROXY": self.trusted_proxy or None,
             "CRAB_MEMORY_MIB": self.memory,
             "CRAB_HTTPAUTH": str(self.auth).lower(),
             "CRAB_GST": str(self.media == "gst").lower(),
@@ -867,6 +902,7 @@ class Settings:
                     break
                 except InstallError as error:
                     print(error)
+            self.trusted_proxy = choose_proxy_ip(self.trusted_proxy)
         else:
             address, host = choose_vps(addresses, self.address, self.vps_host, ip_only=mode == "acme")
             if mode == "acme":
@@ -878,7 +914,7 @@ class Settings:
                         "Your IP will appear in public certificate logs. Let's Encrypt terms "
                         "https://letsencrypt.org/repository/",
                     )
-                    if not confirm_change(tr("Принять условия Let's Encrypt?", "Accept the Let's Encrypt terms?")):
+                    if not confirm(tr("Принять условия Let's Encrypt?", "Accept the Let's Encrypt terms?")):
                         raise InstallError(tr("Выпуск отменён.", "Certificate issuance cancelled."))
             else:
                 self.webroot = ""
@@ -888,6 +924,7 @@ class Settings:
                 )
             self.address, self.vps_host = address, host
             self.domain = ""
+            self.trusted_proxy = ""
         self.tls_mode = mode
 
     def edit_address(self, docker):
@@ -917,6 +954,7 @@ class Settings:
             self.tls_mode = "self"
             self.domain = ""
             self.webroot = ""
+            self.trusted_proxy = ""
             if not addresses:
                 say(
                     "Сетевой IP не найден. Для доступа с другого компьютера используйте SSH-туннель.",
@@ -998,6 +1036,12 @@ class Settings:
             )
             if self.domain:
                 say("Домен: {url}", "Domain: {url}", url=self.endpoint())
+            if self.trusted_proxy:
+                say(
+                    "Принимать X-Real-IP от {ip} для WAF и журнала.",
+                    "Accept X-Real-IP from {ip} for the WAF and logs.",
+                    ip=self.trusted_proxy,
+                )
         elif self.address != LOCAL:
             say(
                 "Используйте только доверенную сеть. HTTP не шифрует трафик.",
@@ -1148,7 +1192,7 @@ class Renewal:
         # Reuse the same lineage and challenge settings. Certbot skips issuance
         # while the certificate is outside its renewal window.
         result = command(
-            program, "certonly", "--non-interactive", "--agree-tos",
+            program, "certonly", "--quiet", "--non-interactive", "--agree-tos",
             "--register-unsafely-without-email", "--keep-until-expiring",
             "--config-dir", config, "--work-dir", self.root / "work",
             "--logs-dir", self.root / "logs", "--cert-name", name,
@@ -1554,6 +1598,9 @@ def compose_yaml(settings, image):
     mappings = "\n".join(f'      - "{ip}:{settings.port}:8090"' for ip in ports)
     args = settings.server_arguments(8090, docker=True)
     command_line = f"\n    command: {json.dumps(args)}" if args else ""
+    proxy = ""
+    if settings.proxy and settings.trusted_proxy:
+        proxy = f'\n      CRAB_TRUSTED_PROXY: "{proxy_ip(settings.trusted_proxy)}"'
     return f"""# CrabServer installer
 services:
   crabserver:
@@ -1564,7 +1611,7 @@ services:
     environment:
       CRAB_LAN: "{str(not settings.vps_host and not settings.proxy).lower()}"
       CRAB_MEMORY_MIB: "{settings.memory}"
-      CRAB_HTTPAUTH: "{str(settings.auth).lower()}"
+      CRAB_HTTPAUTH: "{str(settings.auth).lower()}"{proxy}
       CRAB_GST: "{str(settings.media == 'gst').lower()}"
       CRAB_HLS: "{str(settings.media == 'ffmpeg').lower()}"
     volumes:

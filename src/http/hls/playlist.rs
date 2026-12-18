@@ -39,7 +39,7 @@ pub async fn master(
     Path(hash): Path<String>,
     Query(query): Query<Options>,
 ) -> Result<Response> {
-    let session = service(&app)?.open(&app, &hash, &query, access.viewer()).await?;
+    let session = service(&app)?.open(&app, &hash, &query, access).await?;
     let id = &session.id;
     let mut list = String::from("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n");
     let mut has_subtitles = false;
