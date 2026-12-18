@@ -352,7 +352,10 @@ async fn authorize(
     let cross_site = headers
         .get("sec-fetch-site")
         .is_some_and(|v| v == "cross-site");
-    let security_path = matches!(path, "/security" | "/auth/login" | "/auth/logout");
+    let security_path = matches!(
+        path,
+        "/security" | "/auth/login" | "/auth/logout" | "/updates"
+    );
     if security_path && (!own_origin || cross_site) {
         trace.reason = Some("origin");
         return StatusCode::FORBIDDEN.into_response();
@@ -395,7 +398,7 @@ async fn authorize(
             && (matches!(path, "/search" | "/torznab/search")
                 || path.starts_with("/search/")
                 || path.starts_with("/torznab/search/")));
-    let management = path == "/security"
+    let management = matches!(path, "/security" | "/updates")
         || (args.httpauth && path == "/gst/settings" && request.method() == Method::POST)
         || path.starts_with("/shutdown")
         || path == "/power"
@@ -460,6 +463,22 @@ async fn authorize(
         } else {
             None
         };
+        #[cfg(feature = "desktop-updates")]
+        let playback = if request.method() == Method::GET
+            && (media(path)
+                || hls_media(path)
+                || path.starts_with("/dav/")
+                || path.starts_with("/files/")
+                || path.starts_with("/ffp/"))
+            && let Some(updates) = &app.updates
+        {
+            match updates.playback() {
+                Ok(lease) => lease,
+                Err(error) => return error.into_response(),
+            }
+        } else {
+            None
+        };
         request.extensions_mut().insert(client);
         if let Some(id) = identity {
             request.extensions_mut().insert(id);
@@ -477,6 +496,8 @@ async fn authorize(
                 Some(lease) => lease.serve(next.run(request)).await,
                 None => next.run(request).await,
             };
+            #[cfg(feature = "desktop-updates")]
+            let slot = (slot, playback);
             body::with_permit(response, slot)
         };
         if security_path && response.status() == StatusCode::UNAUTHORIZED {

@@ -96,6 +96,14 @@ pub struct Args {
     #[arg(skip)]
     pub automatic_lan: bool,
 
+    /// Set only by the CLI. Embedded hosts manage their own application updates.
+    #[arg(skip)]
+    pub standalone: Option<bool>,
+
+    /// Hide the release checker and prevent panel-initiated updates.
+    #[arg(long, env = "CRAB_DISABLE_UPDATES")]
+    pub disable_updates: bool,
+
     /// Allow a trusted web player to use the playback API without adding a LAN listener.
     #[arg(
         long = "player-origin",

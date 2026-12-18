@@ -31,6 +31,8 @@ use crate::{
 #[must_use = "dropping the server requests shutdown"]
 pub struct CrabServer {
     url: String,
+    #[cfg(feature = "desktop-updates")]
+    updates: Option<Arc<crate::http::updates::Updater>>,
     network: Option<Network>,
     settings: watch::Receiver<Arc<Settings>>,
     shutdown: CancellationToken,
@@ -60,6 +62,8 @@ impl CrabServer {
         let (network, listener) = Network::start(&app).unzip();
         Ok(Self {
             url: servers.console.clone(),
+            #[cfg(feature = "desktop-updates")]
+            updates: app.updates.clone(),
             network,
             settings: app.library.subscribe(),
             shutdown: app.shutdown.clone(),
@@ -70,6 +74,12 @@ impl CrabServer {
     /// Base URL including the actual bound port and a trailing slash.
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// The standalone CLI calls this only after graceful HTTP shutdown.
+    #[cfg(feature = "desktop-updates")]
+    pub fn take_update(&self) -> Option<crate::http::updates::Prepared> {
+        self.updates.as_ref()?.take_prepared()
     }
 
     /// Add or withdraw a mobile host's private IPv4 listener on the existing

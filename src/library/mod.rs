@@ -761,6 +761,16 @@ impl Library {
         Ok(())
     }
 
+    #[cfg(feature = "desktop-updates")]
+    pub(crate) fn playback_active(&self) -> bool {
+        self.entries.read().values().any(|entry| {
+            entry
+                .active
+                .as_ref()
+                .is_some_and(|active| Arc::strong_count(active) > 1 || !active.idle())
+        })
+    }
+
     pub async fn expire(&self) {
         let _edit = self.edits.lock().await;
         let timeout = self.settings().timeout();

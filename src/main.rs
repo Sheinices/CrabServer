@@ -16,15 +16,26 @@ fn log_filter(debug: bool) -> EnvFilter {
     }
 }
 
+enum Exit {
+    Done,
+    #[cfg(feature = "desktop-updates")]
+    Restart(crabserver::http::updates::Prepared),
+}
+
 fn main() -> Result<()> {
     // Avoid competing for the same cores on small servers. Keep the existing
     // ceiling on larger hosts and the multi-thread runtime for blocking I/O.
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
-    tokio::runtime::Builder::new_multi_thread()
+    let exit = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
         .enable_all()
         .build()?
-        .block_on(run())
+        .block_on(run())?;
+    match exit {
+        Exit::Done => Ok(()),
+        #[cfg(feature = "desktop-updates")]
+        Exit::Restart(prepared) => prepared.restart(),
+    }
 }
 
 fn desktop_session() -> bool {
@@ -46,6 +57,7 @@ fn desktop_session() -> bool {
 
 fn startup_args(matches: &ArgMatches, desktop: bool) -> clap::error::Result<Args> {
     let mut args = Args::from_arg_matches(matches)?;
+    args.standalone = Some(desktop && std::env::var_os("INVOCATION_ID").is_none());
     // Only the standalone desktop launcher gets this default. An explicit
     // network profile (including CRAB_LAN=false) always takes precedence.
     if desktop
@@ -65,7 +77,7 @@ fn startup_args(matches: &ArgMatches, desktop: bool) -> clap::error::Result<Args
     Ok(args)
 }
 
-async fn run() -> Result<()> {
+async fn run() -> Result<Exit> {
     let matches = Args::command().get_matches();
     let args = startup_args(&matches, desktop_session()).unwrap_or_else(|error| error.exit());
     if args.hash_password {
@@ -73,7 +85,7 @@ async fn run() -> Result<()> {
         let mut password = zeroize::Zeroizing::new(Vec::new());
         std::io::stdin().take(4097).read_to_end(&mut password)?;
         println!("{}", crabserver::http::hash_password(&password)?);
-        return Ok(());
+        return Ok(Exit::Done);
     }
     let (filter, logging) = reload::Layer::new(log_filter(false));
     tracing_subscriber::registry()
@@ -92,7 +104,7 @@ async fn run() -> Result<()> {
                 "Imported access filters. If locked out, stop the server and run --reset-waf with the same --path."
             );
         }
-        return Ok(());
+        return Ok(Exit::Done);
     }
     if args.reset_waf {
         anyhow::ensure!(
@@ -103,11 +115,13 @@ async fn run() -> Result<()> {
         let store = Store::open(&args.path, false)?;
         crabserver::http::reset_waf(&store).await?;
         println!("Custom access filters reset. The server has not been started.");
-        return Ok(());
+        return Ok(Exit::Done);
     }
 
     let ui = args.ui;
     let mut server = CrabServer::start(args).await?;
+    #[cfg(feature = "desktop-updates")]
+    let ui = !crabserver::http::updates::confirm_restart()? && ui;
     let mut settings = server.subscribe_settings();
     tokio::spawn(async move {
         let mut debug = false;
@@ -133,9 +147,17 @@ async fn run() -> Result<()> {
     tokio::select! {
         signal = wait_for_shutdown() => {
             server.stop().await?;
-            signal
+            signal?;
+            Ok(Exit::Done)
         }
-        result = server.wait() => result,
+        result = server.wait() => {
+            result?;
+            #[cfg(feature = "desktop-updates")]
+            if let Some(prepared) = server.take_update() {
+                return Ok(Exit::Restart(prepared));
+            }
+            Ok(Exit::Done)
+        }
     }
 }
 

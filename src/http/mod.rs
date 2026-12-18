@@ -24,6 +24,8 @@ mod subtitles;
 mod telegram;
 mod tls;
 mod tmdb;
+#[cfg(feature = "desktop-updates")]
+pub mod updates;
 mod waf;
 mod web;
 
@@ -69,6 +71,8 @@ pub struct App {
 pub struct Services {
     pub library: Arc<Library>,
     pub shutdown: CancellationToken,
+    #[cfg(feature = "desktop-updates")]
+    pub(crate) updates: Option<Arc<updates::Updater>>,
     addresses: Vec<IpAddr>,
     mobile_address: AtomicU32,
     bound: OnceLock<listeners::Bound>,
@@ -120,6 +124,8 @@ impl App {
             secure: false,
             services: Arc::new(Services {
                 shutdown: CancellationToken::new(),
+                #[cfg(feature = "desktop-updates")]
+                updates: updates::Updater::new(&library.args),
                 addresses,
                 mobile_address: AtomicU32::new(0),
                 bound: OnceLock::new(),
@@ -223,6 +229,8 @@ impl App {
 
     pub fn router(&self) -> Router {
         let routes = Self::media_routes();
+        #[cfg(feature = "desktop-updates")]
+        let routes = routes.route("/updates", get(updates::status).post(updates::command));
         #[cfg(feature = "msx-files")]
         let routes = routes.merge(msx::local::routes());
         routes
@@ -424,9 +432,13 @@ async fn version(
     let settings = app.library.settings();
     let mobile = app.mobile_address();
     let lan = args.lan || mobile.is_some();
+    #[cfg(feature = "desktop-updates")]
+    let updates = access.admin && app.updates.is_some();
+    #[cfg(not(feature = "desktop-updates"))]
+    let updates = false;
     let mut addresses = app.listening_addresses().to_vec();
     addresses.extend(mobile.map(IpAddr::V4));
-    Json(json!({
+    let mut info = json!({
         "name": "CrabServer",
         "version": env!("CARGO_PKG_VERSION"),
         "api": API_VERSION,
@@ -468,7 +480,9 @@ async fn version(
         "memory_mib": args.memory_mib,
         "fixed_peer_port": args.torrentaddr.map(|addr| addr.port()),
         "tcp_only": args.offline || args.proxyurl.is_some(),
-    }))
+    });
+    info["updates"] = Value::Bool(updates);
+    Json(info)
 }
 
 pub type Result<T> = std::result::Result<T, ApiError>;

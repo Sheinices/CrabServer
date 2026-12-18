@@ -13,12 +13,12 @@ use tokio::sync::OwnedSemaphorePermit;
 
 /// Hold capacity through the last frame or client disconnect. Forward the
 /// size hint so clients can still rely on Content-Length for fixed responses.
-struct LimitedBody {
+struct LimitedBody<T> {
     body: Body,
-    _permit: OwnedSemaphorePermit,
+    _permit: T,
 }
 
-impl HttpBody for LimitedBody {
+impl<T: Unpin> HttpBody for LimitedBody<T> {
     type Data = Bytes;
     type Error = axum::Error;
 
@@ -38,7 +38,7 @@ impl HttpBody for LimitedBody {
     }
 }
 
-pub(super) fn with_permit(response: Response, permit: OwnedSemaphorePermit) -> Response {
+pub(super) fn with_permit(response: Response, permit: impl Send + Unpin + 'static) -> Response {
     response.map(|body| {
         Body::new(LimitedBody {
             body,
