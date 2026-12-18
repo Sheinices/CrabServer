@@ -263,8 +263,8 @@ function clientAsset(path) {
 }
 
 async function serveClient() {
-  // HTTP workers need a real origin. Chromium maps only this test process's
-  // prisma.ws name to a local HTTP server. No DNS or hosts file is modified.
+  // HTTP workers need a real origin. This fixture only serves local assets
+  // and never forwards requests to the public site.
   const assets = createServer((request, response) => {
     const asset = clientAsset(new URL(request.url, 'http://prisma.ws').pathname)
     response.writeHead(asset.status || 200, { 'Content-Type': asset.contentType })
@@ -344,7 +344,13 @@ async function run(assets, dir, file, mode, options = {}) {
       url.hostname = settings.addresses[1]
     }
     const rules = 'MAP prisma.ws 127.0.0.1:' + assets.address().port + ', EXCLUDE ' + url.hostname + ', MAP * ~NOTFOUND'
-    const flags = ['--host-resolver-rules=' + rules, '--no-proxy-server']
+    const flags = ['--host-resolver-rules=' + rules]
+    // A system proxy can take precedence over Chromium's name mapping.
+    // Point this browser at the fixture and keep the server connection direct.
+    const proxy = {
+      server: 'http://127.0.0.1:' + assets.address().port,
+      bypass: ['127.0.0.1', url.hostname].join(','),
+    }
     if (tls) {
       // Only accept the ephemeral server key in this disposable browser.
       const cert = new X509Certificate(readFileSync(join(data, 'crabserver.pem')))
@@ -353,7 +359,7 @@ async function run(assets, dir, file, mode, options = {}) {
       url.protocol = 'https:'
       url.port = securePort
     }
-    browser = uhd ? await webkit.launch() : await chromium.launch({ args: flags })
+    browser = uhd ? await webkit.launch() : await chromium.launch({ args: flags, proxy })
     const page = await browser.newPage({ userAgent })
     const errors = []
     const masters = []
@@ -380,7 +386,8 @@ async function run(assets, dir, file, mode, options = {}) {
         route.fulfill(clientAsset(new URL(route.request().url()).pathname)),
       )
     }
-    await page.goto(url.protocol + '//prisma.ws/')
+    const document = await page.goto(url.protocol + '//prisma.ws/')
+    assert.equal(await document.text(), clientAsset('/').body, 'Expected the local PRISMA fixture')
     await page.addScriptTag({ path: join(checkout, 'public/vender/jquery/jquery.js') })
     if (mode === 'hls') await page.addScriptTag({ path: join(checkout, 'public/vender/hls/hls.js') })
     await page.addScriptTag({ content: clientSource(checkout, url.origin, auth) })
