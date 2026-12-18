@@ -2095,8 +2095,8 @@ python3 scripts/package-windows.py --llvm-mingw /path/to/llvm-mingw --gst-bin /p
 <li>Если к архиву приложен <code>.sha256</code>, откройте Терминал в папке с обоими
 файлами и выполните <code>shasum -a 256 -c CrabServer-macos-arm64.zip.sha256</code>.
 При совпадении появится <code>OK</code>.</li>
-<li>Распакуйте ZIP в отдельную папку. Оставьте <code>CrabServer</code>, файлы <code>.command</code>
-и модуль <code>crabserver-gst</code> рядом.</li>
+<li>Распакуйте ZIP в отдельную папку. Оставьте файлы <code>.command</code> рядом
+с <code>CrabServer</code>. Если в архиве есть <code>crabserver-gst</code>, оставьте его там же.</li>
 <li>В доверенной домашней сети дважды нажмите <strong>Запустить CrabServer.command</strong>.
 Этот способ открывает доступ с Mac и из домашней сети. Для просмотра
 только на компьютере используйте <a href="#macos--только-на-этом-mac">локальный запуск</a>.</li>
@@ -2129,6 +2129,15 @@ python3 scripts/package-windows.py --llvm-mingw /path/to/llvm-mingw --gst-bin /p
 <a href="https://gstreamer.freedesktop.org/download/" target="_blank" rel="noopener noreferrer">GStreamer для macOS</a>
 и используйте комплект с <code>crabserver-gst</code>. При обычном запуске из Finder
 скрипт проверяет модуль и включает его, если он готов.</p>
+<p>Если в ZIP нет <code>crabserver-gst</code>, скачайте <code>CrabServer-source.tar.gz</code>
+из <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">того же выпуска</a>.
+Распакуйте архив и откройте в Терминале папку с <code>Cargo.toml</code>.
+Для <a href="#gstreamer--сборка-из-исходников">сборки модуля</a> выполните</p>
+<pre><code class="language-sh">python3 scripts/gst_cargo.py build --release --locked
+target/gst/release/crabserver-gst --check
+</code></pre>
+<p>Скопируйте файл <code>target/gst/release/crabserver-gst</code> в папку с готовым
+<code>CrabServer</code> и перезапустите сервер через <strong>Запустить CrabServer.command</strong>.</p>
 <p>Для диагностики сначала завершите текущий сеанс и запустите в Терминале</p>
 <pre><code class="language-sh">./crabserver-gst --check
 ./CrabServer --lan --gst --path &quot;$HOME/Library/Application Support/CrabServer&quot;

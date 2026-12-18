@@ -10,8 +10,8 @@
 2. Если к архиву приложен `.sha256`, откройте Терминал в папке с обоими
    файлами и выполните `shasum -a 256 -c CrabServer-macos-arm64.zip.sha256`.
    При совпадении появится `OK`.
-3. Распакуйте ZIP в отдельную папку. Оставьте `CrabServer`, файлы `.command`
-   и модуль `crabserver-gst` рядом.
+3. Распакуйте ZIP в отдельную папку. Оставьте файлы `.command` рядом
+   с `CrabServer`. Если в архиве есть `crabserver-gst`, оставьте его там же.
 4. В доверенной домашней сети дважды нажмите **Запустить CrabServer.command**.
    Этот способ открывает доступ с Mac и из домашней сети. Для просмотра
    только на компьютере используйте [локальный запуск](#только-на-этом-mac).
@@ -56,6 +56,19 @@ CRAB_PORT=8092 "./Запустить CrabServer.command"
 [GStreamer для macOS](https://gstreamer.freedesktop.org/download/)
 и используйте комплект с `crabserver-gst`. При обычном запуске из Finder
 скрипт проверяет модуль и включает его, если он готов.
+
+Если в ZIP нет `crabserver-gst`, скачайте `CrabServer-source.tar.gz`
+из [того же выпуска](https://github.com/Sheinices/CrabServer/releases).
+Распакуйте архив и откройте в Терминале папку с `Cargo.toml`.
+Для [сборки модуля](gstreamer.md#сборка-из-исходников) выполните
+
+```sh
+python3 scripts/gst_cargo.py build --release --locked
+target/gst/release/crabserver-gst --check
+```
+
+Скопируйте файл `target/gst/release/crabserver-gst` в папку с готовым
+`CrabServer` и перезапустите сервер через **Запустить CrabServer.command**.
 
 Для диагностики сначала завершите текущий сеанс и запустите в Терминале
 

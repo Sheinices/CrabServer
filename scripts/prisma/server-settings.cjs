@@ -16,6 +16,7 @@ module.exports = async function checkServerSettings(page, base) {
 
   const field = name => page.locator('#view-settings [name="' + name + '"]')
   const tab = name => page.locator('#tab-' + name)
+  const tabs = ['general', 'advanced', 'search', 'app', 'security', 'waf', 'gst']
   const save = async form => {
     const button = page.locator('.settings-footer [form="' + form + '"]')
     await button.click()
@@ -34,7 +35,10 @@ module.exports = async function checkServerSettings(page, base) {
   }
   await page.goto(base + '/#settings')
   await page.locator('#config').waitFor()
-  assert.equal(await page.locator('.settings-tab:visible').count(), 6)
+  const visible = await page.locator('.settings-tab:visible').evaluateAll(
+    items => items.map(item => item.id),
+  )
+  assert.deepEqual(visible, tabs.map(name => 'tab-' + name))
   // The playback check enables position tracking before handing us the server.
   if ((await settings()).TrackTimecode !== defaults.TrackTimecode) {
     await reset('config')
@@ -200,12 +204,12 @@ module.exports = async function checkServerSettings(page, base) {
 
   for (const width of [1240, 760, 390, 320]) {
     await page.setViewportSize({ width, height: 820 })
-    for (const name of ['general', 'advanced', 'search', 'app', 'waf', 'gst']) {
+    for (const name of tabs) {
       await tab(name).click()
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
       assert(fits, name + ' overflows at ' + width)
     }
   }
   await page.setViewportSize({ width: 1280, height: 820 })
-  console.log('OK server settings, six tabs, four widths, storage, defaults, draft isolation')
+  console.log('OK server settings, all tabs, four widths, storage, defaults, draft isolation')
 }

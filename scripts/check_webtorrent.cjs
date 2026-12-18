@@ -109,7 +109,13 @@ async function seed({ offer, peerId, infoHash, bytes, block }) {
       }
     })
   }
-  return pc.localDescription.toJSON()
+  // Keep the local tracker test on loopback even when Chromium advertises
+  // a VPN or a bridge. ICE can still learn the loopback peer from checks.
+  const answer = pc.localDescription.toJSON()
+  answer.sdp = answer.sdp.split('\r\n')
+    .filter(line => !line.startsWith('a=candidate:') || line.includes(' 127.0.0.1 '))
+    .join('\r\n')
+  return answer
 }
 
 async function run(directory) {
