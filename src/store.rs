@@ -17,12 +17,40 @@ use redb::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{config::MIB, metainfo::Record};
+use crate::{
+    config::{MIB, Settings},
+    metainfo::Record,
+};
 
 const RECORDS: TableDefinition<&str, &[u8]> = TableDefinition::new("library");
 const BLOBS: TableDefinition<&str, &[u8]> = TableDefinition::new("metainfo");
 const CONFIG: TableDefinition<&str, &[u8]> = TableDefinition::new("config");
 const VIEWED: TableDefinition<(&str, i32), f64> = TableDefinition::new("viewed");
+
+const TRACKER_DEFAULTS_V2: &str = "tracker-defaults-v2";
+const LEGACY_TRACKERS: &str =
+    "udp://tracker.opentrackr.org:1337/announce\nudp://open.stealth.si:80/announce";
+
+// Run after restoring the selected settings file. Mark even new databases so
+// users can explicitly choose the old pair later without it being overwritten.
+fn upgrade_tracker_defaults(tx: &WriteTransaction, dir: &Path) -> Result<()> {
+    let mut config = tx.open_table(CONFIG)?;
+    if config.get(TRACKER_DEFAULTS_V2)?.is_some() {
+        return Ok(());
+    }
+    config.insert(TRACKER_DEFAULTS_V2, b"true".as_slice())?;
+    let mut settings: Settings = match config.get("settings")? {
+        Some(entry) => serde_json::from_slice(entry.value())?,
+        None => return Ok(()),
+    };
+    if settings.default_trackers != LEGACY_TRACKERS {
+        return Ok(());
+    }
+    settings.default_trackers = Settings::default().default_trackers;
+    config.insert("settings", serde_json::to_vec(&settings)?.as_slice())?;
+    drop(config);
+    portable::sync_settings(tx, dir)
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Viewed {
@@ -82,6 +110,7 @@ impl Store {
             }
             tx.open_table(VIEWED)?;
             portable::restore(&tx, &json_dir)?;
+            upgrade_tracker_defaults(&tx, &json_dir)?;
             tx.commit()?;
             Backend::Writable(db)
         };
@@ -277,7 +306,47 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Settings;
+
+    #[tokio::test]
+    async fn updates_only_unchanged_tracker_defaults_once_in_each_store() -> Result<()> {
+        for json in [false, true] {
+            for list in [LEGACY_TRACKERS, "", "https://tracker.example.org/announce"] {
+                let dir = tempfile::tempdir()?;
+                let db = Store::open(dir.path(), false)?;
+                let saved = Settings {
+                    default_trackers: list.to_owned(),
+                    trackers_list_url: "https://example.org/list".into(),
+                    use_tracker_mirrors: true,
+                    retrackers_mode: 3,
+                    ..Default::default()
+                };
+                db.save_config("settings", &saved, Some(json)).await?;
+                // Simulate a database from before the one-time upgrade.
+                db.write(|tx| {
+                    tx.open_table(CONFIG)?.remove(TRACKER_DEFAULTS_V2)?;
+                    Ok(())
+                })
+                .await?;
+                drop(db);
+
+                let db = Store::open(dir.path(), false)?;
+                let mut expected = saved.clone();
+                if list == LEGACY_TRACKERS {
+                    expected.default_trackers = Settings::default().default_trackers;
+                }
+                assert_eq!(db.load::<Settings>("settings")?, expected);
+                drop(db);
+
+                let db = Store::open(dir.path(), false)?;
+                assert_eq!(db.load::<Settings>("settings")?, expected);
+                db.save("settings", &saved).await?;
+                drop(db);
+                let db = Store::open(dir.path(), false)?;
+                assert_eq!(db.load::<Settings>("settings")?, saved);
+            }
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn persists_config_and_preserves_playback_on_seeks() -> Result<()> {

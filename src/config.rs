@@ -11,6 +11,27 @@ use serde_json::Value;
 
 pub const MIB: u64 = 1024 * 1024;
 pub const MAX_META: usize = 8 * MIB as usize;
+pub(crate) const MAX_TRACKERS: usize = 64;
+
+// HTTP and UDP work without first fetching a list. WebTorrent and local
+// hosts have separate access controls.
+const DEFAULT_TRACKERS: &[&str] = &[
+    "http://retracker.local/announce",
+    "http://bt4.t-ru.org/ann?magnet",
+    "http://retracker.mgts.by:80/announce",
+    "http://tracker.city9x.com:2710/announce",
+    "http://tracker.electro-torrent.pl:80/announce",
+    "http://tracker.internetwarriors.net:1337/announce",
+    "http://tracker2.itzmx.com:6961/announce",
+    "udp://opentor.org:2710",
+    "udp://public.popcorn-tracker.org:6969/announce",
+    "udp://tracker.opentrackr.org:1337/announce",
+    "http://bt.svao-ix.ru/announce",
+    "udp://explodie.org:6969/announce",
+    "wss://tracker.btorrent.xyz",
+    "wss://tracker.openwebtorrent.com",
+    "udp://open.stealth.si:80/announce",
+];
 
 /// A bot token must never appear in debug output, including Args dumps.
 #[derive(Clone)]
@@ -63,13 +84,17 @@ pub struct Args {
     #[arg(short, long, env = "CRAB_PORT", default_value_t = 8090)]
     pub port: u16,
 
-    /// HTTP bind address. Repeat to listen on several interfaces.
+    /// HTTP bind address. Use 127.0.0.1 for this computer only. Repeat for several interfaces.
     #[arg(short, long, env = "CRAB_IP", value_delimiter = ',')]
     pub ip: Vec<IpAddr>,
 
-    /// Listen on the private LAN and loopback. Allow web players to use the playback API.
+    /// Listen on loopback and the private LAN for web players. Default on desktop.
     #[arg(long, env = "CRAB_LAN")]
     pub lan: bool,
+
+    /// A desktop's second listener is optional. Explicit bind requests must succeed.
+    #[arg(skip)]
+    pub automatic_lan: bool,
 
     /// Allow a trusted web player to use the playback API without adding a LAN listener.
     #[arg(
@@ -300,10 +325,10 @@ impl Args {
             return self.ip.clone();
         }
         let mut addresses = vec![IpAddr::from([127, 0, 0, 1])];
-        if self.player_access()
-            && let Some(local) = lan_address()
-        {
-            addresses.push(local);
+        if self.automatic_lan {
+            addresses.extend(desktop_address());
+        } else if self.player_access() {
+            addresses.extend(lan_address());
         }
         addresses
     }
@@ -334,6 +359,70 @@ pub(crate) fn lan_address() -> Option<IpAddr> {
     socket.connect("192.0.2.1:9").ok()?;
     let local = socket.local_addr().ok()?.ip();
     matches!(local, IpAddr::V4(addr) if addr.is_private()).then_some(local)
+}
+
+// The default route can lead through a VPN, even while the TV is on Wi-Fi.
+// Do not substitute another virtual interface when there is no physical LAN.
+fn desktop_address() -> Option<IpAddr> {
+    let interfaces = if_addrs::get_if_addrs().ok()?;
+    let candidates = interfaces.iter().filter_map(|interface| {
+        let if_addrs::IfAddr::V4(address) = &interface.addr else {
+            return None;
+        };
+        if !interface.is_oper_up() || interface.is_p2p() || address.prefixlen > 30 {
+            return None;
+        }
+        Some((interface.name.as_str(), address.ip))
+    });
+    choose_desktop_address(lan_address(), candidates)
+}
+
+fn choose_desktop_address<'a>(
+    route: Option<IpAddr>,
+    interfaces: impl Iterator<Item = (&'a str, std::net::Ipv4Addr)>,
+) -> Option<IpAddr> {
+    let mut fallback = None;
+    for (name, address) in interfaces {
+        if !address.is_private() {
+            continue;
+        }
+        let name = name.to_ascii_lowercase();
+        const VIRTUAL: &[&str] = &[
+            "utun",
+            "tun",
+            "tap",
+            "wg",
+            "tailscale",
+            "zerotier",
+            "docker",
+            "veth",
+            "vbox",
+            "vmnet",
+            "virbr",
+            "bridge",
+            "br-",
+            "awdl",
+            "llw",
+        ];
+        if VIRTUAL.iter().any(|prefix| name.starts_with(prefix))
+            || name.contains("vpn")
+            || name.contains("wireguard")
+            || name.contains("warp")
+        {
+            continue;
+        }
+        let ip = IpAddr::V4(address);
+        if Some(ip) == route {
+            return Some(ip);
+        }
+        if ["en", "eth", "wl", "wi-fi", "беспроводная сеть"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            fallback.get_or_insert(ip);
+        }
+    }
+    fallback
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -425,9 +514,7 @@ impl Default for Settings {
             torrents_save_path: PathBuf::new(),
             remove_cache_on_drop: true,
             retrackers_mode: 1,
-            default_trackers:
-                "udp://tracker.opentrackr.org:1337/announce\nudp://open.stealth.si:80/announce"
-                    .into(),
+            default_trackers: DEFAULT_TRACKERS.join("\n"),
             trackers_list_url: String::new(),
             use_tracker_mirrors: false,
             enable_webtorrent: false,
@@ -619,6 +706,27 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_prefers_the_routed_lan_and_ignores_tunnels() {
+        let wifi = std::net::Ipv4Addr::new(192, 168, 2, 195);
+        let wired = std::net::Ipv4Addr::new(172, 16, 0, 4);
+        let vpn = std::net::Ipv4Addr::new(10, 8, 0, 2);
+        let interfaces = [("utun4", vpn), ("en1", wifi), ("eth0", wired)];
+        let choose = |route| choose_desktop_address(route, interfaces.into_iter());
+        assert_eq!(choose(Some(wired.into())), Some(wired.into()));
+        assert_eq!(choose(Some(vpn.into())), Some(wifi.into()));
+        assert_eq!(choose(None), Some(wifi.into()));
+        let excluded = [
+            ("docker0", wired),
+            ("WireGuard", vpn),
+            ("en0", std::net::Ipv4Addr::new(192, 0, 2, 1)),
+        ];
+        assert_eq!(
+            choose_desktop_address(Some(vpn.into()), excluded.into_iter()),
+            None
+        );
+    }
 
     #[test]
     fn only_one_hls_engine_can_be_enabled() {

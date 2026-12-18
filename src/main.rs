@@ -1,5 +1,5 @@
 use anyhow::Result;
-use clap::Parser;
+use clap::{ArgMatches, CommandFactory, FromArgMatches, parser::ValueSource};
 use crabserver::{CrabServer, config::Args, store::Store};
 use tracing::warn;
 use tracing_subscriber::{EnvFilter, prelude::*, reload};
@@ -27,8 +27,47 @@ fn main() -> Result<()> {
         .block_on(run())
 }
 
+fn desktop_session() -> bool {
+    let present = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    if present("SSH_CONNECTION") || present("SSH_CLIENT") || present("SSH_TTY") {
+        return false;
+    }
+    if cfg!(windows) {
+        return std::env::var("SESSIONNAME").is_ok_and(|name| name.eq_ignore_ascii_case("Console"));
+    }
+    cfg!(target_os = "macos")
+        || present("DISPLAY")
+        || present("WAYLAND_DISPLAY")
+        || matches!(
+            std::env::var("XDG_SESSION_TYPE").as_deref(),
+            Ok("wayland" | "x11")
+        )
+}
+
+fn startup_args(matches: &ArgMatches, desktop: bool) -> clap::error::Result<Args> {
+    let mut args = Args::from_arg_matches(matches)?;
+    // Only the standalone desktop launcher gets this default. An explicit
+    // network profile (including CRAB_LAN=false) always takes precedence.
+    if desktop
+        && matches.value_source("lan") == Some(ValueSource::DefaultValue)
+        && matches.value_source("prisma") == Some(ValueSource::DefaultValue)
+        && args.ip.is_empty()
+        && args.origin.is_empty()
+        && args.player_origins.is_empty()
+        && args.trusted_proxy.is_none()
+        && args.public_url.is_none()
+        && !args.offline
+        && !args.ssl
+    {
+        args.automatic_lan = true;
+        args.lan = true;
+    }
+    Ok(args)
+}
+
 async fn run() -> Result<()> {
-    let args = Args::parse();
+    let matches = Args::command().get_matches();
+    let args = startup_args(&matches, desktop_session()).unwrap_or_else(|error| error.exit());
     if args.hash_password {
         use std::io::Read;
         let mut password = zeroize::Zeroizing::new(Vec::new());
@@ -124,5 +163,42 @@ fn open_browser(url: &str) {
     let command = "xdg-open";
     if let Err(error) = std::process::Command::new(command).arg(url).spawn() {
         warn!(%error, "could not open web browser");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(options: &[&str], desktop: bool) -> Args {
+        let matches = Args::command()
+            .mut_args(|arg| arg.env(None))
+            .no_binary_name(true)
+            .try_get_matches_from(options)
+            .unwrap();
+        startup_args(&matches, desktop).unwrap()
+    }
+
+    #[test]
+    fn only_direct_desktop_launches_default_to_lan() {
+        assert!(parse(&[], true).lan);
+        assert!(parse(&[], true).automatic_lan);
+        assert!(!parse(&["--lan"], true).automatic_lan);
+        assert!(parse(&["--port", "8091", "--ui", "--gst"], true).lan);
+        assert!(!parse(&[], false).lan);
+        assert!(parse(&["--lan"], false).lan);
+        for options in [
+            &["--ip", "127.0.0.1"][..],
+            &["--ip", "0.0.0.0"],
+            &["--prisma"],
+            &["--player-origin", "https://player.example"],
+            &["--origin", "*"],
+            &["--public-url", "https://server.example"],
+            &["--httpauth", "--trusted-proxy", "127.0.0.1"],
+            &["--offline"],
+            &["--ssl"],
+        ] {
+            assert!(!parse(options, true).lan, "{options:?}");
+        }
     }
 }

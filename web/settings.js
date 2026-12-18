@@ -369,7 +369,7 @@ function updateNetwork() {
   } else if (!external) {
     note.textContent = tr('Список сохранится для режимов добавления и замены трекеров.')
   } else if (fields.UseTrackerMirrors.checked || fields.TrackersListURL.value.trim()) {
-    note.textContent = tr('Во время обновления доступен локальный список. Новые адреса применятся при следующем подключении.')
+    note.textContent = tr('Поиск пиров начинается сразу. Сервер добавит новые трекеры, пока ждёт список файлов.')
   } else {
     note.textContent = tr('Сервер использует локальный список и файл trackers.txt.')
   }

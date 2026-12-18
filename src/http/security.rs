@@ -164,9 +164,10 @@ fn origin_allowed(app: &App, path: &str, headers: &HeaderMap, value: &str) -> bo
     {
         return true;
     }
+    let network_players = args.lan || app.mobile_address().is_some();
     player_route(path)
-        && ((args.player_access() && super::players::known_origin(value, args.lan))
-            || (args.lan && app.filter.player_origin(value))
+        && (super::players::known_origin(value, network_players, args.player_access())
+            || (network_players && app.filter.player_origin(value))
             || args.player_origins.iter().any(|origin| origin == value))
 }
 
@@ -282,7 +283,7 @@ async fn authorize(
     let args = &app.library.args;
     let local = remote.is_some_and(|ip| ip.is_loopback());
     let headers = request.headers();
-    if args.player_access() && !local && !remote.is_some_and(lan) {
+    if (args.player_access() || args.embedded.is_some()) && !local && !remote.is_some_and(lan) {
         trace.reason = Some("network");
         return StatusCode::FORBIDDEN.into_response();
     }

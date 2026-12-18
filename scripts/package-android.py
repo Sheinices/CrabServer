@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 import stage
 from mobile_build import DIST, MANIFEST, MOBILE, archive, build, documents, output, publish, run
+from version import android_code, project_version
 
 
 ABIS = [
@@ -64,6 +65,14 @@ def compile_java(platform_jar, work, aar):
         shutil.copyfile(source / filename, aar / filename)
     (aar / "R.txt").touch()
 
+    version = project_version()
+    metadata = aar / "META-INF" / "crabserver.properties"
+    metadata.parent.mkdir(exist_ok=True)
+    metadata.write_text(
+        f"versionName={version}\nversionCode={android_code(version)}\n",
+        encoding="ascii",
+    )
+
 
 def android_env(tools, target):
     env = os.environ.copy()
@@ -81,7 +90,10 @@ def android_env(tools, target):
 def verify(tools, library):
     readelf = tools / "llvm-readelf"
     names = output(readelf, "--dyn-syms", "--wide", library)
-    for method in ["nativeStart", "nativeStartConfigured", "nativeStartForPlayer", "nativePort", "nativeStop"]:
+    for method in [
+        "nativeStart", "nativeStartConfigured", "nativeStartForPlayer",
+        "nativeSetLanAddress", "nativePort", "nativeStop",
+    ]:
         if f"Java_org_crabserver_CrabServerKit_{method}" not in names.split():
             raise RuntimeError(f"Missing JNI method {method}")
     headers = output(readelf, "-l", "--wide", library).splitlines()

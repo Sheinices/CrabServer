@@ -200,8 +200,8 @@ const englishStrings = Object.freeze({
   'Четыре резервных источника, если свой URL пуст или недоступен. Обновление каждые 12 часов.':
     'Four fallback sources when your URL is empty or unavailable. Refreshes every 12 hours.',
   'Трекеры по умолчанию': 'Default trackers',
-  'По одному адресу HTTP, HTTPS, UDP или WSS на строку. Приватные раздачи используют свои трекеры.':
-    'Enter one HTTP, HTTPS, UDP or WSS address per line. Private torrents use their own trackers.',
+  'По одному адресу HTTP, HTTPS, UDP или WSS на строку. Для WSS включите WebTorrent. Приватные раздачи используют свои трекеры.':
+    'Enter one HTTP, HTTPS, UDP or WSS address per line. Enable WebTorrent for WSS. Private torrents use their own trackers.',
   'Поиск браузерных пиров через WSS и обмен данными по WebRTC.':
     'Find browser peers over WSS and exchange data over WebRTC.',
   'Сервер STUN': 'STUN server',
@@ -667,8 +667,10 @@ const englishStrings = Object.freeze({
   'Версия ': 'Version ',
 
   'Работает': 'Running',
-  'Доступ с этого компьютера. Для телевизора в домашней сети запустите CrabServer с флагом --lan.':
-    'Only this computer can connect. Start CrabServer with --lan to connect your TV over the home network.',
+  'Сервер доступен на этом устройстве. Для подключения телевизора проверьте доступ в домашней сети в приложении.':
+    'Only this device can connect. To connect a TV, check home network sharing in the app.',
+  'Доступ только с этого компьютера. Проверьте сеть и порт. Для запуска без рабочего стола добавьте --lan.':
+    'Only this computer can connect. Check the network and port. On a headless server, start with --lan.',
   'Укажите этот адрес в настройках TorrServer в PRISMA, Lampa, VoKino или другом совместимом приложении.':
     'Enter this address in the TorrServer settings of PRISMA, Lampa, VoKino, or another compatible app.',
   ' Доступен GStreamer.': ' GStreamer is available.',
@@ -748,8 +750,8 @@ const englishStrings = Object.freeze({
     'The server is running with --offline. Trackers will work after starting in online mode.',
   'Список сохранится для режимов добавления и замены трекеров.':
     'This list will be saved for appending or replacing trackers.',
-  'Во время обновления доступен локальный список. Новые адреса применятся при следующем подключении.':
-    'The local list stays available during updates. New addresses take effect on the next connection.',
+  'Поиск пиров начинается сразу. Сервер добавит новые трекеры, пока ждёт список файлов.':
+    'Peer discovery starts immediately. The server adds new trackers while waiting for the file list.',
   'Сервер использует локальный список и файл trackers.txt.': 'The server uses the local list and trackers.txt.',
 
   'Обновляем…': 'Updating…',

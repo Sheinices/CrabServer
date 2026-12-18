@@ -40,9 +40,9 @@ impl Announcements {
     }
 }
 
-fn addresses(args: &Args) -> Vec<IpAddr> {
+fn addresses(bound: Vec<IpAddr>) -> Vec<IpAddr> {
     let mut list = Vec::new();
-    for mut addr in args.bind_addresses() {
+    for mut addr in bound {
         if addr.is_unspecified() {
             let Some(ip) = lan_address() else { continue };
             addr = ip;
@@ -59,11 +59,21 @@ fn addresses(args: &Args) -> Vec<IpAddr> {
 }
 
 pub async fn run(library: Arc<Library>, http_port: u16, stop: CancellationToken) {
+    let bound = library.args.bind_addresses();
+    run_bound(library, http_port, stop, bound).await;
+}
+
+pub(crate) async fn run_bound(
+    library: Arc<Library>,
+    http_port: u16,
+    stop: CancellationToken,
+    bound: Vec<IpAddr>,
+) {
     let args = &library.args;
     if args.offline {
         return;
     }
-    let addrs = addresses(args);
+    let addrs = addresses(bound);
     let mut settings = library.subscribe();
     loop {
         let options = Announcements::new(args, &settings.borrow_and_update());

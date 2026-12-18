@@ -4,6 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::Read,
     net::SocketAddr,
+    panic::AssertUnwindSafe,
     path::{Component, Path, PathBuf},
     sync::{
         Arc,
@@ -245,6 +246,27 @@ fn merge_two_optional_streams<T>(
     }
 }
 
+/// Each monitor owns its request future. If a platform TLS provider unwinds,
+/// discard that monitor without losing other trackers or the DHT search.
+fn merge_tracker_monitors(monitors: impl Iterator<Item = PeerStream>) -> Option<PeerStream> {
+    let mut peers = futures::stream::SelectAll::new();
+    for monitor in monitors {
+        let isolated = AssertUnwindSafe(monitor)
+            .catch_unwind()
+            .filter_map(|result| {
+                futures::future::ready(match result {
+                    Ok(peer) => Some(peer),
+                    Err(_) => {
+                        warn!("tracker monitor stopped unexpectedly");
+                        None
+                    }
+                })
+            });
+        peers.push(isolated);
+    }
+    (!peers.is_empty()).then(|| peers.boxed())
+}
+
 /// Options for adding new torrents to the session.
 //
 // Serialize/deserialize is for Tauri.
@@ -310,6 +332,11 @@ pub struct AddTorrentOptions {
 
     // Custom trackers
     pub trackers: Option<Vec<String>>,
+
+    /// Additional tracker URLs that may arrive while resolving a list-only
+    /// magnet. Drop the future together with the initial peer stream.
+    #[serde(skip)]
+    pub pending_trackers: Option<BoxFuture<'static, Vec<url::Url>>>,
 }
 
 pub struct ListOnlyResponse {
@@ -1311,7 +1338,26 @@ impl Session {
                     (metadata, peer_rx)
                 }
                 None => {
-                    let peer_rx = make_peer_rx().context(
+                    let mut peer_rx = make_peer_rx();
+                    if opts.list_only
+                        && !self.disable_trackers
+                        && !opts.disable_trackers
+                        && let Some(pending) = opts.pending_trackers.take()
+                    {
+                        // Keep the existing DHT search, peer handshakes and
+                        // duplicate filtering alive when a remote list arrives.
+                        let session = self.clone();
+                        let interval = opts.force_tracker_interval;
+                        let late = pending
+                            .map(move |urls| {
+                                session
+                                    .tracker_peers(info_hash, urls, interval, false)
+                                    .unwrap_or_else(|| futures::stream::empty().boxed())
+                            })
+                            .flatten_stream();
+                        peer_rx = merge_two_optional_streams(peer_rx, Some(late));
+                    }
+                    let peer_rx = peer_rx.context(
                         "no known way to resolve peers (no DHT, no trackers, no initial_peers)",
                     )?;
                     let resolved_magnet = self
@@ -1626,6 +1672,29 @@ impl Session {
             trackers.extend(self.trackers.iter().cloned());
         }
 
+        let tracker_rx =
+            self.tracker_peers(info_hash, trackers, force_tracker_interval, is_private);
+        let initial_peers_rx = if initial_peers.is_empty() {
+            None
+        } else {
+            Some(futures::stream::iter(initial_peers))
+        };
+        merge_two_optional_streams(
+            merge_two_optional_streams(
+                merge_two_optional_streams(dht_rx, tracker_rx),
+                initial_peers_rx,
+            ),
+            lsd_rx,
+        )
+    }
+
+    fn tracker_peers(
+        self: &Arc<Self>,
+        info_hash: Id20,
+        trackers: Vec<url::Url>,
+        force_tracker_interval: Option<Duration>,
+        is_private: bool,
+    ) -> Option<PeerStream> {
         let (web_trackers, trackers) = trackers
             .into_iter()
             .partition::<Vec<_>, _>(|url| url.scheme() == "wss");
@@ -1644,29 +1713,21 @@ impl Session {
                 Arc::new(tracker_rx_stats()),
             ))
         });
-        let tracker_rx = TrackerComms::start(
-            info_hash,
-            self.peer_id,
-            trackers.into_iter().collect(),
-            Box::new(tracker_rx_stats()),
-            force_tracker_interval,
-            self.announce_port().unwrap_or(4240),
-            self.reqwest_client.clone(),
-            self.udp_tracker_client.clone(),
-        );
+        let monitors = trackers.into_iter().unique().filter_map(|tracker| {
+            TrackerComms::start(
+                info_hash,
+                self.peer_id,
+                HashSet::from([tracker]),
+                Box::new(tracker_rx_stats()),
+                force_tracker_interval,
+                self.announce_port().unwrap_or(4240),
+                self.reqwest_client.clone(),
+                self.udp_tracker_client.clone(),
+            )
+        });
+        let tracker_rx = merge_tracker_monitors(monitors);
 
-        let initial_peers_rx = if initial_peers.is_empty() {
-            None
-        } else {
-            Some(futures::stream::iter(initial_peers))
-        };
-        merge_two_optional_streams(
-            merge_two_optional_streams(
-                merge_two_optional_streams(dht_rx, merge_two_optional_streams(tracker_rx, web_rx)),
-                initial_peers_rx,
-            ),
-            lsd_rx,
-        )
+        merge_two_optional_streams(tracker_rx, web_rx)
     }
 
     async fn try_update_persistence_metadata(&self, handle: &ManagedTorrentHandle) {
@@ -1846,6 +1907,9 @@ struct PeerRxTorrentInfo {
 
 impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
     fn get(&self) -> tracker_comms::TrackerCommsStats {
+        use crate::torrent_state::stats::TorrentStatsState as TS;
+        use tracker_comms::TrackerCommsStatsState as S;
+
         let mt = self.session.with_torrents(|torrents| {
             for (_, mt) in torrents {
                 if mt.info_hash() == self.info_hash {
@@ -1854,17 +1918,17 @@ impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
             }
             None
         });
-        let mt = match mt {
-            Some(mt) => mt,
-            None => {
-                trace!(info_hash=?self.info_hash, "can't find torrent in the session, using default stats");
-                return Default::default();
-            }
+        let Some(mt) = mt else {
+            // A magnet has no managed torrent until we receive its metadata.
+            // left=0 would announce us as a seed. Some trackers then omit
+            // every seed, including the only peer that can send the file list.
+            return tracker_comms::TrackerCommsStats {
+                total_bytes: 1,
+                torrent_state: S::Initializing,
+                ..Default::default()
+            };
         };
         let stats = mt.stats();
-
-        use crate::torrent_state::stats::TorrentStatsState as TS;
-        use tracker_comms::TrackerCommsStatsState as S;
 
         tracker_comms::TrackerCommsStats {
             downloaded_bytes: stats.progress_bytes,
@@ -1883,10 +1947,22 @@ impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
 #[cfg(test)]
 mod tests {
     use buffers::ByteBuf;
+    use futures::{StreamExt, stream};
     use itertools::Itertools;
     use librqbit_core::torrent_metainfo::{TorrentMetaV1, torrent_from_bytes};
 
-    use super::{is_bare_info_hash, torrent_file_from_info_bytes};
+    use super::{is_bare_info_hash, merge_tracker_monitors, torrent_file_from_info_bytes};
+
+    #[tokio::test]
+    async fn broken_tracker_does_not_interrupt_other_monitors() {
+        let failing = stream::poll_fn(|_| panic!("TLS provider failure")).boxed();
+        let peer = "127.0.0.1:4240".parse().unwrap();
+        let healthy = stream::iter([peer]).boxed();
+        let mut peers = merge_tracker_monitors([failing, healthy].into_iter()).unwrap();
+        assert_eq!(peers.next().await, Some(peer));
+        assert_eq!(peers.next().await, None);
+        assert!(merge_tracker_monitors(std::iter::empty()).is_none());
+    }
 
     #[test]
     fn test_is_bare_info_hash() {

@@ -6,7 +6,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.Objects;
 
-/** One in-process CrabServer bound to 127.0.0.1. */
+/** One in-process CrabServer. Starts on 127.0.0.1 only. */
 public final class CrabServerKit {
     static {
         System.loadLibrary("crabserver_kit");
@@ -106,12 +106,30 @@ public final class CrabServerKit {
         return port() > 0;
     }
 
+    /**
+     * On a worker thread, share the running server on a private Wi-Fi or
+     * Ethernet IPv4 address. Pass an empty string on disconnect. This does
+     * not restart playback or change the loopback port.
+     */
+    public static void setLanAddress(String address) throws IOException {
+        int result = nativeSetLanAddress(Objects.requireNonNull(address));
+        if (result == -1) {
+            throw new IllegalArgumentException("Expected a private IPv4 address");
+        }
+        if (result != 0) {
+            throw new IOException("Could not update the LAN listener (" + result + ")");
+        }
+    }
+
     private static native int nativeStart(Context context, int port, String directory);
-    private static native int nativeStartConfigured(
-            Context context, int port, String directory, int webdav,
-            String username, String password, String ffprobe, int prisma);
     private static native int nativeStartForPlayer(
             Context context, int port, String directory, String origin);
-    private static native int nativeStop();
-    private static native int nativePort();
+
+    // Stable reflective interface of the separately installed CrabPlay module.
+    public static native int nativeStartConfigured(
+            Context context, int port, String directory, int webdav,
+            String username, String password, String ffprobe, int prisma);
+    public static native int nativeSetLanAddress(String address);
+    public static native int nativeStop();
+    public static native int nativePort();
 }

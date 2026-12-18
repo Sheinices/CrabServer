@@ -762,6 +762,7 @@ dependencies = [
  "hex",
  "http-body",
  "httpdate",
+ "if-addrs",
  "ipnet",
  "librqbit-core",
  "mdns-sd",

@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{MAX_META, MIB};
+use crate::config::{MAX_META, MAX_TRACKERS, MIB};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -173,7 +173,7 @@ impl Metadata {
             .iter_announce()
             .filter_map(|s| std::str::from_utf8(s.as_ref()).ok())
             .filter(|s| s.len() <= 2048)
-            .take(64)
+            .take(MAX_TRACKERS)
             .map(str::to_owned)
             .collect();
         let raw = bytes.slice_ref(meta.info.raw_bytes.as_ref());

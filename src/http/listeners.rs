@@ -17,6 +17,11 @@ struct Listener {
     tls: Option<RustlsConfig>,
 }
 
+pub(super) struct Bound {
+    pub http_port: u16,
+    pub addresses: Vec<IpAddr>,
+}
+
 pub struct Servers {
     pub tasks: JoinSet<std::io::Result<()>>,
     pub control: Control,
@@ -34,10 +39,20 @@ impl Servers {
             None
         };
         let mut endpoints = Vec::new();
+        let mut active = Vec::new();
         let mut http_port = args.port;
         for &ip in addresses {
             if !args.https_only {
-                let plain = bind(ip, http_port, None).await?;
+                let plain = match bind(ip, http_port, None).await {
+                    Ok(listener) => listener,
+                    Err(error) if args.automatic_lan && !ip.is_loopback() && !active.is_empty() => {
+                        warn!(
+                            "Не удалось открыть {ip}:{http_port} ({error:#}). Доступ только с этого компьютера. Проверьте сеть или выберите другой порт."
+                        );
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 // If port 0 was requested, use the same assigned port for LAN.
                 http_port = plain.addr.port();
                 endpoints.push(plain);
@@ -45,8 +60,12 @@ impl Servers {
             if let Some(tls) = &tls {
                 endpoints.push(bind(ip, args.sslport, Some(tls.clone())).await?);
             }
+            active.push(ip);
         }
-        let _ = app.bound_http_port.set(http_port);
+        let _ = app.bound.set(Bound {
+            http_port,
+            addresses: active,
+        });
         let control = Control::new();
         let mut tasks = JoinSet::new();
         let mut console = None;
@@ -61,7 +80,9 @@ impl Servers {
             let scheme = if secure { "https" } else { "http" };
             info!("{VERSION} listening on {scheme}://{addr}");
             if !addr.ip().is_loopback() && !args.httpauth {
-                warn!("LAN clients can access CrabServer without authentication");
+                warn!(
+                    "Другие устройства могут подключиться без пароля. Для доступа только с этого компьютера используйте --ip 127.0.0.1"
+                );
             }
             if args.player_access()
                 && !addr.ip().is_loopback()

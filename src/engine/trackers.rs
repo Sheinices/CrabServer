@@ -3,7 +3,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use parking_lot::RwLock;
+use futures_util::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use reqwest::header::LOCATION;
 use tokio::{
     sync::watch,
@@ -13,13 +13,14 @@ use url::{Host, Url};
 
 use super::Engine;
 use crate::{
-    config::{Args, Settings},
+    config::{Args, MAX_TRACKERS, Settings},
     links::{get_url, is_public, read_bounded},
 };
 
 const MAX_LIST: usize = 64 * 1024;
-const MAX_TRACKERS: usize = 64;
 const REFRESH: Duration = Duration::from_secs(12 * 60 * 60);
+const LIST_TIMEOUT: Duration = Duration::from_secs(10);
+const FALLBACK_DELAY: Duration = Duration::from_secs(1);
 const MIRRORS: [&str; 4] = [
     "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best_ip.txt",
     "https://ngosang.github.io/trackerslist/trackers_best_ip.txt",
@@ -66,19 +67,30 @@ impl Sources {
 }
 
 async fn first_available(sources: &[(&str, bool)]) -> Result<Vec<String>> {
-    for &(url, allow_local) in sources {
-        let request = fetch_list(url, allow_local);
-        if let Ok(Ok(entries)) = timeout(Duration::from_secs(10), request).await {
-            return Ok(entries);
+    // Give earlier sources a head start, but keep their requests alive when
+    // trying the next mirror. Four serial timeouts exceed the magnet timeout.
+    let mut remaining = sources.iter();
+    let mut requests = FuturesUnordered::new();
+    loop {
+        if let Some(&(url, allow_local)) = remaining.next() {
+            requests
+                .push(async move { timeout(LIST_TIMEOUT, fetch_list(url, allow_local)).await? });
+        }
+        tokio::select! {
+            result = requests.next() => match result {
+                Some(Ok(entries)) => return Ok(entries),
+                Some(Err(_)) => continue,
+                None => bail!("no usable tracker list"),
+            },
+            _ = sleep(FALLBACK_DELAY), if remaining.len() > 0 => {}
         }
     }
-    bail!("no usable tracker list")
 }
 
 #[derive(Default)]
 pub(super) struct TrackerLists {
     file: String,
-    remote: RwLock<Remote>,
+    remote: watch::Sender<Remote>,
 }
 
 #[derive(Default)]
@@ -110,10 +122,10 @@ impl TrackerLists {
             let wait = match first_available(&urls).await {
                 Ok(entries) => {
                     let count = entries.len();
-                    *self.remote.write() = Remote {
+                    self.remote.send_replace(Remote {
                         sources: sources.clone(),
                         entries,
-                    };
+                    });
                     tracing::info!(count, "updated remote tracker list");
                     REFRESH
                 }
@@ -137,7 +149,7 @@ impl Engine {
         }
         loop {
             let sources = Sources::from_settings(&settings.borrow_and_update());
-            *self.lists.remote.write() = Remote::default();
+            self.lists.remote.send_replace(Remote::default());
             tokio::select! {
                 changed = settings.wait_for(|next| Sources::from_settings(next) != sources) => {
                     if changed.is_err() {
@@ -160,27 +172,69 @@ impl Engine {
             return Vec::new();
         }
         let mode = if private { 0 } else { settings.retrackers_mode };
-        let remote = self.lists.remote.read();
-        let mut candidates = Vec::new();
+        let remote = self.lists.remote.borrow();
+        let mut lists: Vec<TrackerList<'_>> = Vec::new();
         if mode < 2 {
-            candidates.extend(original.iter().map(String::as_str));
+            lists.push(Box::new(original.iter().map(String::as_str)));
         }
         if matches!(mode, 1 | 3) {
             if remote.sources == Sources::from_settings(settings) {
-                candidates.extend(remote.entries.iter().map(String::as_str));
+                lists.push(Box::new(remote.entries.iter().map(String::as_str)));
             }
-            candidates.extend(lines(&settings.default_trackers));
+            lists.push(Box::new(lines(&settings.default_trackers)));
         }
         if !private && mode != 2 {
-            candidates.extend(lines(&self.lists.file));
+            lists.push(Box::new(lines(&self.lists.file)));
         }
         let web = !private && super::webtorrent::enabled(&self.args, settings);
-        let candidates = candidates.into_iter().filter(|url| {
-            web || !url
-                .get(..4)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("wss:"))
-        });
-        filter(candidates, self.args.allow_local_sources)
+        select_trackers(lists, self.args.allow_local_sources, web)
+    }
+
+    /// The first magnet may start before the background list download. Wait
+    /// for that source in parallel, within the same timeout and tracker limit.
+    pub(super) fn pending_trackers(
+        &self,
+        initial: &[String],
+        private: bool,
+        settings: &Settings,
+    ) -> Option<BoxFuture<'static, Vec<Url>>> {
+        if self.args.offline || private || initial.len() >= MAX_TRACKERS {
+            return None;
+        }
+        let sources = Sources::from_settings(settings);
+        if !sources.enabled() {
+            return None;
+        }
+        let mut remote = self.lists.remote.subscribe();
+        let allow_local = self.args.allow_local_sources;
+        let web = super::webtorrent::enabled(&self.args, settings);
+        let mut seen: HashSet<_> = initial
+            .iter()
+            .filter_map(|url| Url::parse(url).ok())
+            .collect();
+        let mut web_count = seen.iter().filter(|url| url.scheme() == "wss").count();
+        Some(Box::pin(async move {
+            // wait_for checks the current value too, covering a refresh that
+            // finished between the initial snapshot and this subscription.
+            let Ok(list) = remote.wait_for(|list| list.sources == sources).await else {
+                return Vec::new();
+            };
+            let mut extra = Vec::new();
+            for entry in &list.entries {
+                let allow_web = web && web_count < super::webtorrent::MAX_TRACKERS;
+                let Some(url) = tracker_url(entry, allow_local, allow_web) else {
+                    continue;
+                };
+                if seen.insert(url.clone()) {
+                    web_count += usize::from(url.scheme() == "wss");
+                    extra.push(url);
+                    if seen.len() == MAX_TRACKERS {
+                        break;
+                    }
+                }
+            }
+            extra
+        }))
     }
 }
 
@@ -211,7 +265,8 @@ async fn fetch_list(source: &str, allow_local: bool) -> Result<Vec<String>> {
             continue;
         }
         let text = read_bounded(response, MAX_LIST).await?;
-        let entries = filter(lines(std::str::from_utf8(&text)?), allow_local);
+        let list = lines(std::str::from_utf8(&text)?);
+        let entries = select_trackers(vec![Box::new(list)], allow_local, true);
         ensure!(!entries.is_empty(), "tracker list has no usable URLs");
         return Ok(entries);
     }
@@ -225,31 +280,50 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
         .filter(|s| !s.is_empty() && !s.starts_with('#'))
 }
 
-fn filter<'a>(candidates: impl Iterator<Item = &'a str>, allow_local: bool) -> Vec<String> {
+fn tracker_url(entry: &str, allow_local: bool, web: bool) -> Option<Url> {
+    if entry.len() > 2048 {
+        return None;
+    }
+    let url = Url::parse(entry).ok()?;
+    if !matches!(url.scheme(), "udp" | "http" | "https" | "wss")
+        || (url.scheme() == "wss"
+            && (!web
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.fragment().is_some()))
+        || url.port_or_known_default().is_none_or(|port| port == 0)
+        || url.host().is_none()
+        || (!allow_local && !public_host(&url))
+    {
+        return None;
+    }
+    Some(url)
+}
+
+type TrackerList<'a> = Box<dyn Iterator<Item = &'a str> + 'a>;
+
+// Take one usable address per source per round, then restore source order.
+// A full magnet or downloaded list must not crowd out every fallback.
+fn select_trackers(mut lists: Vec<TrackerList<'_>>, allow_local: bool, web: bool) -> Vec<String> {
     let mut seen = HashSet::new();
-    candidates
-        .filter(|entry| {
-            if entry.len() > 2048 {
-                return false;
+    let mut selected = vec![Vec::new(); lists.len()];
+    loop {
+        let before = seen.len();
+        for (list, group) in lists.iter_mut().zip(&mut selected) {
+            if let Some(entry) = list.find(|entry| {
+                tracker_url(entry, allow_local, web).is_some_and(|url| seen.insert(url))
+            }) {
+                group.push(entry.to_owned());
             }
-            let Ok(url) = Url::parse(entry) else {
-                return false;
-            };
-            if !matches!(url.scheme(), "udp" | "http" | "https" | "wss")
-                || (url.scheme() == "wss"
-                    && (!url.username().is_empty()
-                        || url.password().is_some()
-                        || url.fragment().is_some()))
-                || url.port_or_known_default().is_none_or(|port| port == 0)
-                || url.host().is_none()
-            {
-                return false;
+            if seen.len() == MAX_TRACKERS {
+                break;
             }
-            (allow_local || public_host(&url)) && seen.insert(url)
-        })
-        .take(MAX_TRACKERS)
-        .map(str::to_owned)
-        .collect()
+        }
+        if seen.len() == before || seen.len() == MAX_TRACKERS {
+            break;
+        }
+    }
+    selected.into_iter().flatten().collect()
 }
 
 fn public_host(url: &Url) -> bool {
@@ -291,7 +365,7 @@ mod tests {
             udp://tracker.LOCAL.:1234/announce
             file:///tmp/nothing
             udp://8.8.8.8:0/announce";
-        let entries = filter(lines(text), false);
+        let entries = select_trackers(vec![Box::new(lines(text))], false, false);
         assert_eq!(
             entries,
             [
@@ -299,6 +373,63 @@ mod tests {
                 "http://tracker.example.org/announce"
             ]
         );
+    }
+
+    #[test]
+    fn default_list_keeps_local_and_webtorrent_opt_in() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut args = Args::local(0, root.path())?;
+        let mut settings = Settings::default();
+        let engine = Engine::new(Arc::new(args.clone()));
+        let public = engine.trackers(&[], false, &settings);
+        assert_eq!(public.len(), 12);
+        assert!(
+            public
+                .iter()
+                .any(|url| url == "http://bt4.t-ru.org/ann?magnet")
+        );
+        assert!(public.iter().any(|url| url.starts_with("udp://")));
+        assert!(
+            public
+                .iter()
+                .all(|url| !url.starts_with("wss://") && !url.contains(".local"))
+        );
+
+        args.allow_local_sources = true;
+        settings.enable_webtorrent = true;
+        let engine = Engine::new(Arc::new(args));
+        let all = engine.trackers(&[], false, &settings);
+        assert_eq!(all.len(), 15);
+        assert_eq!(all.join("\n"), settings.default_trackers);
+        assert!(engine.trackers(&[], true, &settings).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn full_magnet_does_not_exclude_other_sources() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let file = "http://file.example.com/announce";
+        std::fs::write(root.path().join("trackers.txt"), file)?;
+        let engine = Engine::new(Arc::new(Args::local(0, root.path())?));
+        let original: Vec<_> = (0..MAX_TRACKERS)
+            .map(|i| format!("udp://tracker.example.com:{}", 1000 + i))
+            .collect();
+        let settings = Settings {
+            default_trackers: format!("{}\nhttp://example.com:80/announce\n{file}", original[0]),
+            ..Default::default()
+        };
+        let selected = engine.trackers(&original, false, &settings);
+        assert_eq!(selected.len(), MAX_TRACKERS);
+        assert_eq!(selected[0], original[0]);
+        assert!(selected.iter().any(|url| url == file));
+        assert!(
+            selected
+                .iter()
+                .any(|url| url == "http://example.com:80/announce")
+        );
+        assert_eq!(selected.iter().collect::<HashSet<_>>().len(), MAX_TRACKERS);
+        assert_eq!(engine.trackers(&original, true, &settings), original);
+        Ok(())
     }
 
     #[test]
@@ -343,13 +474,24 @@ mod tests {
         let engine = Engine::new(Arc::new(args.clone()));
         let mut settings = Settings {
             default_trackers: "https://mirror.example.com/announce".into(),
+            use_tracker_mirrors: true,
             ..Default::default()
         };
         let original = ["https://private.example.com/announce".to_string()];
         assert_eq!(engine.trackers(&original, true, &settings), original);
+        assert!(
+            engine
+                .pending_trackers(&original, true, &settings)
+                .is_none()
+        );
         assert_eq!(engine.trackers(&original, false, &settings).len(), 3);
         settings.retrackers_mode = 2;
         assert!(engine.trackers(&original, false, &settings).is_empty());
+        assert!(
+            engine
+                .pending_trackers(&original, false, &settings)
+                .is_none()
+        );
         settings.retrackers_mode = 3;
         let replacement = engine.trackers(&original, false, &settings);
         assert_eq!(replacement.len(), 2);
@@ -359,8 +501,64 @@ mod tests {
         let offline = Engine::new(Arc::new(args));
         assert!(offline.trackers(&original, false, &settings).is_empty());
         assert!(offline.trackers(&original, true, &settings).is_empty());
+        assert!(offline.pending_trackers(&[], false, &settings).is_none());
         std::fs::write(&file, vec![b'x'; MAX_LIST + 1])?;
         assert!(local_list(&file).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pending_trackers_respect_the_original_limits_and_source() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let engine = Engine::new(Arc::new(Args::local(0, root.path())?));
+        let settings = Settings {
+            use_tracker_mirrors: true,
+            ..Default::default()
+        };
+        let initial: Vec<_> = (0..MAX_TRACKERS - 1)
+            .map(|i| format!("https://tracker.example.org/{i}"))
+            .collect();
+        let mut pending = engine.pending_trackers(&initial, false, &settings).unwrap();
+        engine.lists.remote.send_replace(Remote {
+            sources: Sources {
+                custom: "https://old.example.org/list".into(),
+                mirrors: true,
+            },
+            entries: vec!["http://old.example.org/announce".into()],
+        });
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        engine.lists.remote.send_replace(Remote {
+            sources: Sources::from_settings(&settings),
+            entries: vec![
+                initial[0].clone(),
+                "wss://tracker.example.org".into(),
+                "http://127.0.0.1/announce".into(),
+                "https://new.example.org/announce".into(),
+                "https://overflow.example.org/announce".into(),
+            ],
+        });
+        let extra = timeout(Duration::from_secs(1), pending).await?;
+        assert_eq!(extra, [Url::parse("https://new.example.org/announce")?]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stalled_list_does_not_use_up_the_magnet_timeout() -> Result<()> {
+        let http = TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", http.local_addr()?);
+        let routes = Router::new()
+            .route("/stalled", get(std::future::pending::<String>))
+            .route(
+                "/ok",
+                get(|| async { "https://backup.example.org/announce" }),
+            );
+        let _http =
+            AbortOnDropHandle::new(tokio::spawn(async move { axum::serve(http, routes).await }));
+        let stalled = format!("{base}/stalled");
+        let ok = format!("{base}/ok");
+        let urls = [(stalled.as_str(), true), (ok.as_str(), true)];
+        let entries = timeout(Duration::from_secs(4), first_available(&urls)).await??;
+        assert_eq!(entries, ["https://backup.example.org/announce"]);
         Ok(())
     }
 

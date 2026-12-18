@@ -542,6 +542,82 @@ async fn discovers_seed_via_http_tracker_with_live_peer_listener() -> Result<()>
     Ok(())
 }
 
+/// The magnet's tracker never answers. The only reachable tracker is in the
+/// configured list and, like a seed-filtering tracker, sends no seeds to seeds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn magnet_uses_http_fallback_when_udp_is_unreachable() -> Result<()> {
+    use axum::{Router, extract::RawQuery, routing::get};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tokio::net::{TcpListener, UdpSocket};
+    use tokio_util::task::AbortOnDropHandle;
+
+    let seed = Seeder::new(MIB as usize + 139).await?;
+    let port = seed.addr.port();
+    let silent = UdpSocket::bind("127.0.0.1:0").await?;
+    let tracker = TcpListener::bind("127.0.0.1:0").await?;
+    let address = tracker.local_addr()?;
+    let announced = Arc::new(AtomicU64::new(0));
+    let captured = announced.clone();
+    let app = Router::new().route(
+        "/ann",
+        get(move |RawQuery(query): RawQuery| {
+            let captured = captured.clone();
+            async move {
+                let query = query.unwrap_or_default();
+                let mut params = url::form_urlencoded::parse(query.as_bytes());
+                let left = params
+                    .find(|(key, _)| key == "left")
+                    .and_then(|(_, value)| value.parse::<u64>().ok())
+                    .unwrap_or(0);
+                captured.store(left, Ordering::Relaxed);
+                if left == 0 || !query.split('&').any(|part| part == "magnet") {
+                    return b"d8:intervali120e5:peers0:e".to_vec();
+                }
+                let mut response = b"d8:intervali120e5:peers6:".to_vec();
+                response.extend([127, 0, 0, 1]);
+                response.extend(port.to_be_bytes());
+                response.push(b'e');
+                response
+            }
+        }),
+    );
+    let _tracker =
+        AbortOnDropHandle::new(tokio::spawn(async move { axum::serve(tracker, app).await }));
+    let dir = tempfile::tempdir()?;
+    let args = Args::parse_from([
+        "test",
+        "--path",
+        dir.path().to_str().unwrap(),
+        "--allow-local-sources",
+        "--dht-bootstrap",
+        &silent.local_addr()?.to_string(),
+    ]);
+    let settings = Settings {
+        default_trackers: format!("http://{address}/ann?magnet"),
+        ..Default::default()
+    };
+    let engine = Engine::new(Arc::new(args));
+    let mut record = Record::new(Metadata::parse(seed.torrent.clone())?.hash);
+    record.trackers = vec![format!("udp://{}/announce", silent.local_addr()?)];
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        engine.resolve(&record, &settings),
+    )
+    .await;
+    assert_ne!(
+        announced.load(Ordering::Relaxed),
+        0,
+        "magnet announced as a seed"
+    );
+    let metadata = result??;
+    assert_eq!(metadata.hash, record.hash);
+    assert_eq!(metadata.files.len(), 1);
+    assert_eq!(metadata.trackers, record.trackers);
+    engine.stop().await;
+    seed.session.stop().await;
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Discovery {
     Dht,
@@ -581,8 +657,12 @@ fn tracker_reply(request: &[u8], seed: u16, hash: &[u8]) -> Vec<u8> {
             reply.extend(600_u32.to_be_bytes());
             reply.extend(0_u32.to_be_bytes());
             reply.extend(1_u32.to_be_bytes());
-            reply.extend([127, 0, 0, 1]);
-            reply.extend(seed.to_be_bytes());
+            // BEP 15: a peer reporting no bytes left already has the file.
+            let left = u64::from_be_bytes(request[64..72].try_into().unwrap());
+            if left != 0 {
+                reply.extend([127, 0, 0, 1]);
+                reply.extend(seed.to_be_bytes());
+            }
         }
         action => panic!("unexpected UDP tracker action {action}"),
     }
@@ -610,6 +690,8 @@ async fn discover(discovery: Discovery) -> Result<()> {
             socket.send_to(&reply, sender).await.unwrap();
         }
     }));
+    // One unreachable bootstrap node must not delay the working one.
+    let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
     let dir = tempfile::tempdir()?;
     let args = Args::parse_from([
         "test",
@@ -618,6 +700,8 @@ async fn discover(discovery: Discovery) -> Result<()> {
         dir.path().to_str().unwrap(),
         "--torrentaddr",
         "127.0.0.1:0",
+        "--dht-bootstrap",
+        &silent.local_addr()?.to_string(),
         "--dht-bootstrap",
         &node.to_string(),
     ]);

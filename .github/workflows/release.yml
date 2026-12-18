@@ -209,6 +209,8 @@ jobs:
           SERVER_CODE: ${{ needs.version.outputs.android_code }}
         run: |
           cp dist/CrabServerKit.aar dist/CrabServerKit.aar.sha256 client/app/libs/
+          # Use the JNI bridge from the same revision as the native libraries.
+          cp mobile/android/org/crabserver/CrabServerKit.java client/serverkit/src/main/java/org/crabserver/
           cd client
           ./gradlew --no-daemon --max-workers=3 \
             "-PserverVersion=$SERVER_VERSION" "-PserverVersionCode=$SERVER_CODE" \

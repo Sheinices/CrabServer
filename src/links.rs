@@ -13,7 +13,7 @@ use reqwest::{Client, Response, header::LOCATION};
 use url::Url;
 
 use crate::{
-    config::MAX_META,
+    config::{MAX_META, MAX_TRACKERS},
     metainfo::{Labels, Metadata, Record},
 };
 
@@ -83,7 +83,7 @@ impl Source {
                     source.hash = hash;
                 }
                 "dn" if value.len() <= 2048 => source.name = value.into_owned(),
-                "tr" if value.len() <= 2048 && source.trackers.len() < 64 => {
+                "tr" if value.len() <= 2048 && source.trackers.len() < MAX_TRACKERS => {
                     source.trackers.push(value.into_owned());
                 }
                 "x.pe" if source.peers.len() < 16 => {
@@ -317,7 +317,7 @@ fn unpack(token: &str) -> Result<Source> {
         match tag {
             0 => source.labels.title = value.into(),
             1 => source.labels.poster = value.into(),
-            2 if source.trackers.len() < 64 && value.len() <= 2048 => {
+            2 if source.trackers.len() < MAX_TRACKERS && value.len() <= 2048 => {
                 source.trackers.push(value.into())
             }
             3 => source.labels.category = value.into(),

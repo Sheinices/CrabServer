@@ -3,6 +3,7 @@ mod body;
 mod cast;
 mod dav;
 mod dlna;
+pub(crate) mod embedded_lan;
 mod export;
 #[cfg(feature = "external-media")]
 mod hls;
@@ -35,9 +36,12 @@ pub fn hash_password(password: &[u8]) -> anyhow::Result<String> {
 }
 
 use std::{
-    net::IpAddr,
+    net::{IpAddr, Ipv4Addr},
     ops::Deref,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 
 use axum::{
@@ -66,7 +70,8 @@ pub struct Services {
     pub library: Arc<Library>,
     pub shutdown: CancellationToken,
     addresses: Vec<IpAddr>,
-    bound_http_port: OnceLock<u16>,
+    mobile_address: AtomicU32,
+    bound: OnceLock<listeners::Bound>,
     security: security::Security,
     receivers: cast::Receivers,
     tls: OnceLock<tls::Manager>,
@@ -116,7 +121,8 @@ impl App {
             services: Arc::new(Services {
                 shutdown: CancellationToken::new(),
                 addresses,
-                bound_http_port: OnceLock::new(),
+                mobile_address: AtomicU32::new(0),
+                bound: OnceLock::new(),
                 #[cfg(feature = "msx-files")]
                 media_share: msx::local::Share::new(&library)?,
                 rutor_updates: search::Updates::new(&library.args.path),
@@ -350,11 +356,21 @@ impl App {
             .with_state(self.clone())
     }
 
-    fn http_port(&self) -> u16 {
-        self.bound_http_port
+    fn mobile_address(&self) -> Option<Ipv4Addr> {
+        let address = self.mobile_address.load(Ordering::Acquire);
+        (address != 0).then(|| Ipv4Addr::from_bits(address))
+    }
+
+    pub(crate) fn listening_addresses(&self) -> &[IpAddr] {
+        self.bound
             .get()
-            .copied()
-            .unwrap_or(self.library.args.port)
+            .map_or(&self.addresses, |bound| &bound.addresses)
+    }
+
+    fn http_port(&self) -> u16 {
+        self.bound
+            .get()
+            .map_or(self.library.args.port, |bound| bound.http_port)
     }
 
     fn origin(&self, headers: &HeaderMap) -> String {
@@ -406,6 +422,10 @@ async fn version(
 ) -> Json<Value> {
     let args = &app.library.args;
     let settings = app.library.settings();
+    let mobile = app.mobile_address();
+    let lan = args.lan || mobile.is_some();
+    let mut addresses = app.listening_addresses().to_vec();
+    addresses.extend(mobile.map(IpAddr::V4));
     Json(json!({
         "name": "CrabServer",
         "version": env!("CARGO_PKG_VERSION"),
@@ -420,14 +440,15 @@ async fn version(
         "account": identity.as_ref().map(|id| &id.name),
         "session": identity.as_ref().map(|id| id.kind),
         "cast": access.admin && !args.httpauth && args.embedded.is_none(),
-        "lan": args.lan,
+        "embedded": args.embedded.is_some(),
+        "lan": lan,
         "prisma": args.player_access(),
         "compat_echo": args.compat_echo,
-        "web_players": players::enabled(args),
+        "web_players": players::enabled(lan, args.player_access()),
         "custom_web_player": !args.player_origins.is_empty(),
         "msx": args.msx,
         "local_media": app.has_local_media(),
-        "addresses": app.addresses,
+        "addresses": addresses,
         "http_port": app.http_port(),
         "ssl": args.ssl,
         "offline": args.offline,

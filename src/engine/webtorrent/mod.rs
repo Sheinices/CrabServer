@@ -24,7 +24,7 @@ use url::Url;
 
 use crate::config::{Args, Settings};
 
-const MAX_TRACKERS: usize = 3;
+pub(super) const MAX_TRACKERS: usize = 3;
 const MAX_CHANNELS: usize = 8;
 const PIPE_SIZE: usize = 128 * 1024;
 type Id = [u8; 20];

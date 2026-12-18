@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    net::Ipv4Addr,
     path::PathBuf,
     sync::Arc,
     time::{Duration, SystemTime},
@@ -19,7 +20,7 @@ use tracing::{info, warn};
 use crate::{
     config::{Args, MAX_META, Settings},
     discovery,
-    http::{App, Servers},
+    http::{App, Servers, embedded_lan::Network},
     library::Library,
     metainfo::Metadata,
     mount::Mount,
@@ -30,6 +31,7 @@ use crate::{
 #[must_use = "dropping the server requests shutdown"]
 pub struct CrabServer {
     url: String,
+    network: Option<Network>,
     settings: watch::Receiver<Arc<Settings>>,
     shutdown: CancellationToken,
     supervisor: Option<JoinHandle<Result<()>>>,
@@ -55,17 +57,29 @@ impl CrabServer {
                 return Err(error);
             }
         };
+        let (network, listener) = Network::start(&app).unzip();
         Ok(Self {
             url: servers.console.clone(),
+            network,
             settings: app.library.subscribe(),
             shutdown: app.shutdown.clone(),
-            supervisor: Some(tokio::spawn(supervise(app, servers, mount))),
+            supervisor: Some(tokio::spawn(supervise(app, servers, mount, listener))),
         })
     }
 
     /// Base URL including the actual bound port and a trailing slash.
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// Add or withdraw a mobile host's private IPv4 listener on the existing
+    /// HTTP port. Only available for loopback-only embedded servers.
+    pub async fn set_lan_address(&self, address: Option<Ipv4Addr>) -> Result<()> {
+        self.network
+            .as_ref()
+            .context("mobile network control unavailable")?
+            .set_address(address)
+            .await
     }
 
     /// Subscribe to committed preferences without polling the HTTP API.
@@ -133,12 +147,18 @@ async fn open_app(args: Args) -> Result<App> {
     open(args).await?
 }
 
-async fn supervise(app: App, mut servers: Servers, mount: Option<Mount>) -> Result<()> {
+async fn supervise(
+    app: App,
+    mut servers: Servers,
+    mount: Option<Mount>,
+    listener: Option<JoinHandle<()>>,
+) -> Result<()> {
     let library = &app.library;
-    let discovery = tokio::spawn(discovery::run(
+    let discovery = tokio::spawn(discovery::run_bound(
         library.clone(),
         servers.http_port,
         app.shutdown.clone(),
+        app.listening_addresses().to_vec(),
     ));
     let mut workers = JoinSet::new();
     workers.spawn(maintenance(app.clone()));
@@ -172,6 +192,9 @@ async fn supervise(app: App, mut servers: Servers, mount: Option<Mount>) -> Resu
         Duration::from_secs(4)
     };
     servers.control.graceful_shutdown(Some(grace));
+    if let Some(task) = listener {
+        let _ = task.await;
+    }
     workers.shutdown().await;
     let unmounted = if let Some(mount) = mount {
         mount.close().await

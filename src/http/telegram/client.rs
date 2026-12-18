@@ -160,7 +160,7 @@ impl Bot {
             return address.clone();
         }
         let ip = app
-            .addresses
+            .listening_addresses()
             .iter()
             .find(|ip| !ip.is_loopback() && !ip.is_unspecified())
             .copied()

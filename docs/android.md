@@ -191,6 +191,30 @@ URL заново. При завершении сеанса остановите 
   в `applicationInfo.nativeLibraryDir`. Проверьте `GET /ffp/status`.
   Сам AAR программу ffprobe не содержит.
 
+## Раздача на телевизор
+
+Обычный вызов `start` по-прежнему открывает только локальный порт. Для
+раздачи по домашней сети, как в [CrabPlay](crabplay.md), отслеживайте сеть
+через `ConnectivityManager`. Выберите Wi-Fi или Ethernet с признаком
+`NET_CAPABILITY_NOT_VPN` и частный IPv4 этого интерфейса. Приложению нужно
+разрешение `android.permission.ACCESS_NETWORK_STATE`.
+
+Выполняйте изменения последовательно в рабочем потоке после запуска сервера.
+
+```kotlin
+// address получен из LinkProperties. При потере сети передайте null.
+fun updateHomeNetwork(address: Inet4Address?): String? {
+    val ip = address?.takeIf { it.isSiteLocalAddress }?.hostAddress
+    CrabServerKit.setLanAddress(ip.orEmpty())
+    return ip?.let { "http://$it:${CrabServerKit.port()}" }
+}
+```
+
+Показывайте адрес после успешного вызова. При `IOException` сохраните локальное
+подключение и сообщите о недоступности сети. Вызов `setLanAddress("")` закрывает
+сетевой порт без остановки локального плеера. Встроенные настройки авторизации
+действуют на обоих адресах.
+
 ## Если запуск не удался
 
 | Ошибка | Что проверить |
@@ -287,10 +311,11 @@ python3 scripts/update_manifest.py --github --dist dist/CrabServer > dist/CrabSe
   находятся в объектах `server` и `ffprobe`. В каждом модуле
   `org.crabplay.MODULE_API` и поле `api` равны `1`.
 
-Для отдельной сборки сервера передайте в Gradle `-PserverVersion=X.Y.Z` и
-`-PserverVersionCode=N` при запуске `:serverkit:assembleRelease`. Подставьте
-номер выпуска вместо `X.Y.Z`. Значение `N` получите в корне CrabServer
-командой `python3 scripts/version.py --android-code X.Y.Z`. Положите
+При локальной сборке `:serverkit:assembleRelease` в CrabPlay версия модуля
+и код Android берутся из `META-INF/crabserver.properties` в AAR. Если в старом
+архиве этих данных нет, передайте в Gradle `-PserverVersion=X.Y.Z` и
+`-PserverVersionCode=N`. Значение `N` получите в корне CrabServer командой
+`python3 scripts/version.py --android-code X.Y.Z`. Положите
 в чистый каталог `dist/CrabServer` три новых подписанных APK сервера, выполните
 вторую команду генерации JSON и опубликуйте файлы в CrabServer. Так же
 можно выпустить только ffprobe.

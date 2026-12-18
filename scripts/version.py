@@ -58,7 +58,6 @@ def release_files(version):
 
     docs = {
         "api.md": (rf"(CrabServer ){VERSION}(?=`)", 2),
-        "crabplay.md": (rf"(CrabServer-){VERSION}(?=-<abi>\.apk)", 1),
         "android.md": (rf"(CrabServer-){VERSION}(?=-<abi>\.apk)", 1),
         "install.md": (rf"(--backend systemd --version ){VERSION}(?=`)", 1),
     }

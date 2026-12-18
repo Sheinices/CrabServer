@@ -7,19 +7,18 @@ use axum::{
 };
 
 use super::{App, Result};
-use crate::{VERSION, config::Args};
+use crate::VERSION;
 
 const LAMPA: &[&str] = &["lampa.mx"];
 const VOKINO: &[&str] = &["web.vokino.pro", "web.vokino.co", "web.vokino.tv"];
 const PRISMA: &[&str] = &["prisma.ws", "prisma.kim"];
 
-pub(super) fn enabled(args: &Args) -> &'static [&'static str] {
-    if args.lan {
-        &["Lampa", "VoKino", "PRISMA"]
-    } else if args.prisma {
-        &["PRISMA"]
-    } else {
-        &[]
+pub(super) fn enabled(lan: bool, prisma: bool) -> &'static [&'static str] {
+    match (lan, prisma) {
+        (true, true) => &["Lampa", "VoKino", "PRISMA"],
+        (true, false) => &["Lampa", "VoKino"],
+        (false, true) => &["PRISMA"],
+        (false, false) => &[],
     }
 }
 
@@ -31,9 +30,10 @@ fn host(value: &str) -> Option<&str> {
         .or_else(|| value.strip_prefix("http://"))
 }
 
-pub(super) fn known_origin(value: &str, lan: bool) -> bool {
+pub(super) fn known_origin(value: &str, lan: bool, prisma: bool) -> bool {
     host(value).is_some_and(|name| {
-        PRISMA.contains(&name) || (lan && (LAMPA.contains(&name) || VOKINO.contains(&name)))
+        (prisma && PRISMA.contains(&name))
+            || (lan && (LAMPA.contains(&name) || VOKINO.contains(&name)))
     })
 }
 

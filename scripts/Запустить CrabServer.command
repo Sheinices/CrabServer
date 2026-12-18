@@ -4,17 +4,7 @@ umask 077
 
 cd -- "${0:A:h}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-# A single-player or legacy profile must not silently enable every web client.
-default_lan=true
-if [[ -n "${CRAB_PRISMA:-}" || -n "${CRAB_PLAYER_ORIGIN:-}" ]]; then
-    default_lan=false
-fi
-for option in "$@"; do
-    case "$option" in
-        --player-origin|--player-origin=*|--prisma) default_lan=false ;;
-    esac
-done
-export CRAB_LAN="${CRAB_LAN:-$default_lan}"
+# The executable applies the same network defaults for Finder and direct launches.
 export CRAB_PATH="${CRAB_PATH:-$HOME/Library/Application Support/CrabServer}"
 port="${CRAB_PORT:-8090}"
 dashboard="http://127.0.0.1:$port"

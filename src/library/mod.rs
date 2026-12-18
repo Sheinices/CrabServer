@@ -3,7 +3,7 @@ mod status;
 pub(crate) mod tree;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
@@ -14,7 +14,7 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    config::{Args, MIB, Settings},
+    config::{Args, MAX_TRACKERS, MIB, Settings},
     engine::{Engine, Live},
     links::{Source, pack},
     metainfo::{Labels, Metadata, Record},
@@ -79,6 +79,19 @@ pub struct Active {
     preload: Mutex<Preload>,
 }
 
+/// A detached resolver can be dropped before it publishes its result. Wake
+/// waiting players and allow another add to retry, even after a worker panic.
+struct PendingResolution<'a>(&'a Active);
+
+impl Drop for PendingResolution<'_> {
+    fn drop(&mut self) {
+        let active = self.0;
+        if !active.cancel.is_cancelled() && active.metadata.get().is_none() {
+            active.publish_metadata(Err("metadata lookup interrupted".into()));
+        }
+    }
+}
+
 impl Active {
     fn new(hash: String, meta: Option<Metadata>) -> Self {
         let metadata = OnceLock::new();
@@ -98,6 +111,12 @@ impl Active {
 
     pub fn touch(&self) {
         *self.touched.lock() = Instant::now();
+    }
+
+    fn publish_metadata(&self, result: Result<Arc<Metadata>, String>) {
+        let _ = self.metadata.set(result);
+        self.touch();
+        self.ready.notify_waiters();
     }
 
     pub async fn metadata(&self) -> Result<Arc<Metadata>> {
@@ -270,7 +289,9 @@ impl Library {
 
     pub async fn acquire(self: &Arc<Self>, hash: &str) -> Result<Arc<Active>> {
         ensure!(self.is_enabled(), "server is disabled");
-        if let Some(active) = self.active(hash) {
+        if let Some(active) = self.active(hash)
+            && !active.cancel.is_cancelled()
+        {
             active.touch();
             return Ok(active);
         }
@@ -349,7 +370,6 @@ impl Library {
         let (mut record, saved, mut active) = previous.unwrap_or_else(|| {
             let record = Record {
                 name: source.name.clone(),
-                trackers: source.trackers.clone(),
                 peers: source.peers.clone(),
                 ..Record::new(hash.clone())
             };
@@ -368,15 +388,30 @@ impl Library {
                 .trim()
                 .to_owned();
         }
-        if !record.private && !source.trackers.is_empty() && record.trackers.is_empty() {
-            record.trackers.clone_from(&source.trackers);
-        }
         if let Some(current) = &active
-            && (matches!(current.metadata.get(), Some(Err(_)))
+            && (current.cancel.is_cancelled()
+                || matches!(current.metadata.get(), Some(Err(_)))
                 || (current.metadata.get().is_none() && source.metadata.is_some()))
         {
             current.close().await;
             active = None;
+        }
+        if !record.private && !source.trackers.is_empty() {
+            if record.trackers.is_empty() {
+                record.trackers = source.trackers;
+            } else if active.is_none() && record.torrent_size == 0 {
+                // A retry can supply a working tracker for the same info hash.
+                // Prefer the new magnet and keep earlier addresses as fallbacks.
+                let mut seen = HashSet::new();
+                record.trackers = source
+                    .trackers
+                    .iter()
+                    .chain(&record.trackers)
+                    .filter(|url| seen.insert(url.as_str()))
+                    .take(MAX_TRACKERS)
+                    .cloned()
+                    .collect();
+            }
         }
         let mut resolve = false;
         let mut new_meta = false;
@@ -448,6 +483,7 @@ impl Library {
     }
 
     async fn resolve(&self, active: Arc<Active>, record: Record) {
+        let _pending = PendingResolution(&active);
         let settings = self.settings();
         let timeout = settings
             .timeout()
@@ -469,11 +505,7 @@ impl Library {
         if let Err(error) = &result {
             tracing::warn!(hash=%record.hash, %error, "metadata unavailable");
         }
-        let _ = active
-            .metadata
-            .set(result.map_err(|error| error.to_string()));
-        active.touch();
-        active.ready.notify_waiters();
+        active.publish_metadata(result.map_err(|error| error.to_string()));
     }
 
     async fn finish_resolution(
@@ -682,19 +714,20 @@ impl Library {
             || old.peers_listen_port != next.peers_listen_port
             || old.connections_limit != next.connections_limit
             || old.download_rate_limit != next.download_rate_limit;
-        let reset_cache = restart
+        let reset_discovery = restart
+            || old.torrent_disconnect_timeout != next.torrent_disconnect_timeout
+            || old.default_trackers != next.default_trackers
+            || old.trackers_list_url != next.trackers_list_url
+            || old.use_tracker_mirrors != next.use_tracker_mirrors
+            || old.retrackers_mode != next.retrackers_mode;
+        let reset_cache = reset_discovery
             || old.disable_pex != next.disable_pex
             || old.cache_size != next.cache_size
             || old.use_disk != next.use_disk
             || old.remove_cache_on_drop != next.remove_cache_on_drop
             || old.torrents_save_path != next.torrents_save_path
             || old.reader_read_a_head != next.reader_read_a_head
-            || old.responsive_mode != next.responsive_mode
-            || old.torrent_disconnect_timeout != next.torrent_disconnect_timeout
-            || old.default_trackers != next.default_trackers
-            || old.trackers_list_url != next.trackers_list_url
-            || old.use_tracker_mirrors != next.use_tracker_mirrors
-            || old.retrackers_mode != next.retrackers_mode;
+            || old.responsive_mode != next.responsive_mode;
         self.settings.send_replace(Arc::new(next));
         if reset_cache {
             let lives: Vec<_> = self
@@ -703,6 +736,11 @@ impl Library {
                 .values()
                 .filter_map(|entry| {
                     let active = entry.active.as_ref()?;
+                    if reset_discovery && !matches!(active.metadata.get(), Some(Ok(_))) {
+                        // A client can reopen a failed magnet with just "get".
+                        // Retry lazily with the new sources, never on every poll.
+                        active.cancel.cancel();
+                    }
                     active.stop_preload();
                     active.live.write().take()
                 })
@@ -762,5 +800,41 @@ fn fill_record(record: &mut Record, metadata: &Metadata) {
     }
     if record.labels.title.is_empty() {
         record.labels.title.clone_from(&metadata.name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Active, PendingResolution};
+
+    #[tokio::test]
+    async fn interrupted_metadata_lookup_wakes_existing_and_future_readers() {
+        let active = Active::new("0".repeat(40), None);
+        let pending = PendingResolution(&active);
+        let mut waiting = std::pin::pin!(active.metadata());
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        drop(pending);
+
+        let error = waiting.await.unwrap_err();
+        assert_eq!(error.to_string(), "metadata lookup interrupted");
+        assert_eq!(
+            active.metadata().await.unwrap_err().to_string(),
+            error.to_string()
+        );
+    }
+
+    #[tokio::test]
+    async fn resolution_guard_preserves_explicit_errors_and_cancellation() {
+        let active = Active::new("1".repeat(40), None);
+        let pending = PendingResolution(&active);
+        active.publish_metadata(Err("timeout".into()));
+        drop(pending);
+        assert_eq!(active.metadata().await.unwrap_err().to_string(), "timeout");
+
+        let closed = Active::new("2".repeat(40), None);
+        let pending = PendingResolution(&closed);
+        closed.close().await;
+        drop(pending);
+        assert!(closed.metadata.get().is_none());
     }
 }

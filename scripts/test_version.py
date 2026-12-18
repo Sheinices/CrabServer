@@ -58,8 +58,8 @@ class ReleaseVersionTests(unittest.TestCase):
 
         self.assertIn(f"1.2 CrabServer {number}", files[Path("docs/api.md")])
         self.assertIn(f"--version {number}", files[Path("docs/install.md")])
-        for name in ("android", "crabplay"):
-            self.assertIn(f"CrabServer-{number}-<abi>.apk", files[Path(f"docs/{name}.md")])
+        self.assertNotIn(Path("docs/crabplay.md"), files)
+        self.assertIn(f"CrabServer-{number}-<abi>.apk", files[Path("docs/android.md")])
         self.assertIn(f"| {version.android_code(number)} |", files[Path("docs/android.md")])
 
     def test_failed_guide_generation_restores_original_files(self):

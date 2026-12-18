@@ -3,8 +3,13 @@ import org.crabserver.CrabServerKit;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.ConnectException;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -51,6 +56,55 @@ public final class Smoke {
         } finally {
             connection.disconnect();
         }
+    }
+
+    private static void checkNetwork(int port) throws Exception {
+        for (String invalid : new String[]{"0.0.0.0", "127.0.0.1", "192.0.2.1", "::", "localhost"}) {
+            try {
+                CrabServerKit.setLanAddress(invalid);
+                throw new AssertionError("Accepted non-LAN address " + invalid);
+            } catch (IllegalArgumentException expected) {
+                // Hostnames, public addresses and wildcard binds must never be accepted.
+            }
+        }
+        CrabServerKit.setLanAddress("");
+        String address = System.getenv("CRAB_TEST_LAN_IPV4");
+        if (address == null || address.isEmpty()) {
+            return;
+        }
+        InetSocketAddress target = new InetSocketAddress(address, port);
+        try (ServerSocket occupied = new ServerSocket()) {
+            occupied.bind(target);
+            try {
+                CrabServerKit.setLanAddress(address);
+                throw new AssertionError("Claimed an occupied LAN port");
+            } catch (IOException expected) {
+                checkJournal(port, "owner:test-password", 200);
+            }
+        }
+        CrabServerKit.setLanAddress(address);
+        CrabServerKit.setLanAddress(address);
+        URL url = new URL("http://" + address + ":" + port + "/version");
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+        connection.setConnectTimeout(3000);
+        connection.setReadTimeout(3000);
+        try {
+            if (connection.getResponseCode() != 401) {
+                throw new AssertionError("The extra listener bypassed authentication");
+            }
+        } finally {
+            connection.disconnect();
+        }
+        CrabServerKit.setLanAddress("");
+        try (Socket client = new Socket()) {
+            client.connect(target, 3000);
+            throw new AssertionError("LAN port still open");
+        } catch (ConnectException expected) {
+            checkJournal(port, "owner:test-password", 200);
+        }
+        // The normal stop path must close the extra socket too.
+        CrabServerKit.setLanAddress(address);
+        System.out.println("Java LAN sharing, authentication and loopback continuity OK");
     }
 
     public static void main(String[] args) throws Exception {
@@ -120,12 +174,19 @@ public final class Smoke {
         try {
             checkJournal(secured, null, 401);
             checkJournal(secured, "owner:test-password", 200);
+            checkNetwork(secured);
             if (new File(directory, "accs.db").exists()) {
                 throw new AssertionError("Embedded account persisted");
             }
             System.out.println("Java WAF origin and authenticated journal OK");
         } finally {
             CrabServerKit.stop();
+        }
+        String address = System.getenv("CRAB_TEST_LAN_IPV4");
+        if (address != null && !address.isEmpty()) {
+            try (ServerSocket released = new ServerSocket()) {
+                released.bind(new InetSocketAddress(address, secured));
+            }
         }
     }
 }

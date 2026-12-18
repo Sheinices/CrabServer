@@ -1517,10 +1517,12 @@ function updateAbout() {
 
   const { origin, local, lan } = serverOrigin()
   $('address').textContent = origin
-  let guideText =
-    local && !lan && !(server.addresses || []).includes('0.0.0.0')
-      ? tr('Доступ с этого компьютера. Для телевизора в домашней сети запустите CrabServer с флагом --lan.')
-      : tr('Укажите этот адрес в настройках TorrServer в PRISMA, Lampa, VoKino или другом совместимом приложении.')
+  let guideText = tr('Укажите этот адрес в настройках TorrServer в PRISMA, Lampa, VoKino или другом совместимом приложении.')
+  if (local && !lan && !(server.addresses || []).includes('0.0.0.0')) {
+    guideText = server.embedded
+      ? tr('Сервер доступен на этом устройстве. Для подключения телевизора проверьте доступ в домашней сети в приложении.')
+      : tr('Доступ только с этого компьютера. Проверьте сеть и порт. Для запуска без рабочего стола добавьте --lan.')
+  }
   if (server.gst) guideText += tr(' Доступен GStreamer.')
   else if (server.hls) guideText += tr(' Доступен HLS через FFmpeg.')
   $('guide').textContent = guideText

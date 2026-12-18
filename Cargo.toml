@@ -9,7 +9,8 @@ default-run = "crabserver"
 publish = false
 
 [features]
-default = ["external-media", "msx-files"]
+default = ["external-media", "msx-files", "desktop-updates"]
+desktop-updates = ["dep:semver", "dep:tar", "dep:zip", "dep:self-replace"]
 external-media = []
 msx-files = ["dep:cap-std"]
 
@@ -30,6 +31,7 @@ futures-util = "0.3"
 hex = "0.4"
 http-body = "1"
 httpdate = "1"
+if-addrs = "0.15"
 ipnet = "2"
 librqbit = { package = "streamforge-librqbit", version = "=9.1.0", default-features = false, features = ["rust-tls", "disable-upload"] }
 librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"] }
@@ -47,6 +49,7 @@ redb = "3"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "gzip", "json", "multipart", "socks"] }
 ring = "0.17"
+semver = { version = "1", optional = true }
 rustls-native-certs = "0.8"
 rustls-pki-types = "1"
 rustls-webpki = { version = "0.103", features = ["aws-lc-rs"] }
@@ -73,6 +76,15 @@ zeroize = "1"
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 fuser = { version = "0.20", default-features = false }
 rustix = { version = "1", features = ["process"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tar = { version = "0.4.46", default-features = false, optional = true }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+self-replace = { version = "1.5.1", optional = true }
 
 [target.'cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))'.dependencies]
 rustls-platform-verifier = "0.7.1"

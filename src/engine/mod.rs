@@ -40,6 +40,33 @@ pub struct Engine {
 
 const QUANTUM: u64 = 16 * 1024;
 
+// Bootstrap requests run concurrently. A provider may filter a host or
+// drop traffic on one of the ports, especially on a cold mobile start.
+const DHT_BOOTSTRAP: &[&str] = &[
+    "dht.transmissionbt.com:6881",
+    "dht.libtorrent.org:25401",
+    "router.utorrent.com:6881",
+    "router.bittorrent.com:6881",
+    "dht.aelitis.com:6881",
+    "dht.anacrolix.link:42069",
+];
+
+fn dht_config(args: &Args, settings: &Settings) -> Option<DhtSessionConfig> {
+    if args.offline || settings.disable_dht {
+        return None;
+    }
+    let bootstrap = if args.dht_bootstrap.is_empty() {
+        DHT_BOOTSTRAP.iter().map(|host| host.to_string()).collect()
+    } else {
+        args.dht_bootstrap.clone()
+    };
+    Some(DhtSessionConfig {
+        persistence: None,
+        bootstrap_addrs: Some(bootstrap),
+        ..Default::default()
+    })
+}
+
 impl Engine {
     pub fn new(args: Arc<Args>) -> Self {
         Self {
@@ -83,12 +110,7 @@ impl Engine {
                 ..Default::default()
             });
         let options = SessionOptions {
-            dht: (!self.args.offline && !settings.disable_dht).then_some(DhtSessionConfig {
-                persistence: None,
-                bootstrap_addrs: (!self.args.dht_bootstrap.is_empty())
-                    .then(|| self.args.dht_bootstrap.clone()),
-                ..Default::default()
-            }),
+            dht: dht_config(&self.args, settings),
             disable_trackers: self.args.offline,
             webtorrent: webtorrent::adapter(&self.args, settings),
             disable_local_service_discovery: self.args.offline || !settings.enable_lpd,
@@ -148,6 +170,7 @@ impl Engine {
         let options = AddTorrentOptions {
             list_only: true,
             initial_peers: Some(self.peers(&record.peers)),
+            pending_trackers: self.pending_trackers(&trackers, record.private, settings),
             ..Default::default()
         };
         let response = session
@@ -227,5 +250,26 @@ impl Engine {
             settings,
             cancel,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_dht_bootstrap_never_adds_public_nodes() -> Result<()> {
+        let mut args = Args::local(0, ".")?;
+        let mut settings = Settings::default();
+        let default = dht_config(&args, &settings).unwrap();
+        assert_eq!(default.bootstrap_addrs.unwrap(), DHT_BOOTSTRAP);
+        args.dht_bootstrap = vec!["127.0.0.1:1024".into()];
+        let custom = dht_config(&args, &settings).unwrap();
+        assert_eq!(custom.bootstrap_addrs.unwrap(), args.dht_bootstrap);
+        settings.disable_dht = true;
+        assert!(dht_config(&args, &settings).is_none());
+        args.offline = true;
+        assert!(dht_config(&args, &Settings::default()).is_none());
+        Ok(())
     }
 }

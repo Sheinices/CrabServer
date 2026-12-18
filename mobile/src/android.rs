@@ -6,7 +6,45 @@ use jni::{
     sys::jint,
 };
 
-use super::{Client, current_port, guarded, start, start_client, stop};
+use super::{
+    Client, INVALID_ARGUMENTS, START_FAILED, acquire, current_port, guarded, start, start_client,
+    stop,
+};
+
+fn set_lan_address(address: &str) -> Result<i32, i32> {
+    let ip = if address.is_empty() {
+        None
+    } else {
+        let ip = address
+            .parse::<std::net::Ipv4Addr>()
+            .map_err(|_| INVALID_ARGUMENTS)?;
+        if !ip.is_private() {
+            return Err(INVALID_ARGUMENTS);
+        }
+        Some(ip)
+    };
+    let slot = acquire()?;
+    let instance = slot.as_ref().ok_or(START_FAILED)?;
+    instance
+        .runtime
+        .block_on(instance.server.set_lan_address(ip))
+        .map_err(|_| START_FAILED)?;
+    Ok(0)
+}
+
+#[jni_mangle("org.crabserver.CrabServerKit")]
+pub fn native_set_lan_address<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _: JClass<'local>,
+    address: JString<'local>,
+) -> jint {
+    unowned
+        .with_env(|env| -> jni::errors::Result<jint> {
+            let address = address.try_to_string(env)?;
+            Ok(guarded(|| set_lan_address(&address)))
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
 
 #[jni_mangle("org.crabserver.CrabServerKit")]
 #[allow(clippy::too_many_arguments)]
