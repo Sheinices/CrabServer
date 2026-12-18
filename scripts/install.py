@@ -84,6 +84,10 @@ class InstallError(Exception):
     """An expected problem that can be explained without a traceback."""
 
 
+class HttpsOnlyBuild(InstallError):
+    """The selected server supports HTTPS but cannot also serve player HTTP."""
+
+
 def tr(ru, en, **values):
     """Keep both languages in the single, checksum-verified installer."""
     template = en if LANGUAGE == "en" else ru
@@ -562,14 +566,29 @@ def check_player_support(binary, settings):
         return
     help_text = run_unprivileged(binary, "--help")
     require(
-        help_text.returncode == 0
-        and (not settings.http_players or b"--http-players" in help_text.stdout)
-        and (not settings.player_origins or b"--player-origin" in help_text.stdout),
-        "Выбранная сборка не поддерживает настройки плееров. "
-        "Обновите CrabServer или отключите эти параметры перед откатом.",
-        "This build does not support the selected player settings. "
-        "Update CrabServer or turn those options off before downgrading.",
+        help_text.returncode == 0,
+        "Не удалось проверить параметры запуска выбранной сборки.",
+        "Could not check the startup options of the selected build.",
     )
+    flags = set(help_text.stdout.split())
+    require(
+        not settings.player_origins or b"--player-origin" in flags,
+        "Эта сборка не поддерживает список сайтов при запуске. Выберите другую сборку.",
+        "This build does not support startup site lists. Choose another build.",
+    )
+    if not settings.http_players or b"--http-players" in flags:
+        return
+    require(
+        b"--https-only" in flags,
+        "Для выбранного режима VPS нужна сборка с поддержкой HTTPS.",
+        "This VPS configuration requires a build with HTTPS support.",
+    )
+    raise HttpsOnlyBuild(tr(
+        "Эта сборка не поддерживает HTTP и HTTPS на одном порту. "
+        "Для подключения по HTTP нужна сборка с параметром --http-players.",
+        "This build does not support HTTP and HTTPS on the same port. "
+        "Player HTTP requires a build with the --http-players option.",
+    ))
 
 
 def prepare_accounts(binary, accounts):
@@ -2523,7 +2542,24 @@ def wizard(args):
                 # capability probe to execute the staged binary before shutdown.
                 binaries.chmod(0o711)
         tag = package[0] if package else None
-        reported = apply(service, settings, binaries, new_env, backup, existing, tag)
+        try:
+            reported = apply(service, settings, binaries, new_env, backup, existing, tag)
+        except HttpsOnlyBuild as error:
+            # The capability check runs before any changes to the service or
+            # its accounts. An update that promises to keep settings must stop.
+            if new_env is None:
+                raise
+            print(error)
+            prompt = tr(
+                "Продолжить только по HTTPS на {url}, сохранив остальные выбранные параметры?",
+                "Continue with HTTPS only at {url} and keep your other choices?",
+                url=settings.endpoint(),
+            )
+            if not confirm_change(prompt):
+                return
+            settings.http_players = ""
+            new_env = update_env(new_env, {"CRAB_INSTALLER_HTTP_PLAYERS": None})
+            reported = apply(service, settings, binaries, new_env, backup, existing, tag)
     show_result(reported, service, settings)
 
 

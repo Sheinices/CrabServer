@@ -441,6 +441,16 @@ async fn authenticated_picker_can_delegate_one_video_without_opening_the_api() -
         .send()
         .await?;
     assert_eq!(cookie_only.status(), denied);
+    owner("/torrents")
+        .json(&json!({"action": "get", "hash": hash}))
+        .send()
+        .await?
+        .error_for_status()?;
+    // The trusted proxy did not supply an address for either request.
+    assert_eq!(
+        server.client.get(server.url(&file)).send().await?.status(),
+        denied
+    );
     app("get").send().await?.error_for_status()?;
     assert_eq!(
         play(&file, "192.0.2.41", "ExoPlayer")
@@ -473,7 +483,18 @@ async fn authenticated_picker_can_delegate_one_video_without_opening_the_api() -
             .status(),
         StatusCode::FORBIDDEN
     );
-    let response = no_auth().send().await?;
+    assert_eq!(
+        no_auth()
+            .header(header::COOKIE, "crab_session=expired")
+            .send()
+            .await?
+            .status(),
+        denied
+    );
+    let response = no_auth()
+        .header(header::COOKIE, "theme=dark")
+        .send()
+        .await?;
     assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(response.bytes().await?[..], data(123, 256));
     let seek = format!("/stream/A.mp4?link={hash}&index=1&play");
@@ -515,6 +536,18 @@ async fn authenticated_picker_can_delegate_one_video_without_opening_the_api() -
         .error_for_status()?;
     strict(false).send().await?.error_for_status()?;
     assert_eq!(no_auth().send().await?.status(), denied);
+    app("get").send().await?.error_for_status()?;
+    owner("/torrents")
+        .header("X-Real-IP", ip)
+        .header("User-Agent", "Another device")
+        .header("Origin", site)
+        .json(&json!({"action": "get", "hash": hash}))
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(no_auth().send().await?.status(), denied);
+    strict(true).send().await?.error_for_status()?;
+    strict(false).send().await?.error_for_status()?;
     app("get").send().await?.error_for_status()?;
     play(&file, ip, "ViMu").send().await?.error_for_status()?;
     app("drop").send().await?.error_for_status()?;
@@ -567,7 +600,21 @@ async fn stream_limit_groups_ranges_and_revocation_releases_the_slot() -> Result
             .get(&url)
             .bearer_auth(device["token"].as_str().unwrap())
     };
-    let first = get(&a).send().await?.error_for_status()?;
+    server
+        .client
+        .post(server.url("/torrents"))
+        .bearer_auth(a["token"].as_str().unwrap())
+        .json(&json!({"action": "get", "hash": hash}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let player = || {
+        server
+            .client
+            .get(&url)
+            .header("User-Agent", "External player")
+    };
+    let first = player().send().await?.error_for_status()?;
     assert_eq!(
         get(&a).header("Range", "bytes=0-31").send().await?.status(),
         StatusCode::PARTIAL_CONTENT
@@ -581,6 +628,7 @@ async fn stream_limit_groups_ranges_and_revocation_releases_the_slot() -> Result
         json!({"action":"revoke","name":"family","id":a["id"]}),
     )
     .await?;
+    assert_eq!(player().send().await?.status(), StatusCode::UNAUTHORIZED);
     let next = get(&b)
         .header("Range", "bytes=0-31")
         .send()

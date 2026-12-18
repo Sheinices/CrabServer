@@ -169,6 +169,8 @@ sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
 По умолчанию [веб-плееры](access.md#веб-плееры) могут подключаться
 с любого сайта, кроме запрещённых WAF. Для VPS по-прежнему нужен вход.
 Управляйте сайтами в **Настройки → WAF → Доступ → Веб-плееры**.
+Там же можно потребовать авторизацию на каждый запрос видео. По умолчанию
+приложение после входа может [передать видео внешнему плееру](access.md#внешний-плеер-и-ошибка-401).
 При перенастройке мастер предложит сохранить или убрать ранее заданные
 адреса запуска. Если вы хотите управлять списком из панели, уберите их.
 
@@ -384,6 +386,9 @@ allow authenticated player HTTP from one IPv4 address or any IPv4 address
 on the same port. The dashboard requires HTTPS. By default web players
 can connect from any site except those blocked by WAF. Sign-in is still
 required on a VPS. Manage sites in **Settings → WAF → Access → Web players**.
+An authenticated app can hand playback to a player on the same IP by default.
+Enable **Require sign-in on every video request** only if your player sends
+credentials for every request, including range requests and HLS segments.
 If the installer finds a startup list, you can keep it or remove it to
 manage sites entirely from the dashboard. Browser restrictions still apply.
 

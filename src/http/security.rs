@@ -425,12 +425,17 @@ async fn authorize(
             Err(error) => return error.into_response(),
         }
     };
-    // Never use a handoff to rescue a rejected password or an expired cookie.
-    let handoff = if app.security.enabled
+    // Without a valid X-Real-IP, all users of a trusted proxy look alike.
+    // Fall back to normal sign-in in that case, even for a local proxy.
+    let strict = app.security.enabled && app.filter.strict_playback();
+    let can_delegate = app.security.enabled
+        && !strict
+        && remote.is_some_and(|ip| Some(ip) != args.trusted_proxy.map(|v| v.to_canonical()));
+    // Never use a handoff to rescue a rejected password or an expired session.
+    let handoff = if can_delegate
         && identity.is_none()
         && !has_credentials
-        && !headers.contains_key(header::COOKIE)
-        && !app.filter.strict_playback()
+        && sessions::session_cookie(headers, secure_cookie(app)).is_none()
     {
         handoff::resume(app, &request, client)
     } else {
@@ -455,7 +460,7 @@ async fn authorize(
     let public = login_asset(path)
         || path == "/echo"
         || path == "/robots.txt"
-        || (args.public_media && (dlna || media(path)))
+        || (args.public_media && (dlna || (!strict && media(path))))
         || (args.searchwa
             && (matches!(path, "/search" | "/torznab/search")
                 || path.starts_with("/search/")
@@ -549,8 +554,9 @@ async fn authorize(
         } else {
             None
         };
-        if has_credentials
-            && !app.filter.strict_playback()
+        if can_delegate
+            && has_credentials
+            && handoff::picker(path)
             && let Some(id) = &identity
         {
             let source = handoff::Source::new(id, origin.clone());
@@ -570,6 +576,7 @@ async fn authorize(
             body::command(next.run(request), slot).await
         } else {
             // A revoked client may still be waiting for the first piece.
+            let reading_video = request.method() == Method::GET;
             let response = match lease {
                 Some(lease) => lease.serve(next.run(request)).await,
                 None => next.run(request).await,
@@ -577,7 +584,7 @@ async fn authorize(
             #[cfg(feature = "desktop-updates")]
             let slot = (slot, playback);
             let handoff = handoff
-                .filter(|_| response.status().is_success())
+                .filter(|_| reading_video && response.status().is_success())
                 .map(handoff::Playback::reading);
             body::with_permit(response, (slot, handoff))
         };

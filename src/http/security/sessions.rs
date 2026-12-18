@@ -180,6 +180,16 @@ pub(in crate::http) fn cookie_name(secure: bool) -> &'static str {
     }
 }
 
+pub(super) fn session_cookie(headers: &HeaderMap, secure: bool) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|v| v.trim().split_once('='))
+        .find_map(|(name, value)| (name == cookie_name(secure)).then_some(value))
+}
+
 fn keyed(key: &hmac::Key, parts: &[&[u8]]) -> [u8; 32] {
     let mut context = hmac::Context::with_key(key);
     for part in parts {
@@ -472,14 +482,7 @@ impl Security {
             return Ok(None);
         }
         let Some(value) = headers.get(header::AUTHORIZATION) else {
-            let cookie = headers
-                .get_all(header::COOKIE)
-                .iter()
-                .filter_map(|v| v.to_str().ok())
-                .flat_map(|v| v.split(';'))
-                .filter_map(|v| v.trim().split_once('='))
-                .find(|(name, _)| *name == cookie_name(secure));
-            return Ok(cookie.and_then(|(_, secret)| {
+            return Ok(session_cookie(headers, secure).and_then(|secret| {
                 let key = keyed(&self.pepper, &[b"cookie", secret.as_bytes()]);
                 self.cached(&key, client)
             }));

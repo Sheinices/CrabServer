@@ -24,6 +24,13 @@ use crate::{http::App, library::Active, links::hash_id};
 const IDLE: Duration = Duration::from_secs(120);
 const MAX_GRANTS: usize = 4;
 
+pub(super) fn picker(path: &str) -> bool {
+    matches!(path, "/torrents" | "/stream")
+        || path.starts_with("/stream/")
+        || (path.starts_with("/gst/")
+            && (path.ends_with("/probe") || path.ends_with("/master.m3u8")))
+}
+
 #[derive(Clone)]
 pub(in crate::http) struct Source {
     session: String,
@@ -39,6 +46,10 @@ impl Source {
     }
 
     pub(in crate::http) fn select(&self, app: &App, hash: &str, index: Option<usize>) {
+        // An authorized preload or probe can outlive a change of WAF policy.
+        if app.filter.strict_playback() {
+            return;
+        }
         let Some(active) = app.library.active(hash) else {
             return;
         };
@@ -58,7 +69,8 @@ impl Source {
         grants.push_front(Grant {
             active: Arc::downgrade(&active),
             secure: app.secure,
-            origin: self.origin.clone(),
+            // Do not keep the original HTTP receive buffer alive with the grant.
+            origin: self.origin.as_ref().map(|site| site.as_bytes().to_vec()),
             index,
             agent: None,
             touched: Arc::new(Mutex::new(Instant::now())),
@@ -73,7 +85,7 @@ pub(super) struct Grants(VecDeque<Grant>);
 struct Grant {
     active: Weak<Active>,
     secure: bool,
-    origin: Option<HeaderValue>,
+    origin: Option<Vec<u8>>,
     index: Option<usize>,
     agent: Option<[u8; 32]>,
     touched: Arc<Mutex<Instant>>,
@@ -170,7 +182,7 @@ pub(super) fn resume(app: &App, request: &Request, client: Client) -> Option<Pla
         let grant = visit.handoffs.0.iter_mut().find(|grant| {
             grant.matches(&active, app.secure)
                 && grant.valid()
-                && origin.is_none_or(|site| grant.origin.as_ref() == Some(site))
+                && origin.is_none_or(|site| grant.origin.as_deref() == Some(site.as_bytes()))
                 && grant.index.is_none_or(|file| file == index)
                 && grant.agent.is_none_or(|player| player == agent)
         })?;
@@ -192,4 +204,28 @@ pub(super) fn resume(app: &App, request: &Request, client: Client) -> Option<Pla
         identity,
         touched: grant.touched.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_read_resets_the_idle_deadline_only_when_it_finishes() {
+        let expired = Instant::now() - IDLE - Duration::from_secs(1);
+        let grant = Grant {
+            active: Weak::new(),
+            secure: true,
+            origin: None,
+            index: Some(1),
+            agent: None,
+            touched: Arc::new(Mutex::new(expired)),
+        };
+        assert!(!grant.valid());
+        let read = Reading(grant.touched.clone());
+        assert!(grant.valid());
+        assert_eq!(*grant.touched.lock(), expired);
+        drop(read);
+        assert!(grant.valid());
+    }
 }
