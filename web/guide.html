@@ -963,37 +963,37 @@ CrabServer объединяет готовые запросы блоков к п
 <tr>
 <td>256 КиБ</td>
 <td>CrabServer</td>
-<td class="align-right">654</td>
-<td class="align-right">4,5</td>
+<td class="align-right">739</td>
+<td class="align-right">5,2</td>
 <td class="align-right">81,9</td>
 </tr>
 <tr>
 <td>256 КиБ</td>
 <td>TorrServer</td>
-<td class="align-right">434</td>
-<td class="align-right">56,5</td>
-<td class="align-right">134,7</td>
+<td class="align-right">519</td>
+<td class="align-right">57,2</td>
+<td class="align-right">137,8</td>
 </tr>
 <tr>
 <td>2 МиБ</td>
 <td>CrabServer</td>
-<td class="align-right">610</td>
-<td class="align-right">9,2</td>
-<td class="align-right">81,8</td>
+<td class="align-right">674</td>
+<td class="align-right">7,8</td>
+<td class="align-right">81,9</td>
 </tr>
 <tr>
 <td>2 МиБ</td>
 <td>TorrServer</td>
-<td class="align-right">599</td>
+<td class="align-right">598</td>
 <td class="align-right">59,2</td>
-<td class="align-right">155,5</td>
+<td class="align-right">153,5</td>
 </tr>
 </tbody>
 </table>
-<p>При частях по 256 КиБ CrabServer передал файл быстрее в 9 парах из 10.
-При 2 МиБ он выиграл в 6 парах. Разница медиан во втором случае всего
-1,8%, а разброс отдельных запусков больше. На крупных частях в этом
-режиме скорости близки.</p>
+<p>При частях по 256 КиБ CrabServer передал файл быстрее во всех 10 парах.
+Его медианная скорость оказалась выше на 42,5%. При частях по 2 МиБ
+разница медиан составила 12,7%, но каждый сервер выиграл по 5 пар.
+Для крупных частей в этом режиме преимущество по скорости нестабильно.</p>
 <p><strong>Быстрое чтение включено у обоих серверов</strong></p>
 <table>
 <thead>
@@ -1009,49 +1009,51 @@ CrabServer объединяет готовые запросы блоков к п
 <tr>
 <td>256 КиБ</td>
 <td>CrabServer</td>
-<td class="align-right">806</td>
-<td class="align-right">4,1</td>
+<td class="align-right">645</td>
+<td class="align-right">4,6</td>
 <td class="align-right">82,0</td>
 </tr>
 <tr>
 <td>256 КиБ</td>
 <td>TorrServer</td>
-<td class="align-right">483</td>
-<td class="align-right">55,7</td>
-<td class="align-right">135,6</td>
+<td class="align-right">458</td>
+<td class="align-right">55,2</td>
+<td class="align-right">140,0</td>
 </tr>
 <tr>
 <td>2 МиБ</td>
 <td>CrabServer</td>
-<td class="align-right">697</td>
-<td class="align-right">3,6</td>
-<td class="align-right">81,9</td>
+<td class="align-right">712</td>
+<td class="align-right">3,8</td>
+<td class="align-right">81,8</td>
 </tr>
 <tr>
 <td>2 МиБ</td>
 <td>TorrServer</td>
-<td class="align-right">589</td>
-<td class="align-right">54,2</td>
-<td class="align-right">154,3</td>
+<td class="align-right">573</td>
+<td class="align-right">55,2</td>
+<td class="align-right">155,2</td>
 </tr>
 </tbody>
 </table>
-<p>При частях по 256 КиБ CrabServer передал файл быстрее во всех 10 парах.
-При частях по 2 МиБ он опередил TorrServer в 7 парах из 10. Выигрыш по
-медианной скорости составил 67% и 18% соответственно.</p>
+<p>При частях по 256 КиБ CrabServer передал файл быстрее в 7 парах из 10.
+При частях по 2 МиБ он опередил TorrServer в 9 парах из 10. Выигрыш по
+медианной скорости составил 41% и 24% соответственно. Каждую пару запускали
+в одном режиме. Разброс скорости между сериями не позволяет по этим цифрам
+судить, какой режим быстрее на конкретном устройстве.</p>
 <h3 id="comparison--условия-измерения">Условия измерения</h3>
 <p>Тест проходил в виртуальной машине Debian 13.8 на Apple M4 с двумя
 виртуальными процессорами и 2304 МиБ RAM. Оба сервера использовали кэш
 в RAM на 64 МиБ и чтение вперёд на 95%. Один сид libtorrent 2.0.11.0,
 соединение TCP через <code>127.0.0.1</code>, прямой HTTP без TLS, входа, отдельной
 предзагрузки и перекодирования. Ограничения скорости сняты.</p>
-<p>Использовались сборка CrabServer 0.3.0 в режиме <code>release</code> для
-<code>aarch64-unknown-linux-musl</code> (Rust 1.95.0) и готовый файл
-<code>TorrServer-linux-arm64</code> из выпуска MatriX.152. Замер сделан до добавления
-этой таблицы во встроенную справку. Поэтому контрольная сумма локальной
-сборки отличается от файла в GitHub Releases.
-<a href="https://github.com/Sheinices/CrabServer/tree/main/docs/benchmarks" target="_blank" rel="noopener noreferrer">Результаты каждого запуска и параметры</a>
-также входят в архив документации.</p>
+<p>Для таблиц выше взяли готовые файлы из выпусков
+<a href="https://github.com/Sheinices/CrabServer/releases/tag/v0.3.0" target="_blank" rel="noopener noreferrer">CrabServer 0.3.0</a>
+и <a href="https://github.com/YouROK/TorrServer/releases/tag/MatriX.152" target="_blank" rel="noopener noreferrer">TorrServer MatriX.152</a>.
+В <a href="https://github.com/Sheinices/CrabServer/tree/main/docs/benchmarks" target="_blank" rel="noopener noreferrer">каталоге замеров</a>
+файлы с префиксом <code>release-</code> содержат результаты этих 80 передач, настройки
+и SHA-256 программ. Файлы без префикса относятся к предварительной сборке.
+Её результаты остались во встроенной справке версии 0.3.0.</p>
 <p>Скорость в домашней сети ограничивают и другие факторы. Если раздача
 отдаёт 5 МиБ/с, сервер не сможет постоянно получать из неё 10 МиБ/с.
 Для просмотра 4K важны также стабильность Wi-Fi, поддержка кодека на
@@ -5137,19 +5139,20 @@ python3 scripts/check_gst_memory.py --loops 2 --hdr --sequential --gpu-tone
 <article id="project" data-group="О проекте" tabindex="-1">
 <h1 id="project--crabserver">CrabServer</h1>
 <p>CrabServer позволяет смотреть видео из торрента, пока оно загружается.
-Подключить сервер можно в <strong>PRISMA</strong>, <strong>Lampa</strong>, <strong>VoKino</strong> и других
-приложениях с поддержкой TorrServer.
+Мы разрабатываем его в первую очередь для <strong>PRISMA</strong>. К серверу также можно
+подключить <strong>Lampa</strong>, <strong>VoKino</strong> и другие приложения с поддержкой TorrServer.
 В одном исполняемом файле собраны торрент-клиент на Rust, библиотека,
 веб-панель с плеером и HTTP API.</p>
 <h2 id="project--чем-crabserver-отличается-от-torrserver">Чем CrabServer отличается от TorrServer</h2>
 <ul>
 <li><strong>Прямой поток.</strong> В локальном тесте на Linux ARM64 CrabServer 0.3.0
-передал исходное 4K-видео со скоростью 806 МиБ/с, TorrServer MatriX.152 —
-483 МиБ/с. Это медианы 10 запусков с одним сидом, частями по 256 КиБ,
-кэшем 64 МиБ и включённым быстрым чтением. В интернете скорость зависит
-от пиров и сети.</li>
-<li><strong>Память.</strong> Можно задать размер кэша одной раздачи и общий лимит RAM
-для кэшей всех раздач. Это удобно, когда дома смотрят сразу несколько фильмов.</li>
+передал исходное 4K-видео со скоростью 739 МиБ/с, TorrServer MatriX.152
+показал 519 МиБ/с. Оба сервера проверяли части перед отправкой плееру.
+Это медианы 10 запусков с одним сидом, частями по 256 КиБ и кэшем
+64 МиБ. В интернете скорость зависит от пиров и сети.</li>
+<li><strong>Память.</strong> В том же тесте медиана пикового потребления памяти процессом
+составила 81,9 МиБ у CrabServer и 137,8 МиБ у TorrServer. В CrabServer
+можно задать размер кэша одной раздачи и общий лимит RAM для всех кэшей.</li>
 <li><strong>Доступ.</strong> Для телевизора можно выпустить отдельный ключ с правом просмотра.
 Его легко отозвать, сохранив доступ на остальных устройствах. Для панели
 доступны роли, второй фактор и журнал входов. Пароли хранятся в виде хешей Argon2id.</li>
