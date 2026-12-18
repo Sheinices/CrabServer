@@ -198,19 +198,27 @@ impl Prepared {
         })
     }
 
-    fn switch(&self, launch: impl FnOnce() -> Result<Child>) -> Result<Child> {
+    pub(super) fn validate(&self) -> Result<()> {
         for file in &self.files {
             file.validate()?;
         }
-        for file in &self.files {
+        Ok(())
+    }
+
+    fn switch<T>(&self, attempted: &mut usize, launch: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.validate()?;
+        for (index, file) in self.files.iter().enumerate() {
+            // A Windows executable can be moved out of the way before the
+            // final rename fails. Include that operation in the rollback.
+            *attempted = index + 1;
             file.replace()?;
         }
         launch()
     }
 
-    fn restore(&self) -> Result<()> {
+    fn restore(&self, attempted: usize) -> Result<()> {
         let mut errors = Vec::new();
-        for file in self.files.iter().rev() {
+        for file in self.files[..attempted].iter().rev() {
             if let Err(error) = file.restore() {
                 errors.push(error.to_string());
             }
@@ -223,15 +231,21 @@ impl Prepared {
     /// and releasing the HTTP listeners and the redb file lock.
     pub fn restart(self) -> Result<()> {
         let marker = self.dir.path().join("ready");
-        let result = self.switch(|| launch(&self.executable, &marker, false));
+        let mut attempted = 0;
+        let result = self.switch(&mut attempted, || launch(&self.executable, &marker, false));
         let mut child = match result {
             Ok(child) => child,
             Err(error) => {
                 eprintln!("CrabServer update failed: {error:#}");
-                if let Err(restore) = self.restore() {
+                if let Err(restore) = self.restore(attempted) {
                     let saved = self.dir.keep();
                     bail!("{restore:#}. Recovery files: {}", saved.display());
                 }
+                let server = self.files.last().context("missing server backup")?;
+                ensure!(
+                    fingerprint(&self.executable)?.as_ref() == server.original.as_ref(),
+                    "the installed executable changed outside CrabServer"
+                );
                 launch(&self.executable, &marker, true)
                     .context("failed to restart previous version")?
             }
@@ -293,4 +307,63 @@ pub fn confirm_restart() -> Result<bool> {
 
 pub(super) fn recovered() -> bool {
     env::var_os(RECOVERED).as_deref() == Some("1".as_ref())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn prepared(parent: &Path) -> Prepared {
+        let dir = tempfile::tempdir_in(parent).unwrap();
+        for name in [SERVER, WORKER] {
+            fs::write(parent.join(name), format!("previous-{name}")).unwrap();
+            fs::write(dir.path().join(name), format!("new-{name}")).unwrap();
+        }
+        let target = Target {
+            path: parent.join(SERVER),
+            worker: true,
+            check_worker: false,
+        };
+        Prepared::stage(dir, target).unwrap()
+    }
+
+    #[test]
+    fn failed_launch_restores_both_executables_and_keeps_user_files() {
+        let parent = tempfile::tempdir().unwrap();
+        let path = parent.path();
+        let update = prepared(path);
+        fs::write(path.join("accs.db"), b"untouched").unwrap();
+        let mut attempted = 0;
+        let failed: Result<()> = update.switch(&mut attempted, || {
+            for name in [SERVER, WORKER] {
+                assert_eq!(fs::read_to_string(path.join(name))?, format!("new-{name}"));
+            }
+            bail!("simulated startup failure")
+        });
+        assert!(failed.is_err());
+        update.restore(attempted).unwrap();
+        for name in [SERVER, WORKER] {
+            assert_eq!(
+                fs::read_to_string(path.join(name)).unwrap(),
+                format!("previous-{name}")
+            );
+        }
+        assert_eq!(fs::read(path.join("accs.db")).unwrap(), b"untouched");
+    }
+
+    #[test]
+    fn changes_while_waiting_cannot_be_applied_or_overwritten() {
+        let parent = tempfile::tempdir().unwrap();
+        let path = parent.path();
+        let update = prepared(path);
+        fs::write(update.dir.path().join(WORKER), b"damaged").unwrap();
+        assert!(update.validate().is_err());
+        let update = prepared(path);
+        fs::write(path.join(SERVER), b"manually replaced").unwrap();
+        let mut attempted = 0;
+        assert!(update.switch(&mut attempted, || Ok(())).is_err());
+        assert_eq!(attempted, 0);
+        update.restore(attempted).unwrap();
+        assert_eq!(fs::read(path.join(SERVER)).unwrap(), b"manually replaced");
+    }
 }

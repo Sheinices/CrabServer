@@ -153,6 +153,7 @@ impl Updater {
         Json(json!({
             "current": self.current.to_string(),
             "latest": release.map(|r| r.version.to_string()),
+            "tag": release.map(|r| &r.tag),
             "available": release.is_some_and(|r| r.version > self.current),
             "installable": local && self.target.is_some(),
             "archive": release.map(|r| &r.name),
@@ -241,7 +242,7 @@ impl Updater {
         release: Release,
         cancel: &CancellationToken,
     ) -> anyhow::Result<()> {
-        let prepared = target
+        let mut prepared = target
             .prepare(release.clone(), |received| {
                 let mut status = self.status.lock();
                 if !cancel.is_cancelled() {
@@ -252,21 +253,41 @@ impl Updater {
                 }
             })
             .await?;
+        let mut verified = false;
         loop {
             let in_use = app.library.playback_active();
-            {
+            let idle = {
                 let mut status = self.status.lock();
                 if cancel.is_cancelled() || app.shutdown.is_cancelled() {
                     return Ok(());
                 }
-                if !in_use && !status.busy() {
+                let idle = !in_use && !status.busy();
+                if idle && verified {
                     status.phase = Phase::Restarting;
                     status.prepared = Some(prepared);
                     break;
                 }
-                status.phase = Phase::Waiting;
+                status.phase = if idle {
+                    Phase::Verifying
+                } else {
+                    Phase::Waiting
+                };
+                idle
+            };
+            if idle {
+                // A user can change files during a long viewing session.
+                // Verify again before stopping the working server, then
+                // check the playback lock once more after disk I/O.
+                prepared = tokio::task::spawn_blocking(move || {
+                    prepared.validate()?;
+                    Ok::<_, anyhow::Error>(prepared)
+                })
+                .await??;
+                verified = true;
+            } else {
+                verified = false;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
         }
         // Keep status visible for one poll before the old listeners drain.
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -349,6 +370,7 @@ enum Action {
 pub(super) async fn command(
     State(app): State<App>,
     Extension(access): Extension<Access>,
+    Extension(operation): Extension<super::waf::Action>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: Bytes,
@@ -356,11 +378,16 @@ pub(super) async fn command(
     let updates = manager(&app, access)?;
     let local = direct(&app, peer, &headers);
     let action: Action = decode(&body)?;
+    operation.record(match &action {
+        Action::Check { .. } => "check",
+        Action::Install { .. } => "install",
+        Action::Cancel => "cancel",
+    });
     if !matches!(action, Action::Check { .. })
         && (!local
-            || !headers
+            || headers
                 .get(header::ORIGIN)
-                .is_some_and(|v| v.as_bytes() == app.origin(&headers).as_bytes())
+                .is_none_or(|v| v.as_bytes() != app.origin(&headers).as_bytes())
             || headers
                 .get("sec-fetch-site")
                 .is_some_and(|v| v != "same-origin"))
@@ -373,4 +400,70 @@ pub(super) async fn command(
         Action::Cancel => updates.cancel()?,
     }
     Ok(updates.view(local))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn no_checks_for_embedded_offline_or_disabled_servers() {
+        let mut args = Args::parse_from(["crabserver"]);
+        assert!(Updater::new(&args).is_none());
+        args.standalone = Some(true);
+        args.offline = true;
+        assert!(Updater::new(&args).is_none());
+        args.offline = false;
+        args.disable_updates = true;
+        assert!(Updater::new(&args).is_none());
+    }
+
+    #[test]
+    fn checks_are_coalesced_even_across_open_panels() {
+        let mut status = Status::default();
+        assert!(status.check_due(false));
+        status.phase = Phase::Checking;
+        assert!(!status.check_due(true));
+        status.phase = Phase::Idle;
+        status.checked = Some(Instant::now());
+        assert!(!status.check_due(true));
+        status.checked = Some(Instant::now() - MANUAL_INTERVAL);
+        assert!(status.check_due(true));
+        assert!(!status.check_due(false));
+        status.error = Some("check");
+        status.checked = Some(Instant::now() - RETRY_INTERVAL);
+        assert!(status.check_due(false));
+        status.error = None;
+        assert!(!status.check_due(false));
+        status.checked = Some(Instant::now() - CHECK_INTERVAL);
+        assert!(status.check_due(false));
+    }
+
+    #[test]
+    fn no_arbitrary_install_sources_or_commands() {
+        for request in [
+            r#"{"action":"install","version":"0.9.2","url":"http://example.test"}"#,
+            r#"{"action":"install","path":"test"}"#,
+            r#"{"action":"install","version":"0.9.2","command":"bad"}"#,
+            r#"{"action":"install"}"#,
+            r#"{"action":"check","repository":"example"}"#,
+            r#"{"action":"downgrade"}"#,
+        ] {
+            assert!(serde_json::from_str::<Action>(request).is_err());
+        }
+    }
+
+    #[test]
+    fn activity_and_grace_period_prevent_immediate_restart() {
+        let mut status = Status::default();
+        assert!(!status.busy());
+        status.readers = 1;
+        assert!(status.busy());
+        status.readers = 0;
+        status.last_media = Some(Instant::now());
+        assert!(status.busy());
+        status.last_media = Some(Instant::now() - PLAYBACK_GRACE);
+        assert!(!status.busy());
+    }
 }

@@ -91,3 +91,37 @@ pub(super) fn unpack(path: &Path, destination: &Path, worker: bool) -> Result<()
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_install_the_requested_executables_at_the_package_root() {
+        assert_eq!(executable(SERVER, false), Some(SERVER));
+        assert_eq!(executable(WORKER, false), None);
+        assert_eq!(executable(WORKER, true), Some(WORKER));
+        for name in [
+            "data/accs.db",
+            "crabserver.redb",
+            "../CrabServer",
+            "/CrabServer",
+            "x\\CrabServer.exe",
+        ] {
+            assert_eq!(executable(name, true), None);
+        }
+    }
+
+    #[test]
+    fn invalid_sizes_and_duplicate_targets_are_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join(SERVER);
+        assert!(extract_file(&b""[..], 0, &file).is_err());
+        assert!(extract_file(&b"x"[..], FILE_LIMIT + 1, &file).is_err());
+        extract_file(&b"ok"[..], 2, &file).unwrap();
+        assert!(extract_file(&b"overwrite"[..], 9, &file).is_err());
+        assert_eq!(std::fs::read(file).unwrap(), b"ok");
+        assert!(extract_file(&b"longer"[..], 3, &root.path().join("extra")).is_err());
+        assert!(extract_file(&b"short"[..], 6, &root.path().join("partial")).is_err());
+    }
+}

@@ -90,6 +90,13 @@ pub async fn js() -> Response {
     )
 }
 
+pub async fn updates_js() -> Response {
+    asset(
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../web/updates.js"),
+    )
+}
+
 pub async fn tmdb_logo() -> Response {
     asset("image/svg+xml", include_bytes!("../../web/tmdb.svg"))
 }

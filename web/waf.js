@@ -97,6 +97,12 @@ const firewall = (() => {
       }
       return tr('Настройки')
     }
+    if (path === '/updates') {
+      if (event.action === 'check') return tr('Проверка обновлений')
+      if (event.action === 'install') return tr('Установка обновления')
+      if (event.action === 'cancel') return tr('Отмена обновления')
+      return tr('Состояние обновления')
+    }
     if (path === '/waf/control') {
       if (event.action === 'ban') return tr('Блокировка IP')
       if (event.action === 'unban') return tr('Снятие блокировки')

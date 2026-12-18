@@ -1650,6 +1650,7 @@ async function refresh() {
     items = list
     loadedOnce = true
     updateTelemetry()
+    serverUpdates.sync(info)
 
     if (!settings) {
       const openPanel = routeState.view === 'settings'
@@ -1669,6 +1670,7 @@ async function refresh() {
     else if (routeState.view === 'detail') await drawDetail(routeState.hash, id)
   } catch (error) {
     if (id !== generation || securityPanel.holdingSecret) return
+    if (serverUpdates.restarting()) return
     $('health').textContent = tr('Нет связи')
     $('health').className = 'status-pill offline'
     $('about-state').textContent = tr('Нет связи')
@@ -1751,6 +1753,7 @@ function navigate() {
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return
   if (event.key === 'Escape' && !document.fullscreenElement) {
+    if ($('confirm-dialog').open) return
     if (closeActiveSelect(true)) return
     if ($('sidebar').classList.contains('open')) {
       setSidebarOpen(false)

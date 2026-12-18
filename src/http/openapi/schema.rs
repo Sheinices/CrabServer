@@ -8,6 +8,8 @@ pub(super) fn document(app: &App) -> Value {
     let mut paths = json!({});
     let groups = [
         (true, routes::COMMON),
+        #[cfg(feature = "desktop-updates")]
+        (app.updates.is_some(), routes::UPDATES),
         (args.httpauth, routes::SECURITY),
         (args.msx && !args.offline, routes::IMDB),
         (!args.msx_proxy_origin.is_empty(), routes::PROXY),
@@ -58,6 +60,10 @@ pub(super) fn document(app: &App) -> Value {
         for verb in ["get", "post"] {
             spec["paths"]["/security"][verb]["security"] =
                 json!([{"basicAuth": []}, {"panelSession": []}]);
+            if spec["paths"].get("/updates").is_some() {
+                spec["paths"]["/updates"][verb]["security"] =
+                    json!([{"basicAuth": []}, {"panelSession": []}]);
+            }
         }
         spec["paths"]["/echo"]["get"]["security"] = json!([]);
         if args.public_media {

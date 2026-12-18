@@ -75,6 +75,17 @@ pub(super) fn request(path: &str) -> Option<Value> {
             }),
         ),
         "/auth/logout" => object(&[], json!({})),
+        "/updates" => json!({
+            "oneOf": [
+                object(&["action"], json!({"action": actions(&["check"]), "manual": flag})),
+                object(&["action", "version"], json!({
+                    "action": actions(&["install"]),
+                    "version": {"type": "string", "description": "Значение latest из GET /updates."}
+                })),
+                object(&["action"], json!({"action": actions(&["cancel"])}))
+            ],
+            "description": "Для установки и отмены нужен прямой доступ администратора с этого компьютера и Origin локальной панели."
+        }),
         "/security" => object(
             &["action"],
             json!({

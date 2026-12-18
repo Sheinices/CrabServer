@@ -50,6 +50,9 @@ impl Action {
             "preload",
             "save",
             "clear",
+            "check",
+            "install",
+            "cancel",
         ];
         if let Some(&known) = KNOWN.iter().find(|&&name| name == value) {
             let _ = self.0.set(Operation {
@@ -196,6 +199,7 @@ impl<'a> Trace<'a> {
                     | "/cache"
                     | "/viewed"
                     | "/settings"
+                    | "/updates"
                     | "/gst/settings"
                     | "/waf/control"
                     | "/stream"

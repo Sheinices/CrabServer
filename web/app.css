@@ -1037,6 +1037,73 @@ progress::-moz-progress-bar {
   overflow-wrap: anywhere;
 }
 
+.update-banner {
+  background: var(--surface);
+  border-color: var(--accent-ring);
+}
+
+.update-banner .banner-body > svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.update-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.update-copy .hint {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.update-copy progress {
+  margin-top: 6px;
+  width: 100%;
+}
+
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.update-actions a {
+  text-decoration: none;
+}
+
+.update-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 24px;
+  margin-bottom: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
+.update-panel .update-copy {
+  flex: 1 1 17rem;
+}
+
+.update-panel a {
+  justify-self: start;
+  color: var(--ink-soft);
+  text-underline-offset: 3px;
+  font-size: 0.8125rem;
+}
+
+.update-panel a:hover {
+  color: var(--ink);
+}
+
+.update-panel[data-error] #update-title {
+  color: var(--warn);
+}
+
 /* Library Toolbar & Torrent Grid */
 
 .library-bar {
@@ -2209,6 +2276,13 @@ video {
   .banner {
     flex-direction: column;
     align-items: stretch;
+  }
+  .update-panel .update-actions {
+    width: 100%;
+  }
+  .update-actions .btn {
+    flex-grow: 1;
+    min-height: 40px;
   }
   #toast {
     left: 16px;

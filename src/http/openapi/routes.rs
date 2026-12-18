@@ -3,6 +3,22 @@
 
 pub(super) type Route = (&'static str, &'static str, &'static str, &'static str);
 
+#[cfg(feature = "desktop-updates")]
+pub(super) const UPDATES: &[Route] = &[
+    (
+        "get",
+        "/updates",
+        "Сервер",
+        "Состояние обновления и доступная версия",
+    ),
+    (
+        "post",
+        "/updates",
+        "Сервер",
+        "Проверить, установить или отменить обновление",
+    ),
+];
+
 pub(super) const SECURITY: &[Route] = &[
     (
         "post",

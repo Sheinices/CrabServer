@@ -282,6 +282,7 @@ impl App {
             .route("/msx/trn", get(msx::saved).post(msx::status))
             .route("/app.css", get(web::css))
             .route("/app.js", get(web::js))
+            .route("/updates.js", get(web::updates_js))
             .route("/i18n.js", get(web::i18n))
             .route("/stats.css", get(web::stats_css))
             .route("/stats.js", get(web::stats_js))

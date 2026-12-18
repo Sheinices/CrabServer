@@ -213,3 +213,93 @@ impl Release {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    const NAME: &str = "CrabServer-macos-arm64.zip";
+
+    fn asset(name: &str, data: &[u8]) -> Value {
+        json!({
+            "name": name,
+            "state": "uploaded",
+            "size": data.len(),
+            "digest": format!("sha256:{}", hex::encode(digest::digest(&SHA256, data))),
+        })
+    }
+
+    fn package_assets(name: &str) -> (Vec<Value>, String) {
+        let archive = asset(name, b"test zip");
+        let hash = &archive["digest"].as_str().unwrap()[7..];
+        let checksum = format!("{hash}  {name}\n");
+        let sidecar = asset(&format!("{name}.sha256"), checksum.as_bytes());
+        (vec![archive, sidecar], checksum)
+    }
+
+    fn entry(tag: &str) -> Value {
+        json!({
+            "tag_name": tag, "draft": false, "prerelease": false, "assets": package_assets(NAME).0
+        })
+    }
+
+    fn select_test(entries: &[Value], worker: bool) -> Result<Release> {
+        select(&serde_json::to_vec(entries)?, NAME, worker)
+    }
+
+    #[test]
+    fn latest_is_numeric_stable_and_complete() {
+        let mut draft = entry("v9.0.0");
+        draft["draft"] = json!(true);
+        let mut preview = entry("v8.0.0");
+        preview["prerelease"] = json!(true);
+        let mut uploading = entry("v7.0.0");
+        uploading["assets"][1]["state"] = json!("new");
+        let mut missing_checksum = entry("v6.0.0");
+        missing_checksum["assets"].as_array_mut().unwrap().pop();
+        let mut missing_digest = entry("v5.0.0");
+        missing_digest["assets"][0]["digest"] = Value::Null;
+        let mut too_large = entry("v4.0.0");
+        too_large["assets"][0]["size"] = json!(ARCHIVE_LIMIT + 1);
+        let releases = [
+            draft,
+            preview,
+            uploading,
+            missing_checksum,
+            missing_digest,
+            too_large,
+            entry("v10.0.0/../other"),
+            entry("v3.0.0-beta"),
+            entry("3.0.0+build"),
+            entry("v01.1.1"),
+            entry("1.9.12"),
+            entry("1.10.2"),
+            entry("v1.3.0"),
+        ];
+        let choice = select_test(&releases, false).unwrap();
+        assert_eq!(choice.version, Version::new(1, 10, 2));
+        assert_eq!(choice.url(), format!("{DOWNLOAD}/1.10.2/{NAME}"));
+        assert!(select_test(&releases[..10], false).is_err());
+    }
+
+    #[test]
+    fn worker_variant_and_two_trusted_digests_are_required() {
+        let mut release = entry("v1.2.3");
+        let gst = "CrabServer-macos-arm64-gst.zip";
+        let (assets, checksum) = package_assets(gst);
+        release["assets"].as_array_mut().unwrap().extend(assets);
+        let entries = [release];
+        assert_eq!(select_test(&entries, false).unwrap().name, NAME);
+        let choice = select_test(&entries, true).unwrap();
+        assert_eq!(choice.name, gst);
+        assert!(choice.verify_checksums(checksum.as_bytes()).is_ok());
+        assert!(choice.verify_checksums(b"wrong checksum").is_err());
+        let mut wrong = choice.clone();
+        wrong.digest[0] ^= 1;
+        assert!(wrong.verify_checksums(checksum.as_bytes()).is_err());
+        wrong = choice;
+        wrong.name = NAME.to_string();
+        assert!(wrong.verify_checksums(checksum.as_bytes()).is_err());
+    }
+}
