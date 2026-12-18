@@ -1228,6 +1228,22 @@ tail -n 2 comparison.jsonl
 </table>
 <p>Название <strong>TorrServer</strong> в настройках плеера обозначает поддерживаемый API.
 На компьютере достаточно одного запущенного CrabServer.</p>
+<h3 id="usage--найти-сервер-без-ввода-ip">Найти сервер без ввода IP</h3>
+<ol>
+<li>Подключите плеер и сервер к одной домашней сети. Проверьте, что CrabServer
+<a href="#access">доступен по сети</a>. Если он слушает только <code>127.0.0.1</code>, включение
+Bonjour само по себе не откроет доступ с другого устройства.</li>
+<li>В панели CrabServer откройте <strong>Настройки</strong>, включите <strong>ПРО-режим</strong> и на вкладке
+<strong>Расширенные</strong> найдите <strong>DLNA и Bonjour</strong>. Включите <strong>Bonjour (mDNS)</strong>,
+при желании задайте имя сервера и нажмите <strong>Сохранить</strong>.</li>
+<li>В PRISMA откройте <strong>Настройки → TorrServer</strong>. В CrabPlay откройте
+<strong>Сервер → Удалённый</strong>. Нажмите <strong>Найти сервер в локальной сети</strong>.</li>
+<li>Сверьте имя и адрес, затем выберите сервер. PRISMA сохранит его в активном
+поле адреса. В CrabPlay нажмите <strong>Подключиться</strong>. Если сервер защищён паролем,
+укажите данные для входа в настройках клиента.</li>
+</ol>
+<p>Если кнопки нет в вашей версии приложения или роутер блокирует mDNS, введите
+адрес вручную. При смене IP запустите поиск ещё раз.</p>
 <h2 id="usage--другие-способы-просмотра">Другие способы просмотра</h2>
 <table>
 <thead>
@@ -1573,6 +1589,29 @@ sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
 <p>Во всех режимах проверьте <a href="#access--веб-плееры">разрешённые адреса веб-плееров</a>.
 Чтобы закрыть прямой доступ, повторите <code>--configure</code>, выберите локальный режим
 и уберите разрешение внешнего порта в файрволе.</p>
+<h4 id="install--http-для-плееров-на-порту-https">HTTP для плееров на порту HTTPS</h4>
+<p>При прямом подключении к VPS по IPv4 мастер спрашивает, как подключать
+плееры. По умолчанию работает <strong>Только HTTPS</strong>. Если плеер отклоняет
+самоподписанный сертификат, для проверки можно разрешить HTTP с одного
+внешнего IPv4 плеера или с любого IPv4. Подтвердите выбор отдельно.
+Оба протокола используют один TCP-порт. Например, для панели оставьте
+<code>https://media.example.org:8091</code>, а в приложении для теста введите
+<code>http://media.example.org:8091</code>. Подставьте адрес своего VPS.</p>
+<p>Вопрос о <strong>PRISMA</strong> разрешает запросы веб-плеера с <code>prisma.ws</code> и
+<code>prisma.kim</code> по HTTP и HTTPS. Это разрешение можно включить и с одним
+HTTPS. Вход обязателен. <a href="#access--веб-плееры">Ограничения браузера</a>
+и правила WAF продолжают действовать.</p>
+<p><strong>HTTP передаёт видео и данные входа без шифрования.</strong> Создайте
+<a href="#access--как-подключить-телевизор">отдельный ключ устройства</a> с ролью
+«Пользователь», если плеер добавляет торренты. Введите логин и ключ
+вместо пароля администратора. После проверки отзовите ключ.</p>
+<p>Режим сохранится при перезапуске и обновлении. Чтобы отключить HTTP
+без смены адреса, программы и аккаунтов, выполните на VPS</p>
+<pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang ru --backend systemd --https-only
+</code></pre>
+<p>Для Docker Compose замените <code>systemd</code> на <code>docker</code>. Подтверждение
+перезапустит сервер. При переходе через <code>--configure</code> на домен с обратным
+прокси мастер сам закроет внешний HTTP. Одна лишь смена DNS его не отключит.</p>
 <h3 id="install--обслуживание-сервера">Обслуживание сервера</h3>
 <p>Выполняйте команды на сервере. В примерах указана служба <code>--backend systemd</code>.
 Для установки через Docker Compose замените этот параметр на <code>--backend docker</code>.
@@ -1743,6 +1782,17 @@ trusted proxy IP if that proxy overwrites <code>X-Real-IP</code> on every reques
 SHA-256 fingerprint before signing in. Some players will reject it.
 You can upload your own matching certificate chain and private key.</li>
 </ul>
+<p>Direct IPv4 installations default to <strong>HTTPS only</strong>. For testing, you can
+allow authenticated player HTTP from one IPv4 address or any IPv4 address
+on the same port. The dashboard requires HTTPS. The PRISMA web player
+prompt separately allows the exact HTTP and HTTPS origins of <code>prisma.ws</code>
+and <code>prisma.kim</code>. Browser restrictions and WAF rules still apply.</p>
+<p>HTTP exposes credentials and video in transit. Use a separate device key
+with the user role for adding torrents, then revoke it. The setting persists
+until you disable it or switch to reverse proxy mode with <code>--configure</code>.
+To disable player HTTP without changing the installed version, run</p>
+<pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en --backend systemd --https-only
+</code></pre>
 <p>Set a password and verify the displayed URL from another network. The installer
 does not change DNS or firewall rules. For IP certificates, check renewals
 with <code>sudo systemctl list-timers --all 'crabserver-acme-*'</code>. The host timer
@@ -1957,6 +2007,10 @@ Under <strong>Assets</strong>, choose the file ending in <code>-universal.apk</c
 Для проверки откройте этот адрес с добавленным <code>/echo</code> на втором устройстве.
 Появится название и версия сервера.</li>
 </ol>
+<p>В версиях с поддержкой Bonjour адрес можно выбрать из списка. На устройстве
+с сервером откройте <strong>Сервер → На устройстве</strong> и включите <strong>Обнаружение через
+Bonjour</strong>. На телевизоре запустите <a href="#usage--найти-сервер-без-ввода-ip">поиск в локальной сети</a>
+и выберите CrabPlay. Обнаружение работает, пока сервер запущен и доступен по сети.</p>
 <p>Если доступен только <code>127.0.0.1</code>, проверьте <strong>Сервер → На устройстве →
 Доступ в домашней сети</strong> и обновите оба компонента, CrabPlay и CrabServer.
 При отключении Wi-Fi без кабельного соединения остаётся локальный адрес.
@@ -1998,7 +2052,8 @@ CrabPlay в списке приложений Android. В этом режиме 
 <h2 id="crabplay--удалённый-сервер">Удалённый сервер</h2>
 <ol>
 <li><a href="#access">Запустите CrabServer в домашней сети</a> на ПК или сервере.</li>
-<li>В CrabPlay откройте <strong>Сервер → Удалённый</strong>. Введите полный адрес,
+<li>В CrabPlay откройте <strong>Сервер → Удалённый</strong>. Выберите CrabServer через
+<a href="#usage--найти-сервер-без-ввода-ip">поиск в локальной сети</a> или введите полный адрес,
 например <code>http://192.168.1.25:8090</code>. Для сервера с паролем используйте
 HTTPS и отдельные поля логина и пароля.</li>
 <li>Подключитесь. Приложение запросит сведения о сервере и список раздач.
@@ -3049,15 +3104,18 @@ python3 scripts/check_gst_memory.py --loops 1 --hdr
 Нативному плееру без заголовка <code>Origin</code> такое разрешение обычно не требуется.</p>
 <p>В режиме VPS доступ по адресу сервера получают сама панель и приложения,
 поддерживающие вход по паролю. Для веб-плеера на другом сайте нужно
-отдельно разрешить его точный источник. При запуске через systemd добавьте
+отдельно разрешить его точный источник. Для PRISMA ответьте «Да» на
+вопрос мастера о веб-плеере. Он добавит HTTP и HTTPS для <code>prisma.ws</code>
+и <code>prisma.kim</code>. При запуске через systemd можно указать свой сайт, добавив
 <code>CRAB_PLAYER_ORIGIN=https://player.example.org</code> в <code>/etc/default/crabserver</code>,
-подставив адрес доверенного плеера, и выполните <code>sudo systemctl restart crabserver</code>.
+и выполнить <code>sudo systemctl restart crabserver</code>. Несколько адресов
+перечислите в одной строке через запятую без пробелов.
 Плееру нужны поддержка авторизации и доверие к сертификату сервера.</p>
 <p>При ручном запуске можно повторить флаг <code>--player-origin</code> для каждого
 доверенного сайта. Этот флаг не открывает сетевой порт. Встроенным библиотекам
 доступен <a href="#mobile--веб-плеер-внутри-приложения">запуск для одного веб-плеера</a>.</p>
-<p>У браузера есть собственные ограничения для обращений к домашней сети
-и переходов с HTTPS на HTTP. Если запрос не доходит до сервера, проверьте
+<p>Браузер может заблокировать <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Mixed_content" target="_blank" rel="noopener noreferrer">запрос с HTTPS-страницы к HTTP-серверу</a>.
+Если запрос не доходит до сервера, проверьте
 разрешения сайта и схему адреса. Добавление сайта в WAF не изменит правила браузера.</p>
 <h2 id="access--логин-и-пароль">Логин и пароль</h2>
 <p>Самый простой способ на Linux — включить вход при <a href="#install">установке</a>
@@ -3170,7 +3228,7 @@ with os.fdopen(fd, &quot;w&quot;, encoding=&quot;utf-8&quot;) as output:
 и перезапустите службу. Для Docker используйте <a href="#docker--администрирование-и-автозапуск">инструкцию для контейнера</a>.</p>
 <h2 id="access--https">HTTPS</h2>
 <p>Для Linux используйте <a href="#install--внешний-адрес-vps">режим VPS</a>, если хотите
-настроить HTTPS через мастер. Он не включает обычный HTTP на внешнем IP.</p>
+настроить HTTPS через мастер. По умолчанию внешний HTTP выключен.</p>
 <p>Для обычной установки положите доступные пользователю сервера цепочку
 сертификатов и закрытый ключ в формате PEM в защищённый каталог. Замените
 пути, укажите свой каталог данных с <code>accs.db</code> и запустите</p>
@@ -3200,6 +3258,10 @@ with os.fdopen(fd, &quot;w&quot;, encoding=&quot;utf-8&quot;) as output:
 <td>Работает только HTTPS. Сразу указывайте HTTPS-адрес.</td>
 </tr>
 <tr>
+<td><code>--ssl --httpauth --http-players 192.0.2.42</code></td>
+<td>Один порт для HTTPS и запросов плеера по HTTP с указанного IP. Панель открывается только по HTTPS.</td>
+</tr>
+<tr>
 <td><code>--ssl --force-https</code></td>
 <td>Запросы к HTTP перенаправляются на HTTPS.</td>
 </tr>
@@ -3213,6 +3275,19 @@ with os.fdopen(fd, &quot;w&quot;, encoding=&quot;utf-8&quot;) as output:
 доступны в <strong>Расширенные → Сертификат HTTPS</strong> при включённом TLS.
 Распространяйте только открытый сертификат. Сгенерированный файл
 <code>crabserver.pem</code> на диске содержит и закрытый ключ.</p>
+<h4 id="access--два-протокола-на-одном-порту">Два протокола на одном порту</h4>
+<p>Для временной проверки плеера с авторизацией можно использовать
+<a href="#install--http-для-плееров-на-порту-https">мастер Linux</a>. При ручном
+запуске замените <code>--https-only</code> на <code>--http-players IP</code> и оставьте
+<code>--ssl --httpauth --sslport 8091</code>. Флаг принимает IP или сеть в формате
+CIDR. Значение <code>0.0.0.0/0</code> разрешает HTTP с любого IPv4. Отдельный
+слушатель на <code>--port</code> не создаётся. Если указан <code>--public-url</code>, задайте
+там HTTPS и внешний порт. Ссылки в плейлистах сохранят протокол запроса.</p>
+<p>В этом режиме HTTP принимает только методы плеера. Вход в панель, запись
+настроек и управление сервером требуют HTTPS. Сеанс браузера по HTTP
+не принимается. Проверка <code>/echo</code> остаётся открытой для разрешённых IP.
+Пароль и ключ можно перехватить при передаче по HTTP. После проверки
+отзовите тестовый ключ и верните <code>--https-only</code>.</p>
 <h3 id="access--домен-через-обратный-прокси">Домен через обратный прокси</h3>
 <p>Мастер Linux позволяет <a href="#install--внешний-адрес-vps">оставить TLS на прокси</a>.
 Для ручного запуска укажите <code>--ip 127.0.0.1 --port 8090 --httpauth --public-url https://media.example.org</code>.

@@ -162,6 +162,7 @@ pub async fn status(
         "port": args.ssl.then(|| args.sslport.to_string()),
         "http_port": app.http_port().to_string(),
         "http_enabled": !args.https_only,
+        "http_players": !args.http_players.is_empty(),
         "force_https": args.force_https,
         "http_media": args.http_media,
         "read_only": args.rdb,

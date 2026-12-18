@@ -36,6 +36,8 @@ VERSION = re.compile(r"v?([0-9]+\.[0-9]+\.[0-9]+)")
 ACCOUNT = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 LANGUAGE = "ru"
 LOCAL = "127.0.0.1"
+ALL_IPV4 = "0.0.0.0/0"
+PRISMA_ORIGINS = ("https://prisma.ws", "http://prisma.ws", "https://prisma.kim", "http://prisma.kim")
 LAN_NETWORKS = tuple(
     ipaddress.ip_network(cidr)
     for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
@@ -298,6 +300,60 @@ def public_ip(value):
         )) from None
 
 
+def player_ipv4(value):
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        address = None
+    require(
+        address and not address.is_unspecified and not address.is_multicast,
+        "Введите один IPv4 без порта и маски сети.",
+        "Enter one IPv4 address without a port or network mask.",
+    )
+    return str(address)
+
+
+def choose_http_players(previous):
+    default = "https"
+    if previous:
+        default = "all" if previous == ALL_IPV4 else "one"
+    mode = choose(
+        tr("Как подключать плееры к VPS?", "How should players connect to the VPS?"),
+        [
+            ("https", tr("Только HTTPS", "HTTPS only")),
+            ("one", tr("HTTPS для всех, HTTP с одного IPv4", "HTTPS for everyone, HTTP from one IPv4 address")),
+            ("all", tr("HTTPS и HTTP с любого IPv4", "HTTPS and HTTP from any IPv4 address")),
+        ],
+        default,
+    )
+    if mode == "https":
+        return ""
+
+    network = ALL_IPV4
+    if mode == "one":
+        prior_ip = previous if default == "one" else ""
+        label = tr("Внешний IPv4 плеера", "Player's public IPv4 address")
+        while True:
+            reply = input(f"{label} [{prior_ip}] " if prior_ip else f"{label} ").strip()
+            try:
+                network = player_ipv4(reply or prior_ip)
+                break
+            except InstallError as error:
+                print(error)
+
+    say(
+        "По HTTP пароль или ключ устройства и видео передаются без шифрования. "
+        "Панель останется на HTTPS. HTTP будет работать до ручного отключения.",
+        "HTTP sends the password or device key and video without encryption. "
+        "The dashboard stays on HTTPS. HTTP stays enabled until you turn it off.",
+    )
+    if network == previous:
+        return network
+    if confirm(tr("Включить HTTP для плееров?", "Enable HTTP for players?")):
+        return network
+    return ""
+
+
 def choose_vps(addresses, previous_address, previous_host, *, ip_only=False):
     public = [ip for ip in addresses if ipaddress.ip_address(ip).is_global]
     default = previous_address if previous_address in addresses else (public or addresses)[0]
@@ -499,6 +555,21 @@ def run_unprivileged(binary, option, secret=None):
         [binary, option], user=65534, group=65534, extra_groups=[], cwd="/", env={},
         input=secret, stdin=subprocess.DEVNULL if secret is None else None,
         capture_output=True, timeout=30,
+    )
+
+
+def check_player_support(binary, settings):
+    if not settings.http_players and not settings.prisma:
+        return
+    help_text = run_unprivileged(binary, "--help")
+    require(
+        help_text.returncode == 0
+        and (not settings.http_players or b"--http-players" in help_text.stdout)
+        and (not settings.prisma or b"--player-origin" in help_text.stdout),
+        "Выбранная сборка не поддерживает настройки плееров. "
+        "Обновите CrabServer или отключите эти параметры перед откатом.",
+        "This build does not support the selected player settings. "
+        "Update CrabServer or turn those options off before downgrading.",
     )
 
 
@@ -758,6 +829,8 @@ class Settings:
     domain: str = ""
     webroot: str = ""
     trusted_proxy: str = ""
+    http_players: str = ""
+    player_origins: tuple = ()
 
     @property
     def proxy(self):
@@ -766,6 +839,10 @@ class Settings:
     @property
     def acme(self):
         return self.tls_mode == "acme"
+
+    @property
+    def prisma(self):
+        return all(origin in self.player_origins for origin in PRISMA_ORIGINS)
 
     @classmethod
     def load(cls, env, autostart):
@@ -795,6 +872,8 @@ class Settings:
             tls_mode=tls_mode,
             domain=domain_name(domain) if domain else "",
             trusted_proxy=proxy_ip(trusted) if trusted else "",
+            http_players=env.get("CRAB_INSTALLER_HTTP_PLAYERS", ""),
+            player_origins=tuple(filter(None, env.get("CRAB_PLAYER_ORIGIN", "").split(","))),
             webroot=env.get("CRAB_INSTALLER_WEBROOT", ""),
             memory=int(env.get("CRAB_MEMORY_MIB", 128)),
             media=media,
@@ -817,6 +896,8 @@ class Settings:
             "CRAB_INSTALLER_DOMAIN": self.domain or None,
             "CRAB_INSTALLER_WEBROOT": self.webroot or None,
             "CRAB_TRUSTED_PROXY": self.trusted_proxy or None,
+            "CRAB_INSTALLER_HTTP_PLAYERS": self.http_players or None,
+            "CRAB_PLAYER_ORIGIN": ",".join(self.player_origins) or None,
             "CRAB_MEMORY_MIB": self.memory,
             "CRAB_HTTPAUTH": str(self.auth).lower(),
             "CRAB_GST": str(self.media == "gst").lower(),
@@ -843,6 +924,14 @@ class Settings:
         return f"http://{url_host(self.listener())}:{self.port}"
 
     def server_arguments(self, port, *, docker=False):
+        if self.http_players:
+            require(
+                self.vps_host and not self.proxy and not self.trusted_proxy
+                and isinstance(ipaddress.ip_address(self.address), ipaddress.IPv4Address)
+                and (self.http_players == ALL_IPV4 or player_ipv4(self.http_players) == self.http_players),
+                "Для HTTP плееров нужен прямой доступ к VPS по IPv4.",
+                "Player HTTP requires a direct IPv4 VPS address.",
+            )
         if self.proxy:
             require(
                 self.auth and self.address == LOCAL and not self.vps_host
@@ -860,12 +949,29 @@ class Settings:
             "Для внешнего доступа нужны пароль и конкретный IP сервера.",
             "External access requires a password and a specific server IP.",
         )
-        args = ["--ssl", "--https-only", "--sslport", str(port), "--public-url", self.endpoint()]
+        mode = ["--http-players", self.http_players] if self.http_players else ["--https-only"]
+        args = ["--ssl", *mode, "--sslport", str(port), "--public-url", self.endpoint()]
         if self.acme:
             public_ip(self.vps_host)
             pair = "/data/crabserver-acme.pem" if docker else "/var/lib/crabserver/crabserver-acme.pem"
             args.extend(["--sslcert", pair, "--sslkey", pair])
         return args
+
+    def edit_players(self):
+        if self.vps_host and ipaddress.ip_address(self.address).version == 4:
+            self.http_players = choose_http_players(self.http_players)
+        else:
+            self.http_players = ""
+
+        if self.vps_host or self.proxy:
+            enable = confirm(tr(
+                "Разрешить веб-плееру PRISMA (prisma.ws и prisma.kim) доступ к API плеера?",
+                "Allow the PRISMA web player (prisma.ws and prisma.kim) to use the player API?",
+            ), self.prisma)
+            if enable:
+                self.player_origins = tuple(dict.fromkeys((*self.player_origins, *PRISMA_ORIGINS)))
+            elif self.prisma:
+                self.player_origins = tuple(site for site in self.player_origins if site not in PRISMA_ORIGINS)
 
     def edit_vps(self, addresses):
         if addresses:
@@ -887,6 +993,7 @@ class Settings:
         if mode == "proxy":
             self.address = LOCAL
             self.vps_host = ""
+            self.http_players = ""
             self.webroot = ""
             say(
                 "HTTP будет доступен только на 127.0.0.1. Настройте HTTPS на своём прокси. "
@@ -951,6 +1058,7 @@ class Settings:
         else:
             self.address = selected
             self.vps_host = ""
+            self.http_players = ""
             self.tls_mode = "self"
             self.domain = ""
             self.webroot = ""
@@ -963,6 +1071,7 @@ class Settings:
 
     def edit(self, accounts, docker, running):
         self.edit_address(docker)
+        self.edit_players()
         label = tr("Порт HTTPS", "HTTPS port") if self.vps_host else tr("Порт HTTP", "HTTP port")
         while True:
             port = number(label, self.port, 1024, 65535)
@@ -1016,6 +1125,14 @@ class Settings:
             say("Вход по паролю", "Password required")
         else:
             say("Вход без пароля", "No password required")
+        if self.prisma:
+            say("Веб-плеер PRISMA разрешён", "PRISMA web player allowed")
+        if self.http_players:
+            say(
+                "HTTP для плееров без шифрования · {network}",
+                "Unencrypted HTTP for players · {network}",
+                network=self.http_players,
+            )
         if self.autostart:
             say("Автозапуск включён", "Start at boot enabled")
         else:
@@ -1421,6 +1538,25 @@ def verify_server(port, auth, tag=None, *, address=LOCAL, vps_host=""):
     return reported
 
 
+def verify_player_port(settings):
+    # Never send credentials. A single allowed client may exclude loopback.
+    allowed = settings.http_players in (ALL_IPV4, LOCAL)
+    headers = {"Host": f"{url_host(settings.vps_host)}:{settings.port}"}
+    for path in ("/version", "/security"):
+        conn = http.client.HTTPConnection(LOCAL, settings.port, timeout=3)
+        try:
+            conn.request("GET", path, headers=headers)
+            status = conn.getresponse().status
+        finally:
+            conn.close()
+        expected = 401 if path == "/version" and allowed else 403
+        require(
+            status == expected,
+            "Проверка ограничений HTTP для плеера не пройдена.",
+            "The HTTP player access check failed.",
+        )
+
+
 def service_account(name, *, create=False):
     """Resolve a real, non-privileged Linux identity before writing a unit."""
     require(
@@ -1601,6 +1737,10 @@ def compose_yaml(settings, image):
     proxy = ""
     if settings.proxy and settings.trusted_proxy:
         proxy = f'\n      CRAB_TRUSTED_PROXY: "{proxy_ip(settings.trusted_proxy)}"'
+    origins = ""
+    if settings.player_origins:
+        value = ",".join(settings.player_origins).replace("$", "$$")
+        origins = f'\n      CRAB_PLAYER_ORIGIN: {json.dumps(value)}'
     return f"""# CrabServer installer
 services:
   crabserver:
@@ -1611,7 +1751,7 @@ services:
     environment:
       CRAB_LAN: "{str(not settings.vps_host and not settings.proxy).lower()}"
       CRAB_MEMORY_MIB: "{settings.memory}"
-      CRAB_HTTPAUTH: "{str(settings.auth).lower()}"{proxy}
+      CRAB_HTTPAUTH: "{str(settings.auth).lower()}"{proxy}{origins}
       CRAB_GST: "{str(settings.media == 'gst').lower()}"
       CRAB_HLS: "{str(settings.media == 'ffmpeg').lower()}"
     volumes:
@@ -1771,6 +1911,7 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
     if not was_running:
         check_port(settings.address, settings.port)
     settings.server_arguments(settings.port, docker=isinstance(service, Compose))
+    check_player_support(binaries / "CrabServer", settings)
     service.prepare(binaries, settings)
     renewal = Renewal(service)
     # Do not stop a working server if ACME validation or certificate checks fail.
@@ -1835,6 +1976,8 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
                 settings.port, settings.auth, tag,
                 address=settings.listener(), vps_host=settings.vps_host,
             )
+            if settings.http_players:
+                verify_player_port(settings)
             require(
                 service.running(),
                 "Процесс сервера завершился после запуска.",
@@ -2172,6 +2315,15 @@ def show_result(reported, service, settings):
             )
     elif settings.vps_host:
         say("Адрес для подключения: {url}", "Connection address: {url}", url=settings.endpoint())
+        if settings.http_players:
+            say(
+                "Плееры по HTTP без шифрования · {url} · {network}. "
+                "Для отключения запустите мастер с --https-only.",
+                "Unencrypted player HTTP · {url} · {network}. "
+                "Run the installer with --https-only to turn it off.",
+                url=settings.endpoint().replace("https://", "http://", 1),
+                network=settings.http_players,
+            )
         say(
             "HTTPS и вход по паролю проверены на сервере. Проверьте доступ извне к порту TCP {port}.",
             "HTTPS and sign-in were checked on the server. Check external access to TCP port {port}.",
@@ -2261,7 +2413,23 @@ def wizard(args):
 
     accounts = read_accounts(service.data / "accs.db")
     new_env = None
-    if action not in ("update", "downgrade"):
+    if action == "https-only":
+        require(
+            settings.vps_host,
+            "Команда --https-only доступна при прямом подключении к VPS.",
+            "--https-only is available for direct VPS connections.",
+        )
+        if not settings.http_players:
+            say("Уже работает только HTTPS.", "HTTPS only is already enabled.")
+            return
+        settings.http_players = ""
+        new_env = update_env(text, {"CRAB_INSTALLER_HTTP_PLAYERS": None})
+        action = "settings"
+        say(
+            "Отключаю HTTP для плееров. Адрес HTTPS и аккаунты сохранятся.",
+            "Turning off player HTTP. The HTTPS address and accounts will stay the same.",
+        )
+    elif action not in ("update", "downgrade"):
         settings.edit(accounts, docker, existing and service.running())
         require(
             settings.media == "gst" or not env.get("CRAB_GST_WORKER"),
@@ -2339,6 +2507,10 @@ def wizard(args):
         if package:
             binaries = Path(tmp)
             download(binaries, *package, args.local, settings.media)
+            if settings.http_players or settings.prisma:
+                # Only public release files are here. Allow the unprivileged
+                # capability probe to execute the staged binary before shutdown.
+                binaries.chmod(0o711)
         tag = package[0] if package else None
         reported = apply(service, settings, binaries, new_env, backup, existing, tag)
     show_result(reported, service, settings)
@@ -2372,6 +2544,10 @@ def parse_args(argv=None):
     options.add_argument(
         "--configure", dest="action", action="store_const", const="settings",
         help=tr("Изменить адрес, параметры или пароль", "Change the address, settings or password"),
+    )
+    options.add_argument(
+        "--https-only", dest="action", action="store_const", const="https-only",
+        help=tr("Отключить HTTP для плееров на VPS", "Disable player HTTP on a VPS"),
     )
     options.add_argument(
         "--downgrade", metavar="X.Y.Z",

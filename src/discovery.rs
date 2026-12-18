@@ -163,13 +163,14 @@ impl Bonjour {
         if args.ssl {
             txt.insert("https".to_owned(), args.sslport.to_string());
         }
-        let main = if args.https_only { args.sslport } else { http };
+        let https_panel = args.https_only || !args.http_players.is_empty();
+        let main = if https_panel { args.sslport } else { http };
         // Older players browse the TorrServer service type, even for compatible servers.
         let mut services = vec![
             ("_crabserver._tcp.local.", main),
             ("_torrserver._tcp.local.", main),
         ];
-        if !args.https_only {
+        if !https_panel {
             services.push(("_http._tcp.local.", http));
         }
         if args.ssl {

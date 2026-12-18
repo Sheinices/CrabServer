@@ -152,7 +152,7 @@ pub struct Args {
     #[arg(long, env = "CRAB_GST_WORKER")]
     pub gst_worker: Option<PathBuf>,
 
-    /// Enable TLS on a separate port.
+    /// Enable TLS, normally on a separate port.
     #[arg(long, env = "CRAB_SSL")]
     pub ssl: bool,
 
@@ -179,6 +179,17 @@ pub struct Args {
     /// Disable the plain HTTP listener.
     #[arg(long, requires = "ssl")]
     pub https_only: bool,
+
+    /// Also accept authenticated player HTTP on the TLS port from these IPs or networks.
+    #[arg(
+        long,
+        requires_all = ["ssl", "httpauth"],
+        conflicts_with_all = ["https_only", "force_https", "trusted_proxy", "public_media"],
+        value_delimiter = ',',
+        value_name = "IP_OR_CIDR",
+        value_parser = player_network
+    )]
+    pub http_players: Vec<ipnet::IpNet>,
 
     /// Directory for CrabServer data and accs.db.
     #[arg(short = 'd', long, env = "CRAB_PATH", default_value = "data")]
@@ -340,6 +351,14 @@ impl Args {
         }
         addresses
     }
+}
+
+fn player_network(value: &str) -> Result<ipnet::IpNet, &'static str> {
+    value
+        .parse::<IpAddr>()
+        .map(ipnet::IpNet::from)
+        .or_else(|_| value.parse::<ipnet::IpNet>())
+        .map_err(|_| "expected an IP address or CIDR network")
 }
 
 /// Normalize one trusted player origin for the CLI, mobile SDK and WAF.

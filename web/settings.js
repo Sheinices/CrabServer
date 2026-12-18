@@ -432,6 +432,7 @@ function showCertificate(status) {
   }[cert.source]
   let mode = tr('HTTP на порту ') + status.http_port + tr(' и HTTPS на порту ') + status.port
   if (!status.http_enabled) mode = tr('Только HTTPS на порту ') + status.port
+  else if (status.http_players) mode = tr('Панель по HTTPS, плееры по HTTP и HTTPS на порту ') + status.port
   else if (status.http_media) mode = tr('Панель по HTTPS, медиапотоки доступны по HTTP')
   else if (status.force_https) mode = tr('Перенаправление на HTTPS, порт ') + status.port
   $('tls-mode').textContent = mode

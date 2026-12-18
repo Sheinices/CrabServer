@@ -156,6 +156,37 @@ sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
 Чтобы закрыть прямой доступ, повторите `--configure`, выберите локальный режим
 и уберите разрешение внешнего порта в файрволе.
 
+#### HTTP для плееров на порту HTTPS
+
+При прямом подключении к VPS по IPv4 мастер спрашивает, как подключать
+плееры. По умолчанию работает **Только HTTPS**. Если плеер отклоняет
+самоподписанный сертификат, для проверки можно разрешить HTTP с одного
+внешнего IPv4 плеера или с любого IPv4. Подтвердите выбор отдельно.
+Оба протокола используют один TCP-порт. Например, для панели оставьте
+`https://media.example.org:8091`, а в приложении для теста введите
+`http://media.example.org:8091`. Подставьте адрес своего VPS.
+
+Вопрос о **PRISMA** разрешает запросы веб-плеера с `prisma.ws` и
+`prisma.kim` по HTTP и HTTPS. Это разрешение можно включить и с одним
+HTTPS. Вход обязателен. [Ограничения браузера](access.md#веб-плееры)
+и правила WAF продолжают действовать.
+
+**HTTP передаёт видео и данные входа без шифрования.** Создайте
+[отдельный ключ устройства](access.md#как-подключить-телевизор) с ролью
+«Пользователь», если плеер добавляет торренты. Введите логин и ключ
+вместо пароля администратора. После проверки отзовите ключ.
+
+Режим сохранится при перезапуске и обновлении. Чтобы отключить HTTP
+без смены адреса, программы и аккаунтов, выполните на VPS
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang ru --backend systemd --https-only
+```
+
+Для Docker Compose замените `systemd` на `docker`. Подтверждение
+перезапустит сервер. При переходе через `--configure` на домен с обратным
+прокси мастер сам закроет внешний HTTP. Одна лишь смена DNS его не отключит.
+
 ### Обслуживание сервера
 
 Выполняйте команды на сервере. В примерах указана служба `--backend systemd`.
@@ -346,6 +377,21 @@ Select **VPS · public address, HTTPS and password**. Choose how to handle TLS.
 - **Local certificate.** The default certificate is self-signed. Check its
   SHA-256 fingerprint before signing in. Some players will reject it.
   You can upload your own matching certificate chain and private key.
+
+Direct IPv4 installations default to **HTTPS only**. For testing, you can
+allow authenticated player HTTP from one IPv4 address or any IPv4 address
+on the same port. The dashboard requires HTTPS. The PRISMA web player
+prompt separately allows the exact HTTP and HTTPS origins of `prisma.ws`
+and `prisma.kim`. Browser restrictions and WAF rules still apply.
+
+HTTP exposes credentials and video in transit. Use a separate device key
+with the user role for adding torrents, then revoke it. The setting persists
+until you disable it or switch to reverse proxy mode with `--configure`.
+To disable player HTTP without changing the installed version, run
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en --backend systemd --https-only
+```
 
 Set a password and verify the displayed URL from another network. The installer
 does not change DNS or firewall rules. For IP certificates, check renewals

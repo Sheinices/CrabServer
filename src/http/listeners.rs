@@ -1,11 +1,28 @@
 use std::{
+    io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     time::Duration,
 };
 
 use anyhow::{Context, Result};
-use axum_server::{Control, Handle, tls_rustls::RustlsConfig};
-use tokio::{net::TcpListener, task::JoinSet};
+use axum::{
+    Router,
+    extract::{ConnectInfo, Request},
+    middleware::AddExtension,
+};
+use axum_server::{
+    Control, Handle,
+    accept::Accept,
+    service::MakeService,
+    tls_rustls::{RustlsAcceptor, RustlsConfig},
+};
+use futures_util::future::BoxFuture;
+use tokio::{
+    net::{TcpListener, TcpStream},
+    task::JoinSet,
+    time::timeout,
+};
+use tokio_util::either::Either;
 use tracing::{info, warn};
 
 use super::App;
@@ -15,6 +32,44 @@ struct Listener {
     tcp: TcpListener,
     addr: SocketAddr,
     tls: Option<RustlsConfig>,
+}
+
+type Connected = AddExtension<Router, ConnectInfo<SocketAddr>>;
+type SecureStream = <RustlsAcceptor as Accept<TcpStream, ()>>::Stream;
+
+/// Select the router once per TCP connection, before parsing any HTTP headers.
+/// A failed TLS handshake must never fall back to cleartext.
+#[derive(Clone)]
+struct PlayerPort {
+    tls: RustlsAcceptor,
+    plain: Router,
+}
+
+impl Accept<TcpStream, Connected> for PlayerPort {
+    type Stream = Either<SecureStream, TcpStream>;
+    type Service = Connected;
+    type Future = BoxFuture<'static, io::Result<(Self::Stream, Connected)>>;
+
+    fn accept(&self, stream: TcpStream, secure: Connected) -> Self::Future {
+        let tls = self.tls.clone();
+        let plain = self.plain.clone();
+        Box::pin(async move {
+            let mut first = [0];
+            if timeout(Duration::from_secs(5), stream.peek(&mut first)).await?? == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            if first[0].is_ascii_uppercase() {
+                let peer = stream.peer_addr()?;
+                let mut factory = plain.into_make_service_with_connect_info::<SocketAddr>();
+                let Ok(service) =
+                    MakeService::<SocketAddr, Request>::make_service(&mut factory, peer).await;
+                Ok((Either::Right(stream), service))
+            } else {
+                let (stream, _) = tls.accept(stream, ()).await?;
+                Ok((Either::Left(stream), secure))
+            }
+        })
+    }
 }
 
 pub(super) struct Bound {
@@ -40,9 +95,10 @@ impl Servers {
         };
         let mut endpoints = Vec::new();
         let mut active = Vec::new();
-        let mut http_port = args.port;
+        let shared = !args.http_players.is_empty();
+        let mut http_port = if shared { args.sslport } else { args.port };
         for &ip in addresses {
-            if !args.https_only {
+            if !args.https_only && !shared {
                 let plain = match bind(ip, http_port, None).await {
                     Ok(listener) => listener,
                     Err(error) if args.automatic_lan && !ip.is_loopback() && !active.is_empty() => {
@@ -106,7 +162,18 @@ impl Servers {
             let handle = Handle::with_control(control.clone());
             let timeout = Duration::from_secs(12);
             let listener = tcp.into_std()?;
-            if let Some(config) = tls {
+            if shared {
+                let config = tls.context("--http-players requires TLS")?;
+                warn!("HTTP player access on {addr} is unencrypted for the configured networks");
+                let server = axum_server::from_tcp(listener)?
+                    .acceptor(PlayerPort {
+                        tls: RustlsAcceptor::new(config),
+                        plain: app.router(),
+                    })
+                    .handle(handle)
+                    .first_request_timeout(timeout);
+                tasks.spawn(server.serve(service));
+            } else if let Some(config) = tls {
                 let server = axum_server::from_tcp_rustls(listener, config)?
                     .handle(handle)
                     .first_request_timeout(timeout);

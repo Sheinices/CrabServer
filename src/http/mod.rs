@@ -398,7 +398,12 @@ impl App {
     fn media_base(&self, headers: &HeaderMap) -> String {
         let args = &self.library.args;
         if let Some(url) = &args.public_url {
-            return url.as_str().trim_end_matches('/').to_owned();
+            let base = url.as_str().trim_end_matches('/');
+            if !self.secure && !args.http_players.is_empty() {
+                // Keep the public port even when Docker maps it to another one.
+                return base.replacen("https://", "http://", 1);
+            }
+            return base.to_owned();
         }
         if self.secure
             && args.http_media

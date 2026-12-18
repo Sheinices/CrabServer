@@ -207,17 +207,20 @@ fn login_asset(path: &str) -> bool {
     )
 }
 
-fn login_required(request: &Request) -> Response {
-    let headers = request.headers();
-    if matches!(request.uri().path(), "/" | "/index.html")
+fn panel_navigation(request: &Request) -> bool {
+    matches!(request.uri().path(), "/" | "/index.html")
         && request.method() == Method::GET
-        && headers
+        && request
+            .headers()
             .get(header::ACCEPT)
             .is_some_and(|v| v.to_str().is_ok_and(|s| s.contains("text/html")))
-    {
+}
+
+fn login_required(request: &Request) -> Response {
+    if panel_navigation(request) {
         return Redirect::to("/login").into_response();
     }
-    if headers.contains_key("x-crabserver-panel") {
+    if request.headers().contains_key("x-crabserver-panel") {
         return sessions::unauthorized().into_response();
     }
     challenge()
@@ -282,6 +285,15 @@ async fn authorize(
 ) -> Response {
     let args = &app.library.args;
     let local = remote.is_some_and(|ip| ip.is_loopback());
+    let plain_player = !app.secure && !args.http_players.is_empty();
+    if plain_player {
+        if !remote.is_some_and(|ip| args.http_players.iter().any(|net| net.contains(&ip))) {
+            trace.reason = Some("network");
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        // Never accept a browser session on the unencrypted player connection.
+        request.headers_mut().remove(header::COOKIE);
+    }
     let headers = request.headers();
     if (args.player_access() || args.embedded.is_some()) && !local && !remote.is_some_and(lan) {
         trace.reason = Some("network");
@@ -311,6 +323,16 @@ async fn authorize(
     if !trusted_host(app, &host) {
         trace.reason = Some("host");
         return (StatusCode::FORBIDDEN, "unexpected host").into_response();
+    }
+    if plain_player {
+        if panel_navigation(&request) {
+            trace.reason = Some("https");
+            return redirect(app, &host, request.uri());
+        }
+        if !player_route(path) || headers.contains_key("x-crabserver-panel") {
+            trace.reason = Some("https");
+            return StatusCode::FORBIDDEN.into_response();
+        }
     }
     if !app.secure
         && args.force_https
@@ -373,7 +395,7 @@ async fn authorize(
     {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
-    let identity = if preflight || login_asset(path) {
+    let mut identity = if preflight || login_asset(path) {
         None
     } else {
         match app
@@ -385,6 +407,14 @@ async fn authorize(
             Err(error) => return error.into_response(),
         }
     };
+    // This restriction belongs to the HTTP side of the shared port. Leave
+    // the cached identity and existing HTTPS and LAN permissions intact.
+    if plain_player
+        && let Some(id) = &mut identity
+        && id.role == Role::Admin
+    {
+        id.role = Role::User;
+    }
     let role = identity.as_ref().map(|id| id.role);
     let guest = app.security.enabled && identity.is_none();
     trace.account = identity
@@ -429,6 +459,10 @@ async fn authorize(
             trace.bad_credentials();
         }
         login_required(&request)
+    } else if plain_player && path == "/" && matches!(*request.method(), Method::GET | Method::HEAD)
+    {
+        // Some players probe the root with Basic auth before calling /torrents.
+        crate::VERSION.into_response()
     } else if management && !admin {
         trace.reason = Some("admin_required");
         StatusCode::FORBIDDEN.into_response()

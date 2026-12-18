@@ -1,5 +1,231 @@
 use super::*;
 
+#[test]
+fn shared_player_port_requires_authenticated_direct_tls() {
+    let valid = [
+        "crabserver",
+        "--ssl",
+        "--httpauth",
+        "--http-players",
+        "192.0.2.5,198.51.100.0/24",
+    ];
+    let args = Args::try_parse_from(valid).unwrap();
+    assert_eq!(args.http_players.len(), 2);
+    assert_eq!(args.http_players[0].prefix_len(), 32);
+    for conflict in ["--https-only", "--force-https", "--public-media"] {
+        assert!(Args::try_parse_from(valid.into_iter().chain([conflict])).is_err());
+    }
+    assert!(
+        Args::try_parse_from(valid.into_iter().chain(["--trusted-proxy", "127.0.0.1"])).is_err()
+    );
+    for missing in ["--ssl", "--httpauth"] {
+        assert!(Args::try_parse_from(valid.into_iter().filter(|arg| *arg != missing)).is_err());
+    }
+    assert!(
+        Args::try_parse_from(["crabserver", "--ssl", "--httpauth", "--http-players", "*"]).is_err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_port_serves_authenticated_players_and_an_https_only_panel() -> Result<()> {
+    use crabserver::http::Servers;
+
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("accs.db"), r#"{"owner":"test-only"}"#)?;
+    let socket = TcpListener::bind("127.0.0.1:0").await?;
+    let address = socket.local_addr()?;
+    let http = format!("http://{address}");
+    let https = format!("https://{address}");
+    let origin = "https://prisma.ws";
+    let args = Args::parse_from([
+        "crabserver",
+        "--offline",
+        "--path",
+        dir.path().to_str().unwrap(),
+        "--ssl",
+        "--httpauth",
+        "--http-players",
+        "0.0.0.0/0",
+        "--sslport",
+        &address.port().to_string(),
+        "--public-url",
+        "https://players.example.org:8091",
+        "--player-origin",
+        origin,
+        "--player-origin",
+        "http://prisma.ws",
+    ]);
+    let app = App::new(Library::open(args)?)?;
+    drop(socket);
+    let mut servers = Servers::start(&app).await?;
+    assert_eq!(servers.http_port, address.port());
+    assert_eq!(servers.console, format!("{https}/"));
+    let blocks = pem::parse_many(std::fs::read(dir.path().join("crabserver.pem"))?)?;
+    let cert = blocks
+        .iter()
+        .find(|block| block.tag() == "CERTIFICATE")
+        .unwrap();
+    let client = Client::builder()
+        .no_proxy()
+        .tls_certs_only([reqwest::Certificate::from_der(cert.contents())?])
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(8))
+        .build()?;
+    let owner = |req: reqwest::RequestBuilder| req.basic_auth("owner", Some("test-only"));
+
+    for (base, scheme, admin) in [(&http, "http", false), (&https, "https", true)] {
+        let echo = client.get(format!("{base}/echo")).send().await?;
+        assert_eq!(echo.text().await?, VERSION);
+        let version = format!("{base}/version");
+        assert_eq!(
+            client.get(&version).send().await?.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let info = owner(client.get(&version))
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await?;
+        assert_eq!(info["admin"], admin);
+        let media = owner(client.get(format!("{base}/mediabase")))
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await?;
+        assert_eq!(
+            media["base"],
+            format!("{scheme}://players.example.org:8091")
+        );
+        let url = format!("{base}/torrents");
+        let options = client
+            .request(reqwest::Method::OPTIONS, &url)
+            .header(header::ORIGIN, origin)
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(
+                header::ACCESS_CONTROL_REQUEST_HEADERS,
+                "authorization,content-type",
+            )
+            .send()
+            .await?;
+        assert_eq!(options.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            options.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            origin
+        );
+        let list = owner(client.post(&url))
+            .header(header::ORIGIN, "http://prisma.ws")
+            .json(&json!({"action":"list"}))
+            .send()
+            .await?;
+        assert_eq!(list.status(), StatusCode::OK);
+        let change = owner(client.post(format!("{base}/torrents")))
+            .header(header::ORIGIN, origin)
+            .json(&json!({"action": "wipe"}))
+            .send()
+            .await?;
+        assert_eq!(change.status(), StatusCode::FORBIDDEN);
+        let denied = client
+            .get(&version)
+            .header(header::ORIGIN, "https://prisma.ws.invalid")
+            .send()
+            .await?;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    }
+
+    let probe = owner(client.get(&http)).send().await?;
+    assert_eq!(probe.text().await?, VERSION);
+    let browser = client
+        .get(&http)
+        .header(header::ACCEPT, "text/html")
+        .send()
+        .await?;
+    assert_eq!(browser.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        browser.headers()[header::LOCATION],
+        "https://players.example.org:8091/"
+    );
+    for path in [
+        "login",
+        "index.html",
+        "auth/login",
+        "security",
+        "waf",
+        "ssl/status",
+        "shutdown",
+    ] {
+        let denied = owner(client.get(format!("{http}/{path}"))).send().await?;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    for (path, action) in [
+        ("settings", "def"),
+        ("torrents", "wipe"),
+        ("gst/settings", "set"),
+    ] {
+        let denied = owner(client.post(format!("{http}/{path}")))
+            .json(&json!({"action": action}))
+            .send()
+            .await?;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let login = client
+        .post(format!("{https}/auth/login"))
+        .json(&json!({"name":"owner", "password":"test-only"}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()?
+        .split(';')
+        .next()
+        .unwrap();
+    for (base, status) in [(&https, StatusCode::OK), (&http, StatusCode::UNAUTHORIZED)] {
+        let response = client
+            .get(format!("{base}/version"))
+            .header(header::COOKIE, cookie)
+            .send()
+            .await?;
+        assert_eq!(response.status(), status);
+    }
+    let status = owner(client.get(format!("{https}/ssl/status")))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    assert_eq!(status["http_players"], true);
+    servers
+        .control
+        .graceful_shutdown(Some(Duration::from_secs(1)));
+    while let Some(task) = servers.tasks.join_next().await {
+        task??;
+    }
+    app.library.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn player_network_uses_the_direct_peer_and_requires_a_secure_public_url() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("accs.db"), r#"{"owner":"test-only"}"#)?;
+    let options = ["--ssl", "--httpauth", "--http-players", "192.0.2.10"];
+    let server = Server::start(dir.path(), &options).await?;
+    let denied = server
+        .client
+        .get(server.url("/echo"))
+        .header("X-Real-IP", "192.0.2.10")
+        .header("X-Forwarded-For", "192.0.2.10")
+        .send()
+        .await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    server.stop().await?;
+    let mut invalid = options.to_vec();
+    invalid.extend(["--public-url", "http://players.example.org"]);
+    assert!(Server::start(dir.path(), &invalid).await.is_err());
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn https_and_redirects_preserve_origin_and_queries() -> Result<()> {
     use crabserver::http::Servers;

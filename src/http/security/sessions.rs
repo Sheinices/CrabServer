@@ -202,6 +202,22 @@ impl Security {
 
     pub(in crate::http) fn new(library: &Library) -> anyhow::Result<Self> {
         let args = &library.args;
+        if !args.http_players.is_empty() {
+            ensure!(
+                args.ssl
+                    && args.httpauth
+                    && !args.https_only
+                    && !args.force_https
+                    && !args.http_media
+                    && !args.public_media
+                    && args.trusted_proxy.is_none()
+                    && args
+                        .public_url
+                        .as_ref()
+                        .is_none_or(|url| url.scheme() == "https"),
+                "--http-players requires direct HTTPS, authentication and private media"
+            );
+        }
         if let Some(proxy) = args.trusted_proxy {
             ensure!(
                 args.httpauth && !proxy.is_unspecified() && !proxy.is_multicast(),

@@ -106,6 +106,7 @@ class MaintenanceTests(unittest.TestCase):
     def test_cli_actions_cannot_be_combined(self):
         for args in (
             ["--check", "--uninstall"],
+            ["--https-only", "--configure"],
             ["--update", "--downgrade", "1.2.3"],
             ["--local", ".", "--service-user", "media"],
             ["--version", "1.2.3", "--remove"],
@@ -181,6 +182,36 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(package[0], "v1.2.9")
         self.assertTrue(backup)
 
+    def test_https_only_keeps_the_installed_build_and_other_player_settings(self):
+        service = self.service()
+        service.check = Mock()
+        settings = install.Settings(
+            address="8.8.8.8", vps_host="8.8.8.8", auth=True, media="gst", port=8091,
+            http_players=install.ALL_IPV4, player_origins=install.PRISMA_ORIGINS,
+        )
+        original = install.update_env("CRAB_CUSTOM=keep\n", settings.environment())
+        service.env.write_text(original, encoding="utf-8")
+        self.stack.enter_context(patch.object(install, "select_backend", return_value=service))
+        self.stack.enter_context(patch.object(install, "protected_paths"))
+        self.stack.enter_context(patch.object(install, "plan_release", side_effect=AssertionError))
+        self.stack.enter_context(patch.object(install.Settings, "edit", side_effect=AssertionError))
+        self.stack.enter_context(patch.object(install, "confirm", return_value=True))
+        self.stack.enter_context(patch.object(install, "confirm_change", return_value=True))
+        apply = self.stack.enter_context(patch.object(install, "apply", return_value="CrabServer"))
+        args = install.parse_args(["--lang", "en", "--backend", "systemd", "--https-only"])
+        install.wizard(args)
+        _, result, directory, text, backup, existing, tag = apply.call_args.args
+        self.assertEqual(directory, service.directory)
+        self.assertTrue(backup and existing)
+        self.assertIsNone(tag)
+        self.assertFalse(result.http_players)
+        self.assertTrue(result.prisma)
+        self.assertEqual(result.endpoint(), settings.endpoint())
+        self.assertEqual(text, original.replace("CRAB_INSTALLER_HTTP_PLAYERS=0.0.0.0/0\n", ""))
+        service.env.write_text(text, encoding="utf-8")
+        install.wizard(args)
+        apply.assert_called_once()
+
     @patch.object(install, "installed_version", return_value="1.2.10")
     def test_update_skips_equal_and_refuses_implicit_downgrade(self, _current):
         args = install.parse_args(["--update"])
@@ -246,7 +277,7 @@ class MaintenanceTests(unittest.TestCase):
         settings = install.Settings(port=8091, memory=64, media="gst", auth=True)
         self.stack.enter_context(patch("shutil.which", return_value="/usr/bin/ip"))
         self.stack.enter_context(patch.object(install, "command", return_value=result))
-        answers = ["2", "3", "", "", "", "", "", ""]
+        answers = ["2", "3", "", "", "", "", "", "", "", ""]
         with patch("builtins.input", side_effect=answers):
             settings.edit({"viewer": "secret"}, docker=False, running=True)
         self.assertIn("VPS · внешний адрес, HTTPS и пароль", self.output.getvalue())
@@ -292,7 +323,7 @@ class MaintenanceTests(unittest.TestCase):
     @patch.object(install, "check_port")
     def test_vps_behind_nat_never_binds_a_nonlocal_address_or_allows_no_password(self, _port, _interfaces):
         settings = install.Settings()
-        answers = ["3", "3", "https://bad", "VPS.EXAMPLE.ORG", "8091", "", "2", "viewer", ""]
+        answers = ["3", "3", "https://bad", "VPS.EXAMPLE.ORG", "", "", "8091", "", "2", "viewer", ""]
         password = "secret-phrase"
         with patch("builtins.input", side_effect=answers), patch("getpass.getpass", return_value=password):
             settings.edit({}, docker=False, running=False)
