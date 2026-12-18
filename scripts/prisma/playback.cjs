@@ -136,9 +136,13 @@ module.exports = async function playback({ magnet, mode, auth, uhd, shared }) {
     // Android converts a GStreamer URL into a direct link before passing
     // it to PMA or ViMu. The new player does not know the web credentials.
     const direct = Torserver.toPlayUrl(Torserver.externalUrl(url))
-    const response = await fetch(direct, { headers: { Range: 'bytes=1024-2047' } })
-    check(response.status === 206, 'Native player rejected: ' + response.status)
-    check((await response.arrayBuffer()).byteLength === 1024, 'Incomplete native range')
+    await window.probePlayerStream(direct)
+    for (const start of [1024, 0, 4096, 65536, 2048, 131072]) {
+      const range = 'bytes=' + start + '-' + (start + 1023)
+      const response = await fetch(direct, { headers: { Range: range } })
+      check(response.status === 206, 'Native player rejected: ' + response.status)
+      check((await response.arrayBuffer()).byteLength === 1024, 'Incomplete native range')
+    }
   }
   let ends
   let hls

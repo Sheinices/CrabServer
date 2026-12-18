@@ -278,6 +278,21 @@ impl<'a> Trace<'a> {
         if !mode.records(denied, self.client.is_bot(), status.as_u16()) {
             return;
         }
+        if playback(path) || path == "/torrents" {
+            // Use only registered route templates and coarse client names.
+            // A playback trace must never include the URI, address or account.
+            tracing::debug!(
+                target: "crabserver::playback",
+                method = self.method,
+                route = path,
+                action = action.unwrap_or("-"),
+                client = self.client.name,
+                range = self.range,
+                status = status.as_u16(),
+                reason,
+                "player request"
+            );
+        }
         let now = Instant::now();
         let event = Event {
             id: 0,

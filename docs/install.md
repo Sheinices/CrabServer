@@ -166,6 +166,12 @@ sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
 `https://media.example.org:8091`, а в приложении для теста введите
 `http://media.example.org:8091`. Подставьте адрес своего VPS.
 
+Если выбранный выпуск поддерживает на этом порту только HTTPS, при установке
+или перенастройке мастер предложит продолжить по HTTPS. Остальные ответы
+сохранятся, повторно вводить пароль не придётся. При отказе мастер завершит
+работу без изменений. Обновление с сохранением настроек и откат остановятся
+до перезапуска, если сборка не поддерживает действующий режим.
+
 По умолчанию [веб-плееры](access.md#веб-плееры) могут подключаться
 с любого сайта, кроме запрещённых WAF. Для VPS по-прежнему нужен вход.
 Управляйте сайтами в **Настройки → WAF → Доступ → Веб-плееры**.
@@ -391,6 +397,11 @@ Enable **Require sign-in on every video request** only if your player sends
 credentials for every request, including range requests and HLS segments.
 If the installer finds a startup list, you can keep it or remove it to
 manage sites entirely from the dashboard. Browser restrictions still apply.
+
+If the selected build only supports HTTPS on that port, setup offers to
+continue with HTTPS and keep your other answers. Decline to exit without
+changes. Updates that preserve settings and downgrades stop before restarting
+the server if the selected build cannot use your current protocol settings.
 
 HTTP exposes credentials and video in transit. Use a separate device key
 with the user role for adding torrents, then revoke it. The setting persists

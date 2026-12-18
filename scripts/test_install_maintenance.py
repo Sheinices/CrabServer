@@ -182,6 +182,52 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(package[0], "v1.2.9")
         self.assertTrue(backup)
 
+    def test_reinstall_offers_https_without_discarding_accounts_or_custom_settings(self):
+        service = self.service()
+        service.check = Mock()
+        service.unit.unlink()
+        (service.directory / "CrabServer").unlink()
+        (service.directory / "crabserver-gst").unlink()
+        settings = install.Settings(
+            address="8.8.8.8", vps_host="8.8.8.8", auth=True, port=8091, media="gst",
+            http_players=install.ALL_IPV4, player_origins=("https://player.example.org",),
+        )
+        original = install.update_env("CRAB_CUSTOM=keep\n", settings.environment())
+        service.env.write_text(original, encoding="utf-8")
+        self.stack.enter_context(patch.object(install, "select_backend", return_value=service))
+        self.stack.enter_context(patch.object(install, "protected_paths"))
+        self.stack.enter_context(patch.object(install, "choose_action", return_value="install"))
+        self.stack.enter_context(patch.object(install, "select_release", return_value=("v0.3.1", ARCHIVE)))
+        self.stack.enter_context(patch.object(install.Settings, "edit"))
+        download = self.stack.enter_context(patch.object(install, "download"))
+        result = self.stack.enter_context(patch.object(install, "show_result"))
+        help_text = Mock(returncode=0, stdout=b"--ssl --https-only --player-origin")
+        self.stack.enter_context(patch.object(install, "run_unprivileged", return_value=help_text))
+
+        def validate(_service, config, directory, env, backup, existing, tag):
+            self.assertFalse(existing)
+            install.check_player_support(directory / "CrabServer", config)
+            self.assertNotIn("CRAB_INSTALLER_HTTP_PLAYERS", install.read_env(env))
+            self.assertEqual(env, install.update_env("CRAB_CUSTOM=keep\n", config.environment()))
+            self.assertEqual(config.player_origins, settings.player_origins)
+            self.assertTrue(config.auth)
+            self.assertIn("--https-only", config.server_arguments(config.port))
+            return "CrabServer"
+
+        self.stack.enter_context(patch.object(install, "apply", side_effect=validate))
+        args = install.parse_args(["--lang", "en", "--backend", "systemd"])
+        for reply in ("", "y"):
+            with patch("builtins.input", side_effect=["y", reply]) as questions:
+                install.wizard(args)
+            self.assertIn("HTTPS only at https://8.8.8.8:8091", questions.call_args.args[0])
+            self.assertEqual(service.env.read_text(encoding="utf-8"), original)
+            download.assert_called_once()
+            download.reset_mock()
+            if not reply:
+                result.assert_not_called()
+        result.assert_called_once()
+        service.stop.assert_not_called()
+
     def test_https_only_keeps_the_installed_build_and_other_player_settings(self):
         service = self.service()
         service.check = Mock()

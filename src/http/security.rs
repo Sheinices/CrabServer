@@ -291,11 +291,11 @@ async fn authorize(
     let args = &app.library.args;
     let local = remote.is_some_and(|ip| ip.is_loopback());
     let plain_player = !app.secure && !args.http_players.is_empty();
-    if plain_player {
-        if !remote.is_some_and(|ip| args.http_players.iter().any(|net| net.contains(&ip))) {
-            trace.reason = Some("network");
-            return StatusCode::FORBIDDEN.into_response();
-        }
+    if plain_player
+        && !remote.is_some_and(|ip| args.http_players.iter().any(|net| net.contains(&ip)))
+    {
+        trace.reason = Some("network");
+        return StatusCode::FORBIDDEN.into_response();
     }
     let headers = request.headers();
     if (args.player_access() || args.embedded.is_some()) && !local && !remote.is_some_and(lan) {
@@ -411,20 +411,19 @@ async fn authorize(
         });
     let player_only = plain_player || (foreign && !legacy_settings);
     let has_credentials = headers.contains_key(header::AUTHORIZATION);
-    let mut identity = if preflight || login_asset(path) {
-        None
-    } else if (foreign || plain_player) && !has_credentials {
-        None
-    } else {
-        match app
-            .security
-            .authenticate(headers, client, secure_cookie(app))
-            .await
-        {
-            Ok(value) => value,
-            Err(error) => return error.into_response(),
-        }
-    };
+    let mut identity =
+        if preflight || login_asset(path) || ((foreign || plain_player) && !has_credentials) {
+            None
+        } else {
+            match app
+                .security
+                .authenticate(headers, client, secure_cookie(app))
+                .await
+            {
+                Ok(value) => value,
+                Err(error) => return error.into_response(),
+            }
+        };
     // Without a valid X-Real-IP, all users of a trusted proxy look alike.
     // Fall back to normal sign-in in that case, even for a local proxy.
     let strict = app.security.enabled && app.filter.strict_playback();

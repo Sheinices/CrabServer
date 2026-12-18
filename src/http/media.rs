@@ -5,8 +5,8 @@ use std::{collections::HashMap, io, sync::Arc};
 use axum::{
     Extension, Json,
     body::{Body, Bytes},
-    extract::{Path, Query, State},
-    http::{HeaderMap, Method, StatusCode, Uri, header},
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use futures_util::Stream;
@@ -107,12 +107,16 @@ pub async fn stream(
     Extension(access): Extension<Access>,
     Extension(action): Extension<Action>,
     player: Option<Extension<handoff::Source>>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
     Query(query): Query<Params>,
+    request: Request,
 ) -> Result<Response> {
     app.ensure_enabled()?;
+    let Parts {
+        method,
+        uri,
+        headers,
+        ..
+    } = request.into_parts().0;
     let raw = query
         .get("link")
         .ok_or_else(|| ApiError::bad("link is required"))?;

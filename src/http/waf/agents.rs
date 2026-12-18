@@ -149,6 +149,8 @@ fn classify(ua: &str) -> Client {
     }
 
     let name = [
+        ("vimu", "ViMu"),
+        ("gtvbox", "ViMu"),
         ("vokino", "VoKino"),
         ("lampa", "Lampa"),
         ("prisma", "PRISMA"),
@@ -252,6 +254,8 @@ mod tests {
         assert_eq!(inspect("GoOgleBot myMONITOR Denied").1, Some("agent_rule"));
         assert_eq!(inspect("Nuclei").1, Some("bot_category"));
         assert_eq!(inspect("YOURSPIDER").0.category, Some(Category::Other));
+        assert_eq!(inspect("ViMu/11.0").0.name, "ViMu");
+        assert_eq!(inspect("net.gtvbox.videoplayer").0.name, "ViMu");
         for agent in [
             "Lampa",
             "PRISMA",

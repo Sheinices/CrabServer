@@ -421,6 +421,15 @@ async fn authenticated_picker_can_delegate_one_video_without_opening_the_api() -
             .header("Origin", site)
             .json(&json!({"action":action, "hash":hash}))
     };
+    let preload = |index: usize| {
+        server
+            .client
+            .get(server.url(&format!("/stream?link={hash}&index={index}&preload")))
+            .basic_auth(OWNER, Some(PASSWORD))
+            .header("X-Real-IP", ip)
+            .header("User-Agent", "WebView")
+            .header("Origin", site)
+    };
     let strict = |enabled| {
         owner("/waf?checked=true").json(&json!({
             "whitelist": "", "blacklist": "", "referers": "",
@@ -491,6 +500,15 @@ async fn authenticated_picker_can_delegate_one_video_without_opening_the_api() -
             .status(),
         denied
     );
+    // Players poll for buffer progress with the same get action used to
+    // open a file list. It must not widen a selection made by preload.
+    let second = format!("/play/{hash}/2");
+    preload(1).send().await?.error_for_status()?;
+    app("get").send().await?.error_for_status()?;
+    assert_eq!(
+        play(&second, ip, "ExoPlayer").send().await?.status(),
+        denied
+    );
     let response = no_auth()
         .header(header::COOKIE, "theme=dark")
         .send()
@@ -503,7 +521,15 @@ async fn authenticated_picker_can_delegate_one_video_without_opening_the_api() -
         .await?
         .error_for_status()?;
     assert_eq!(resumed.bytes().await?[..], data(123, 256));
-    assert_eq!(play(&file, ip, "ViMu").send().await?.status(), denied);
+    // A separate probe and decoder can use different HTTP libraries in one app.
+    for reader in ["ViMu", "okhttp/4.12", "Lavf/60"] {
+        let part = play(&file, ip, reader).send().await?.error_for_status()?;
+        assert_eq!(part.bytes().await?[..], data(123, 256));
+    }
+    assert_eq!(
+        play(&file, ip, "extra reader").send().await?.status(),
+        denied
+    );
     for path in [
         "/version",
         "/waf",
@@ -524,6 +550,21 @@ async fn authenticated_picker_can_delegate_one_video_without_opening_the_api() -
             "{path}"
         );
     }
+
+    // Warming the next episode should not invalidate a seek on the current one.
+    preload(2).send().await?.error_for_status()?;
+    app("get").send().await?.error_for_status()?;
+    let resumed = no_auth().send().await?.error_for_status()?;
+    assert_eq!(resumed.bytes().await?[..], data(123, 256));
+    let next = play(&second, ip, "ExoPlayer")
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(next.bytes().await?[..], data(97 + 123, 256));
+    assert_eq!(
+        play(&second, "192.0.2.41", "ViMu").send().await?.status(),
+        denied
+    );
 
     strict(true).send().await?.error_for_status()?;
     assert_eq!(no_auth().send().await?.status(), denied);

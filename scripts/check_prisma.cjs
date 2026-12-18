@@ -302,6 +302,26 @@ async function enableHistory(base, data, headers) {
   assert.equal(result.statusCode, 200)
 }
 
+async function probePlayerStream(origin, link) {
+  // A native player may inspect the stream with a different HTTP client
+  // before its decoder sends the first Range request.
+  const target = new URL(link)
+  assert.equal(target.origin, origin)
+  assert.match(target.pathname, /^\/stream(?:\/|$)/)
+  assert.equal(target.username, '')
+  assert.equal(target.password, '')
+  const response = await fetch(target, {
+    headers: { 'User-Agent': 'ViMu/test' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  })
+  try {
+    assert.equal(response.status, 200, 'Unauthenticated native probe failed')
+  } finally {
+    await response.body?.cancel()
+  }
+}
+
 async function run(assets, dir, file, mode, options = {}) {
   const { authenticated = false, tls = false, native = null, hdr = false, uhd = false } = options
   const shared = Boolean(options.shared)
@@ -386,6 +406,9 @@ async function run(assets, dir, file, mode, options = {}) {
     }
     browser = uhd ? await webkit.launch() : await chromium.launch({ args: flags, proxy })
     const page = await browser.newPage({ userAgent })
+    if (shared) {
+      await page.exposeFunction('probePlayerStream', link => probePlayerStream(url.origin, link))
+    }
     const errors = []
     const masters = []
     const toneMaps = []

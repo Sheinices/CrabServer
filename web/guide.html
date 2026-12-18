@@ -1597,6 +1597,11 @@ sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
 Оба протокола используют один TCP-порт. Например, для панели оставьте
 <code>https://media.example.org:8091</code>, а в приложении для теста введите
 <code>http://media.example.org:8091</code>. Подставьте адрес своего VPS.</p>
+<p>Если выбранный выпуск поддерживает на этом порту только HTTPS, при установке
+или перенастройке мастер предложит продолжить по HTTPS. Остальные ответы
+сохранятся, повторно вводить пароль не придётся. При отказе мастер завершит
+работу без изменений. Обновление с сохранением настроек и откат остановятся
+до перезапуска, если сборка не поддерживает действующий режим.</p>
 <p>По умолчанию <a href="#access--веб-плееры">веб-плееры</a> могут подключаться
 с любого сайта, кроме запрещённых WAF. Для VPS по-прежнему нужен вход.
 Управляйте сайтами в <strong>Настройки → WAF → Доступ → Веб-плееры</strong>.
@@ -1795,6 +1800,10 @@ Enable <strong>Require sign-in on every video request</strong> only if your play
 credentials for every request, including range requests and HLS segments.
 If the installer finds a startup list, you can keep it or remove it to
 manage sites entirely from the dashboard. Browser restrictions still apply.</p>
+<p>If the selected build only supports HTTPS on that port, setup offers to
+continue with HTTPS and keep your other answers. Decline to exit without
+changes. Updates that preserve settings and downgrades stop before restarting
+the server if the selected build cannot use your current protocol settings.</p>
 <p>HTTP exposes credentials and video in transit. Use a separate device key
 with the user role for adding torrents, then revoke it. The setting persists
 until you disable it or switch to reverse proxy mode with <code>--configure</code>.
@@ -3141,8 +3150,11 @@ python3 scripts/check_gst_memory.py --loops 1 --hdr
 авторизованного открытия раздачи у плеера есть <strong>две минуты</strong> на запуск
 с того же IP и по тому же протоколу (HTTP или HTTPS). При предзагрузке
 файл уже известен. В остальных случаях первый запрос видео закрепляет
-файл и плеер за сеансом. Пока сервер передаёт видео, время не истекает.
-После двух минут без чтения снова откройте список файлов в приложении.
+файл за сеансом. Проверку файла и декодирование могут выполнять разные
+компоненты плеера. В первые две минуты сервер запоминает до четырёх
+вариантов <code>User-Agent</code> для этого файла. Затем продолжить просмотр могут
+только они. Пока сервер передаёт видео, время простоя не идёт. После двух
+минут без чтения снова откройте список файлов в приложении.
 Вход в панель и просмотр всей библиотеки такого доступа не дают.</p>
 <p>За общим IP другой клиент, знающий хеш раздачи, может успеть открыть
 видео. Если подходят сразу несколько сеансов, сервер запрашивает вход.

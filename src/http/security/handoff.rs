@@ -23,6 +23,8 @@ use crate::{http::App, library::Active, links::hash_id};
 
 const IDLE: Duration = Duration::from_secs(120);
 const MAX_GRANTS: usize = 4;
+const MAX_READERS: usize = 4;
+type ReaderId = [u8; 32];
 
 pub(super) fn picker(path: &str) -> bool {
     matches!(path, "/torrents" | "/stream")
@@ -64,30 +66,71 @@ impl Source {
         if visit.identity.kind == Kind::Browser || visit.identity.revoked.is_cancelled() {
             return;
         }
-        let grants = &mut visit.handoffs.0;
-        grants.retain(|grant| grant.valid() && !grant.matches(&active, app.secure));
-        grants.push_front(Grant {
-            active: Arc::downgrade(&active),
-            secure: app.secure,
-            // Do not keep the original HTTP receive buffer alive with the grant.
-            origin: self.origin.as_ref().map(|site| site.as_bytes().to_vec()),
-            index,
-            agent: None,
-            touched: Arc::new(Mutex::new(Instant::now())),
-        });
-        grants.truncate(MAX_GRANTS);
+        let origin = self.origin.as_ref().map(HeaderValue::as_bytes);
+        visit.handoffs.select(&active, app.secure, origin, index);
     }
 }
 
 #[derive(Default)]
 pub(super) struct Grants(VecDeque<Grant>);
 
+impl Grants {
+    fn select(
+        &mut self,
+        active: &Arc<Active>,
+        secure: bool,
+        origin: Option<&[u8]>,
+        index: Option<usize>,
+    ) {
+        self.0
+            .retain(|grant| grant.active.strong_count() > 0 && grant.valid());
+        let same_source =
+            |grant: &Grant| grant.matches(active, secure) && grant.origin.as_deref() == origin;
+        // The same get command opens the file picker and polls preload progress.
+        // A poll must not widen the selected index or detach a long Range read.
+        if index.is_none()
+            && let Some(current) = self.0.iter_mut().find(|grant| same_source(grant))
+            && (current.picked_file || current.reading())
+        {
+            if current.readers.is_empty() {
+                current.selected = Instant::now();
+                *current.touched.lock() = current.selected;
+            }
+            return;
+        }
+        // Apps can warm the next episode while still reading the current one.
+        // Retain only previously started, file-specific streams in that case.
+        self.0.retain(|grant| {
+            !grant.matches(active, secure)
+                || (same_source(grant)
+                    && index.is_some()
+                    && grant.index != index
+                    && !grant.readers.is_empty())
+        });
+        let selected = Instant::now();
+        self.0.push_front(Grant {
+            active: Arc::downgrade(active),
+            secure,
+            // Do not keep the original HTTP receive buffer alive with the grant.
+            origin: origin.map(<[u8]>::to_vec),
+            index,
+            picked_file: index.is_some(),
+            selected,
+            readers: Vec::new(),
+            touched: Arc::new(Mutex::new(selected)),
+        });
+        self.0.truncate(MAX_GRANTS);
+    }
+}
+
 struct Grant {
     active: Weak<Active>,
     secure: bool,
     origin: Option<Vec<u8>>,
     index: Option<usize>,
-    agent: Option<[u8; 32]>,
+    picked_file: bool,
+    selected: Instant,
+    readers: Vec<ReaderId>,
     touched: Arc<Mutex<Instant>>,
 }
 
@@ -96,10 +139,21 @@ impl Grant {
         self.secure == secure && self.active.as_ptr() == Arc::as_ptr(active)
     }
 
+    fn reading(&self) -> bool {
+        Arc::strong_count(&self.touched) > 1
+    }
+
     fn valid(&self) -> bool {
         // A long Range response is still playing. Count idle time from the
         // end of the response so seeking after a long scene still works.
-        Arc::strong_count(&self.touched) > 1 || self.touched.lock().elapsed() < IDLE
+        self.reading() || self.touched.lock().elapsed() < IDLE
+    }
+
+    fn accepts(&self, reader: &ReaderId) -> bool {
+        // A probe, a demuxer and a decoder can present different User-Agents.
+        // Only the authenticated selection opens a window for new readers.
+        self.readers.contains(reader)
+            || (self.selected.elapsed() < IDLE && self.readers.len() < MAX_READERS)
     }
 }
 
@@ -165,7 +219,7 @@ pub(super) fn resume(app: &App, request: &Request, client: Client) -> Option<Pla
     let agent = headers
         .get(header::USER_AGENT)
         .map_or(&[][..], HeaderValue::as_bytes);
-    let agent: [u8; 32] = digest::digest(&digest::SHA256, agent)
+    let reader: ReaderId = digest::digest(&digest::SHA256, agent)
         .as_ref()
         .try_into()
         .ok()?;
@@ -184,7 +238,7 @@ pub(super) fn resume(app: &App, request: &Request, client: Client) -> Option<Pla
                 && grant.valid()
                 && origin.is_none_or(|site| grant.origin.as_deref() == Some(site.as_bytes()))
                 && grant.index.is_none_or(|file| file == index)
-                && grant.agent.is_none_or(|player| player == agent)
+                && grant.accepts(&reader)
         })?;
         Some((grant, &visit.identity, &mut visit.seen))
     });
@@ -195,7 +249,9 @@ pub(super) fn resume(app: &App, request: &Request, client: Client) -> Option<Pla
     }
     if request.method() == Method::GET {
         grant.index = Some(index);
-        grant.agent = Some(agent);
+        if !grant.readers.contains(&reader) {
+            grant.readers.push(reader);
+        }
     }
     *seen = time;
     let mut identity = identity.clone();
@@ -218,12 +274,16 @@ mod tests {
             secure: true,
             origin: None,
             index: Some(1),
-            agent: None,
+            picked_file: true,
+            selected: expired,
+            readers: vec![[1; 32]],
             touched: Arc::new(Mutex::new(expired)),
         };
         assert!(!grant.valid());
         let read = Reading(grant.touched.clone());
         assert!(grant.valid());
+        assert!(grant.accepts(&[1; 32]));
+        assert!(!grant.accepts(&[2; 32]));
         assert_eq!(*grant.touched.lock(), expired);
         drop(read);
         assert!(grant.valid());

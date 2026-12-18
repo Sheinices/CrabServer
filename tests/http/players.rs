@@ -238,6 +238,7 @@ async fn standalone_players_follow_changes_to_the_site_policy_immediately() -> R
     let rules = "/waf?checked=true";
     let saved = server.query(rules, config.clone()).await?;
     assert_eq!(saved["allow_all_players"], true);
+    assert_eq!(saved["strict_playback"], false);
     assert_eq!(saved["player_origins"], "");
     assert_eq!(get(site).send().await?.status(), StatusCode::OK);
     for denied in ["https://sub.blocked.example", "https://netcraft.com"] {
@@ -246,6 +247,7 @@ async fn standalone_players_follow_changes_to_the_site_policy_immediately() -> R
 
     let mut limited = config.clone();
     limited["allow_all_players"] = json!(false);
+    limited["strict_playback"] = json!(true);
     server.query(rules, limited.clone()).await?;
     assert_eq!(get(site).send().await?.status(), StatusCode::FORBIDDEN);
     limited["player_origins"] =
@@ -272,6 +274,7 @@ async fn standalone_players_follow_changes_to_the_site_policy_immediately() -> R
     let saved = server.query(rules, config).await?;
     assert_eq!(saved["player_origins"], limited["player_origins"]);
     assert_eq!(saved["allow_all_players"], false);
+    assert_eq!(saved["strict_playback"], true);
     for all in [false, true] {
         limited["allow_all_players"] = json!(all);
         server.query(rules, limited.clone()).await?;
@@ -302,6 +305,7 @@ async fn standalone_players_follow_changes_to_the_site_policy_immediately() -> R
         .await?;
     assert_eq!(saved["allow_all_players"], true);
     assert_eq!(saved["player_origins"], limited["player_origins"]);
+    assert_eq!(saved["strict_playback"], true);
     server.stop().await
 }
 

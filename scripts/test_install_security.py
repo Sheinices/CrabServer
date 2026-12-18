@@ -170,6 +170,26 @@ class SecurityTests(unittest.TestCase):
         service.stop.assert_not_called()
         service.prepare.assert_not_called()
 
+    def test_https_fallback_requires_a_working_binary_and_preserves_site_rules(self):
+        settings = install.Settings(
+            address=IP, vps_host=IP, auth=True, http_players=install.ALL_IPV4,
+            player_origins=("https://player.example.org",),
+        )
+        for code, output in [
+            (1, b"--https-only --player-origin"),
+            (0, b"--https-only --player-origin-extra"),
+            (0, b"--ssl --player-origin"),
+        ]:
+            result = Mock(returncode=code, stdout=output)
+            with self.subTest(output=output), patch.object(install, "run_unprivileged", return_value=result):
+                with self.assertRaises(install.InstallError) as caught:
+                    install.check_player_support(self.binary, settings)
+                self.assertNotIsInstance(caught.exception, install.HttpsOnlyBuild)
+        result = Mock(returncode=0, stdout=b"--ssl --https-only --player-origin --http-players")
+        with patch.object(install, "run_unprivileged", return_value=result):
+            install.check_player_support(self.binary, settings)
+        self.assertEqual(settings.http_players, install.ALL_IPV4)
+
     @patch("http.client.HTTPConnection")
     def test_http_port_check_sends_no_password_and_rejects_an_open_panel(self, connection):
         settings = install.Settings(address=IP, vps_host=IP, auth=True, http_players=install.ALL_IPV4)

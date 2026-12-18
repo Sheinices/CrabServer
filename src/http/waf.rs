@@ -583,7 +583,6 @@ mod tests {
                         .into(),
                     blacklist: "192.168.10.2-192.168.10.7\nbad-ip".into(),
                     referers: "https://пример.рф:7777/\nexample.org\n*.invalid".into(),
-                    ..Lists::default()
                 },
                 ..Configuration::default()
             },
