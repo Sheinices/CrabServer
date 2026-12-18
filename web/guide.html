@@ -1202,7 +1202,7 @@ tail -n 2 comparison.jsonl
 <tbody>
 <tr>
 <td><strong>PRISMA</strong></td>
-<td>Откройте <strong>Настройки → TorrServer</strong>. Введите адрес CrabServer в поле <strong>Основной адрес сервера</strong>. В пункте <strong>Активный адрес</strong> выберите основной. На Android для подключения к серверу на другом устройстве выключите <strong>Встроенный клиент</strong>.</td>
+<td>Откройте <strong>Настройки → TorrServer</strong>. На Android включите <strong>Встроенный клиент</strong> для подключения по адресу. Введите адрес CrabServer в поле <strong>Основной адрес сервера</strong>. В пункте <strong>Активный адрес</strong> выберите основной. <a href="#crabplay--просмотр-из-prisma">Варианты с CrabPlay на Android</a>.</td>
 </tr>
 <tr>
 <td>Lampa</td>
@@ -1853,10 +1853,14 @@ Under <strong>Assets</strong>, choose the file ending in <code>-universal.apk</c
 <article id="crabplay" data-group="Установка" tabindex="-1">
 <h1 id="crabplay--crabplay-для-android-и-android-tv">CrabPlay для Android и Android TV</h1>
 <p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#crabplay--установка">Установка</a> · <a href="#crabplay--автообновление">Автообновление</a> · <a href="#crabplay--удалённый-сервер">Удалённый сервер</a></p>
-<p><strong>CrabPlay</strong> — приложение с видеоплеером для телефона, планшета и телевизора.
-Можно смотреть на одном устройстве с локальным CrabServer, передавать видео
-другому плееру или подключаться к домашнему серверу. Клиент,
-сервер и ffprobe устанавливаются и обновляются отдельно.</p>
+<p><strong>CrabPlay</strong> открывает ссылки и файлы торрентов на Android. В приложении есть
+библиотека раздач и плеер. Можно выбрать серию, продолжить просмотр с места
+остановки или передать видео другому плееру.</p>
+<p><strong>CrabServer</strong> получает части файла от участников раздачи и передаёт их плееру.
+Благодаря этому просмотр начинается во время загрузки. На приставке без
+компьютера CrabPlay предложит установить CrabServer как отдельный модуль.
+Если у вас уже есть <a href="#crabplay--удалённый-сервер">домашний сервер</a>, подключитесь к нему
+по адресу. Устанавливать второй сервер на приставку в этом случае не нужно.</p>
 <h2 id="crabplay--установка">Установка</h2>
 <p>Нужен Android 7.0 или новее. Откройте <a href="https://github.com/Sheinices/CrabPlay/releases/latest" target="_blank" rel="noopener noreferrer">последний выпуск CrabPlay</a>.
 Разверните <strong>Assets</strong> и скачайте файл с окончанием <code>-universal.apk</code>.
@@ -1885,7 +1889,7 @@ Under <strong>Assets</strong>, choose the file ending in <code>-universal.apk</c
 Тестовая 1.1.2 подписана другим ключом и требует переустановки.
 <strong>При удалении CrabPlay вы потеряете локальную библиотеку и настройки.</strong></p>
 <p>Если переносите модули вручную, откройте <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">релизы CrabServer</a>.
-Выберите <code>CrabServer-0.2.3-&lt;abi&gt;.apk</code> и, при необходимости, <code>ffprobe-9.1-&lt;abi&gt;.apk</code>
+Выберите <code>CrabServer-&lt;версия&gt;-&lt;abi&gt;.apk</code> и, при необходимости, <code>ffprobe-&lt;версия&gt;-&lt;abi&gt;.apk</code>
 с одинаковым окончанием имени. Архив <code>CrabServer-android.zip</code> содержит
 <a href="#android">библиотеку для разработчиков</a>.</p>
 <table>
@@ -1943,6 +1947,22 @@ Under <strong>Assets</strong>, choose the file ending in <code>-universal.apk</c
 <li>Встроенный сервер доступен на <code>127.0.0.1</code>. Для просмотра на нескольких
 устройствах используйте общий сервер в домашней сети.</li>
 </ul>
+<h2 id="crabplay--просмотр-из-prisma">Просмотр из PRISMA</h2>
+<p><strong>Смотреть в PRISMA через локальный сервер на той же приставке</strong></p>
+<ol>
+<li>Запустите CrabServer в CrabPlay. В разделе <strong>Сервер → На устройстве →
+Доступ на этом устройстве</strong> включите <strong>Встроенный клиент PRISMA</strong>.
+Этот переключатель разрешает веб-клиенту обращаться к серверу.</li>
+<li>Скопируйте адрес с портом из карточки <strong>Сервер</strong>. В PRISMA откройте
+<strong>Настройки → TorrServer</strong>, включите <strong>Встроенный клиент</strong> и вставьте
+адрес в поле <strong>Основной адрес сервера</strong>. Выберите его в <strong>Активный адрес</strong>.</li>
+<li>В настройках плеера PRISMA для торрентов выберите <strong>Встроенный PMA</strong>
+или <strong>Встроенный (WEB)</strong>. Откройте раздачу и выберите видео.</li>
+</ol>
+<p><strong>Открывать торренты в CrabPlay</strong></p>
+<p>В PRISMA выключите <strong>Настройки → TorrServer → Встроенный клиент</strong>.
+Для торрентов выберите <strong>Android - внешние</strong>. Откройте раздачу и укажите
+CrabPlay в списке приложений Android. В этом режиме адрес в PRISMA не нужен.</p>
 <h2 id="crabplay--удалённый-сервер">Удалённый сервер</h2>
 <ol>
 <li><a href="#access">Запустите CrabServer в домашней сети</a> на ПК или сервере.</li>
