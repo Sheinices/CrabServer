@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import contextmanager
+from functools import partial
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -23,6 +24,9 @@ from check_memory import HTTP, MIB, check, process
 
 
 LOCAL = "127.0.0.1"
+# Keep the three reads farther apart than the 64 MiB cache.
+SEEK_OFFSETS = {"first_byte_ms": 0, "forward_ms": 192 * MIB, "backward_ms": 96 * MIB}
+SEEK_LENGTH = 8 * MIB
 COMMON = {
     "CacheSize": 64 * MIB,
     "PreloadCache": 50,
@@ -149,14 +153,17 @@ def configure(child, url, common):
     time.sleep(0.5)
 
 
-def stream(url, size, expected):
-    request = urllib.request.Request(url, headers={"Range": f"bytes=0-{size - 1}"})
+def stream(url, size, expected, *, offset=0, length=None):
+    if length is None:
+        length = size - offset
+    bounds = f"{offset}-{offset + length - 1}"
+    request = urllib.request.Request(url, headers={"Range": f"bytes={bounds}"})
     digest = hashlib.sha256()
     start = time.perf_counter()
     with HTTP.open(request, timeout=90) as reply:
         check(reply.status == 206, f"Unexpected status {reply.status}")
-        check(int(reply.getheader("Content-Length")) == size, "Unexpected response length")
-        check(reply.getheader("Content-Range") == f"bytes 0-{size - 1}/{size}", "Invalid range")
+        check(int(reply.getheader("Content-Length")) == length, "Unexpected response length")
+        check(reply.getheader("Content-Range") == f"bytes {bounds}/{size}", "Invalid range")
         first = reply.read(1)
         delay = time.perf_counter() - start
         check(bool(first), "No data received")
@@ -168,11 +175,31 @@ def stream(url, size, expected):
     return {
         "first_byte_ms": round(delay * 1000, 2),
         "seconds": round(seconds, 3),
-        "mib_per_second": round(size / MIB / seconds, 2),
+        "mib_per_second": round(length / MIB / seconds, 2),
     }
 
 
-def trial(name, binary, magnet, size, expected, common=COMMON):
+def seek_digests(source):
+    # Compute reference hashes before either server starts.
+    digests = {}
+    with source.open("rb") as file:
+        for key, offset in SEEK_OFFSETS.items():
+            file.seek(offset)
+            data = file.read(SEEK_LENGTH)
+            check(len(data) == SEEK_LENGTH, "--seek requires a file of at least 200 MiB")
+            digests[key] = hashlib.sha256(data).digest()
+    return digests
+
+
+def seek(url, size, digests):
+    delays = {}
+    for key, offset in SEEK_OFFSETS.items():
+        result = stream(url, size, digests[key], offset=offset, length=SEEK_LENGTH)
+        delays[key] = result["first_byte_ms"]
+    return delays
+
+
+def trial(name, binary, magnet, common, measure):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         log = root / "server.log"
@@ -189,7 +216,7 @@ def trial(name, binary, magnet, size, expected, common=COMMON):
             with process(args, log) as server:
                 configure(server, base, common)
                 idle = memory(server.pid, "VmRSS")
-                result = stream(f"{base}/stream/clip.ts?{query}&play", size, expected)
+                result = measure(f"{base}/stream/clip.ts?{query}&play")
                 result["idle_mib"] = idle
                 result["peak_mib"] = memory(server.pid, "VmHWM")
                 return result
@@ -218,12 +245,18 @@ def run(args):
         "sha256": expected.hex(),
         "common": common,
     }
+    if args.seek:
+        context["seek"] = {"offsets": SEEK_OFFSETS, "length": SEEK_LENGTH}
+        measure = partial(seek, size=size, digests=seek_digests(source))
+    else:
+        measure = partial(stream, size=size, expected=expected)
+
     print(json.dumps(context), flush=True)
     samples = {name: [] for name, _ in targets}
     with seed(source, args.piece_kib) as magnet:
         for index in range(args.rounds):
             for name, binary in targets:
-                result = trial(name, binary, magnet, size, expected, common)
+                result = trial(name, binary, magnet, common, measure)
                 print(json.dumps({"round": index + 1, "server": name, **result}), flush=True)
                 samples[name].append(result)
             targets.reverse()
@@ -237,6 +270,11 @@ def main():
     parser.add_argument("--crab", type=Path, required=True, help="CrabServer binary")
     parser.add_argument("--torr", type=Path, required=True, help="TorrServer binary")
     parser.add_argument("--rounds", type=int, default=10)
+    parser.add_argument(
+        "--seek",
+        action="store_true",
+        help="Time three 8 MiB reads at 0, 192 and 96 MiB instead of reading the entire file",
+    )
     parser.add_argument(
         "--verified",
         action="store_true",

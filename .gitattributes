@@ -1,2 +1,3 @@
 web/guide.html text eol=lf linguist-generated=true
 web/guide.csp text eol=lf linguist-generated=true
+docs/benchmarks/*.svg text eol=lf linguist-generated=true

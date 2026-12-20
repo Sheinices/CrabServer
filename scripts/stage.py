@@ -113,15 +113,22 @@ def write_notices(target, directory, worker_target=None, *, manifest="Cargo.toml
             print(f"\n{'=' * 72}\n[{number}]\n\n{content}", file=out)
 
 
-def stage_documents(directory):
-    directory.mkdir(exist_ok=True, parents=True)
-    (directory / "docs").mkdir(exist_ok=True)
+def stage_markdown(directory):
+    docs = directory / "docs"
+    charts = docs / "benchmarks"
+    charts.mkdir(parents=True, exist_ok=True)
     for name in ("README.md", "LICENSE"):
         shutil.copyfile(ROOT / name, directory / name)
+    for source in (ROOT / "docs").glob("*.md"):
+        shutil.copyfile(source, docs / source.name)
+    for source in (ROOT / "docs" / "benchmarks").glob("*.svg"):
+        shutil.copyfile(source, charts / source.name)
+
+
+def stage_documents(directory):
+    stage_markdown(directory)
     for name in ("NOTICE", "LICENSE-APACHE"):
         shutil.copyfile(DHT / name, directory / name)
-    for source in (ROOT / "docs").glob("*.md"):
-        shutil.copyfile(source, directory / "docs" / source.name)
     for source in (
         DHT / "PATCH.md",
         VENDOR / "librqbit-lsd" / "PATCH.md",

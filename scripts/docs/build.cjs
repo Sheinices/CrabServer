@@ -5,6 +5,7 @@ const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
+const { benchmarkCharts } = require('./benchmarks.cjs')
 
 const root = path.resolve(__dirname, '../..')
 const output = path.join(root, 'dist', 'CrabServer-Guide.html')
@@ -55,7 +56,7 @@ const pages = Object.entries(groups).flatMap(([group, entries]) =>
   })),
 )
 
-function renderPage(page, md, Slugger, ids, links) {
+function renderPage(page, md, Slugger, ids, links, charts) {
   const slugger = new Slugger()
   const source = read(page.source)
   if (page.id === 'license') {
@@ -79,6 +80,17 @@ function renderPage(page, md, Slugger, ids, links) {
       token.attrSet('class', 'shortcuts')
     }
     for (const child of token.children || []) {
+      if (child.type === 'image') {
+        // Only embed charts generated from local benchmark records. The reader's
+        // stylesheet controls their theme, including manual switches in WebKit.
+        const src = child.attrGet('src')
+        const file = path.posix.join(path.posix.dirname(page.source), src)
+        const render = charts.inline.get(file)
+        if (!render) throw new Error(`${page.source} uses an unknown image: ${src}`)
+        child.type = 'html_inline'
+        child.content = render(md.utils.escapeHtml(child.content))
+        continue
+      }
       if (child.type !== 'link_open') continue
       const href = child.attrGet('href')
       if (/^https?:\/\//.test(href)) {
@@ -119,8 +131,9 @@ function contentPolicy(html) {
   ].join('; ') + '\n'
 }
 
-function updateReader(html) {
+function updateReader(html, charts) {
   const files = {
+    ...charts.files,
     'web/guide.html': html,
     'web/guide.csp': contentPolicy(html),
   }
@@ -141,6 +154,7 @@ async function build() {
   const MarkdownIt = require(tool('markdown-it'))
   const { default: Slugger } = await import(pathToFileURL(tool('github-slugger')))
   const md = new MarkdownIt({ html: false })
+  const charts = benchmarkCharts(read)
   const version = read('Cargo.toml').match(/^version = "([^"]+)"/m)[1]
   const ids = new Set(pages.map(page => page.id))
   const links = []
@@ -158,7 +172,7 @@ async function build() {
     return `<section><h2>${group}</h2>${items.join('\n')}</section>`
   }).join('\n')
   const articles = pages.map(page => {
-    const content = renderPage(page, md, Slugger, ids, links)
+    const content = renderPage(page, md, Slugger, ids, links, charts)
     return `<article id="${page.id}" data-group="${page.group}" tabindex="-1">\n${content}</article>`
   }).join('\n')
   for (const { source, id } of links) {
@@ -170,14 +184,14 @@ async function build() {
     nav,
     version,
     logo: fs.readFileSync(path.join(root, 'web/logo.png')).toString('base64'),
-    css: read('scripts/docs/reader.css'),
+    css: read('scripts/docs/reader.css') + '\n' + charts.css,
     js: read('scripts/docs/reader.js'),
   }
   const html = read('scripts/docs/page.html').replace(/\{\{(\w+)\}\}/g, (_, key) => {
     if (!Object.hasOwn(parts, key)) throw new Error('Unknown template field ' + key)
     return parts[key]
   })
-  updateReader(html)
+  updateReader(html, charts)
   console.log(`${pages.length} pages, ${links.length} links, web/guide.html verified`)
 }
 

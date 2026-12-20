@@ -1,0 +1,24 @@
+{"kernel": "6.12.122+deb13-cloud-arm64", "arch": "aarch64", "cpus": 2, "python": "3.13.5", "binaries": {"CrabServer": "5b94c91d6d190fcaf43970fefa741ca55df9b07c6e62c2141979b5c8bf884166", "TorrServer": "4c4de4e0a3f3ecf7ad1efe233cf0287043e35381f1caa8a225dfa89a46c4b7d9"}, "bytes": 289932096, "sha256": "7f00785a2337451ec6e37932f8f9df97ab579e3fb882c195377449e9f8b9a353", "common": {"CacheSize": 67108864, "PreloadCache": 50, "ReaderReadAHead": 95, "UseDisk": false, "ResponsiveMode": false, "RetrackersMode": 0, "DisableTCP": false, "DisableUTP": true, "DisableDHT": true, "DisablePEX": true, "DisableUPNP": true, "DisableUpload": false, "DownloadRateLimit": 0, "UploadRateLimit": 0, "ConnectionsLimit": 25, "ForceEncrypt": false, "EnableLPD": false, "EnableBonjour": false}, "seek": {"offsets": {"first_byte_ms": 0, "forward_ms": 201326592, "backward_ms": 100663296}, "length": 8388608}}
+{"libtorrent": "2.0.11.0", "piece_bytes": 2097152}
+{"round": 1, "server": "CrabServer", "first_byte_ms": 20.54, "forward_ms": 9.69, "backward_ms": 5.41, "idle_mib": 12.32, "peak_mib": 42.27}
+{"round": 1, "server": "TorrServer", "first_byte_ms": 63.95, "forward_ms": 6.63, "backward_ms": 23.0, "idle_mib": 48.26, "peak_mib": 123.07}
+{"round": 2, "server": "TorrServer", "first_byte_ms": 76.36, "forward_ms": 12.03, "backward_ms": 37.31, "idle_mib": 48.2, "peak_mib": 109.4}
+{"round": 2, "server": "CrabServer", "first_byte_ms": 20.69, "forward_ms": 6.95, "backward_ms": 8.39, "idle_mib": 12.32, "peak_mib": 42.33}
+{"round": 3, "server": "CrabServer", "first_byte_ms": 20.23, "forward_ms": 8.21, "backward_ms": 6.13, "idle_mib": 12.33, "peak_mib": 42.34}
+{"round": 3, "server": "TorrServer", "first_byte_ms": 71.96, "forward_ms": 14.79, "backward_ms": 24.9, "idle_mib": 48.53, "peak_mib": 106.87}
+{"round": 4, "server": "TorrServer", "first_byte_ms": 68.56, "forward_ms": 14.84, "backward_ms": 28.06, "idle_mib": 46.39, "peak_mib": 123.52}
+{"round": 4, "server": "CrabServer", "first_byte_ms": 22.4, "forward_ms": 9.59, "backward_ms": 9.87, "idle_mib": 12.32, "peak_mib": 42.14}
+{"round": 5, "server": "CrabServer", "first_byte_ms": 21.48, "forward_ms": 8.34, "backward_ms": 6.12, "idle_mib": 12.32, "peak_mib": 42.36}
+{"round": 5, "server": "TorrServer", "first_byte_ms": 67.48, "forward_ms": 10.09, "backward_ms": 55.45, "idle_mib": 48.37, "peak_mib": 117.41}
+{"round": 6, "server": "TorrServer", "first_byte_ms": 73.36, "forward_ms": 8.6, "backward_ms": 52.08, "idle_mib": 48.3, "peak_mib": 111.38}
+{"round": 6, "server": "CrabServer", "first_byte_ms": 21.79, "forward_ms": 8.99, "backward_ms": 6.28, "idle_mib": 12.32, "peak_mib": 42.26}
+{"round": 7, "server": "CrabServer", "first_byte_ms": 21.38, "forward_ms": 8.45, "backward_ms": 6.29, "idle_mib": 14.3, "peak_mib": 44.21}
+{"round": 7, "server": "TorrServer", "first_byte_ms": 66.87, "forward_ms": 12.99, "backward_ms": 28.19, "idle_mib": 46.16, "peak_mib": 115.43}
+{"round": 8, "server": "TorrServer", "first_byte_ms": 74.39, "forward_ms": 10.89, "backward_ms": 30.48, "idle_mib": 46.52, "peak_mib": 119.7}
+{"round": 8, "server": "CrabServer", "first_byte_ms": 24.23, "forward_ms": 10.24, "backward_ms": 5.1, "idle_mib": 12.32, "peak_mib": 42.44}
+{"round": 9, "server": "CrabServer", "first_byte_ms": 20.73, "forward_ms": 7.92, "backward_ms": 6.86, "idle_mib": 12.32, "peak_mib": 42.5}
+{"round": 9, "server": "TorrServer", "first_byte_ms": 71.74, "forward_ms": 10.41, "backward_ms": 31.74, "idle_mib": 48.41, "peak_mib": 129.58}
+{"round": 10, "server": "TorrServer", "first_byte_ms": 69.79, "forward_ms": 8.08, "backward_ms": 38.8, "idle_mib": 46.28, "peak_mib": 137.49}
+{"round": 10, "server": "CrabServer", "first_byte_ms": 20.94, "forward_ms": 10.57, "backward_ms": 7.62, "idle_mib": 12.32, "peak_mib": 42.32}
+{"server": "CrabServer", "median": {"first_byte_ms": 21.16, "forward_ms": 8.719999999999999, "backward_ms": 6.285, "idle_mib": 12.32, "peak_mib": 42.335}}
+{"server": "TorrServer", "median": {"first_byte_ms": 70.765, "forward_ms": 10.65, "backward_ms": 31.11, "idle_mib": 48.230000000000004, "peak_mib": 118.555}}

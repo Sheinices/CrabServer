@@ -159,7 +159,7 @@ header button {
   height: 2.5rem;
 }
 
-svg {
+header svg {
   width: 1.25rem;
   height: 1.25rem;
   vertical-align: middle;
@@ -363,6 +363,14 @@ article ol {
 
 article li + li {
   margin-top: 0.6rem;
+}
+
+.benchmark {
+  display: block;
+  width: min(100%, 36rem);
+  height: auto;
+  margin: 1.25rem auto;
+  break-inside: avoid;
 }
 
 article ul,
@@ -649,7 +657,8 @@ th:first-child {
     margin-top: 0.4rem;
   }
 
-  .wide td::before {
+  .wide td::before,
+  #comparison td + td::before {
     content: attr(data-heading) " ";
     font-size: 0.78rem;
     color: var(--muted);
@@ -701,6 +710,61 @@ th:first-child {
   pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+}
+
+.benchmark text {
+  font: 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  fill: var(--ink, #223141);
+}
+
+.benchmark .surface {
+  fill: var(--surface, #f5f7f9);
+}
+
+.benchmark .rule {
+  stroke: var(--line, #cdd6df);
+}
+
+.benchmark .label,
+.benchmark .label text,
+.benchmark .value {
+  font-weight: 600;
+}
+
+.benchmark .value {
+  font-variant-numeric: tabular-nums;
+  text-anchor: end;
+}
+
+.benchmark .hint {
+  font-size: 16px;
+  text-anchor: end;
+  fill: var(--muted, #526371);
+}
+
+.benchmark .CrabServer {
+  fill: var(--crab-bar, #c04a26);
+}
+
+.benchmark .TorrServer {
+  fill: var(--torr-bar, #226b90);
+}
+
+[data-theme="dark"] .benchmark {
+  --crab-bar: #ff956b;
+  --torr-bar: #76c1e6;
+}
+
+/* A standalone SVG in Markdown follows the system theme. */
+@media (prefers-color-scheme: dark) {
+  svg.benchmark:root {
+    --ink: #eff4f9;
+    --surface: #1d2731;
+    --line: #455566;
+    --muted: #bbcbd8;
+    --crab-bar: #ff956b;
+    --torr-bar: #76c1e6;
   }
 }
 
@@ -782,8 +846,9 @@ th:first-child {
 Сервер передаёт нужные части торрента по мере загрузки. При перемотке он
 запрашивает данные с нового места. Для повторного просмотра сохраните раздачу
 в библиотеке. Чтобы смотреть без интернета, заранее скачайте весь файл.</p>
-<p><a href="#comparison">Чем CrabServer отличается от TorrServer</a> — скорость прямого
-потока, потребление памяти, права доступа и совместимость с плеерами.</p>
+<p><a href="#comparison">CrabServer и TorrServer</a> — графики скорости, времени до
+первого байта и расхода памяти. В сравнении также разобраны возможности
+плееров, ограничения кэша и права доступа.</p>
 <h2 id="guide--выберите-способ-запуска">Выберите способ запуска</h2>
 <table>
 <thead>
@@ -866,238 +931,481 @@ th:first-child {
 </article>
 <article id="comparison" data-group="Начало работы" tabindex="-1">
 <h1 id="comparison--crabserver-и-torrserver">CrabServer и TorrServer</h1>
-<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#comparison--скорость-и-память">Скорость и память</a> · <a href="#comparison--как-повторить-замер">Как повторить замер</a> · <a href="#usage--подключение-телевизора">Подключение плееров</a></p>
-<p>Если вы смотрите видео через <strong>PRISMA</strong>, в настройках плеера достаточно
-указать адрес CrabServer. Тот же сервер можно подключить к <strong>Lampa</strong>,
-<strong>VoKino</strong> и другим клиентам TorrServer. Основные отличия заметны при
-быстрой перемотке, одновременном просмотре нескольких раздач и доступе
-с разных устройств через интернет.</p>
-<p>Здесь сравниваются CrabServer 0.3.0 и <a href="https://github.com/YouROK/TorrServer/releases/tag/MatriX.152" target="_blank" rel="noopener noreferrer">TorrServer MatriX.152</a>.
-У обеих программ есть прямой поток, библиотека, веб-панель, HTTPS, WAF
-и режим GStreamer. Наличие аппаратного кодировщика зависит от платформы.</p>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#comparison--скорость-и-память">Скорость и память</a> · <a href="#comparison--перемотка">Перемотка</a> · <a href="#comparison--как-повторить-замер">Как повторить замер</a> · <a href="#usage--подключение-телевизора">Подключение плееров</a></p>
+<p>20 декабря 2026 года мы сравнили <a href="https://github.com/Sheinices/CrabServer/releases/tag/v0.3.5" target="_blank" rel="noopener noreferrer">CrabServer 0.3.5</a>
+и <a href="https://github.com/YouROK/TorrServer/releases/tag/MatriX.152" target="_blank" rel="noopener noreferrer">TorrServer MatriX.152</a>
+на Linux ARM64. CrabServer передал 4K-видео быстрее <strong>в 37 из 40 пар запусков</strong>.
+В остальных трёх быстрее был TorrServer. Сид, сервер и клиент работали
+на одной машине, поэтому влияние сети было минимальным.</p>
+<h2 id="comparison--скорость-и-память">Скорость и память</h2>
+<p>Размер части задаётся при создании торрента. Мы подготовили две раздачи
+одного ролика с частями по 256 КиБ и по 2 МиБ. Каждый сервер начинал
+с пустым кэшем 64 МиБ. На графиках показаны медианы 10 пар запусков
+для каждого размера части и режима чтения.</p>
+<h3 id="comparison--с-проверкой-частей">С проверкой частей</h3>
+<p>Оба сервера проверяли каждую часть перед отправкой её данных плееру.
+В CrabServer это стандартный режим.</p>
+<p><svg xmlns="http://www.w3.org/2000/svg" class="benchmark" width="585" height="396" viewBox="0 0 520 352" role="img">
+  <title>С проверкой частей. Для 256 КиБ у CrabServer и TorrServer соответственно 836 и 509 МиБ/с, 15,6 и 64,5 мс до первого байта, 82,5 и 137,3 МиБ RSS. Для 2 МиБ — 681 и 569 МиБ/с, 22,7 и 70,8 мс, 82,5 и 160,9 МиБ.</title>
+  <rect class="surface" width="520" height="352" rx="12"/>
+  <g class="label">
+    <text x="15" y="28">Размер части</text>
+    <text x="228" y="28" text-anchor="middle">256 КиБ</text>
+    <text x="415" y="28" text-anchor="middle">2 МиБ</text>
+  </g>
+  <path class="rule" d="M15 42H505 M15 137H505 M15 241H505"/>
+  <g transform="translate(0 49)">
+    <text class="label" x="15" y="18">Скорость потока, МиБ/с</text>
+    <text class="hint" x="502" y="18">чем выше, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="104.00" height="14" rx="2"/>
+        <text class="value" x="173" y="14">836</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="84.72" height="14" rx="2"/>
+        <text class="value" x="173" y="14">681</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="63.35" height="14" rx="2"/>
+        <text class="value" x="173" y="14">509</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="70.81" height="14" rx="2"/>
+        <text class="value" x="173" y="14">569</text>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(0 153)">
+    <text class="label" x="15" y="18">До первого байта, мс</text>
+    <text class="hint" x="502" y="18">чем ниже, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="22.85" height="14" rx="2"/>
+        <text class="value" x="173" y="14">15,6</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="33.34" height="14" rx="2"/>
+        <text class="value" x="173" y="14">22,7</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="94.71" height="14" rx="2"/>
+        <text class="value" x="173" y="14">64,5</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="104.00" height="14" rx="2"/>
+        <text class="value" x="173" y="14">70,8</text>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(0 257)">
+    <text class="label" x="15" y="18">Пик памяти (RSS), МиБ</text>
+    <text class="hint" x="502" y="18">чем ниже, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="53.33" height="14" rx="2"/>
+        <text class="value" x="173" y="14">82,5</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="53.33" height="14" rx="2"/>
+        <text class="value" x="173" y="14">82,5</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="88.77" height="14" rx="2"/>
+        <text class="value" x="173" y="14">137,3</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="104.00" height="14" rx="2"/>
+        <text class="value" x="173" y="14">160,9</text>
+      </g>
+    </g>
+  </g>
+</svg>
+</p>
+<p>При частях по <strong>256 КиБ</strong> медианная скорость CrabServer была выше на 64,2%,
+а пик потребления памяти ниже на 39,9%. При частях по <strong>2 МиБ</strong> разница
+в скорости сократилась до 19,6%.</p>
+<h3 id="comparison--быстрое-чтение">Быстрое чтение</h3>
+<p>Мы включили <code>ResponsiveMode</code> у обоих серверов. В этом режиме плеер может
+получать блоки до проверки всей части. Если данные повреждены, в видео
+возможны артефакты. В таком случае отключите
+<a href="#settings--кэш-и-предзагрузка">«Быстрое чтение»</a>.</p>
+<p><svg xmlns="http://www.w3.org/2000/svg" class="benchmark" width="585" height="396" viewBox="0 0 520 352" role="img">
+  <title>Быстрое чтение. Для 256 КиБ у CrabServer и TorrServer соответственно 798 и 548 МиБ/с, 11,4 и 60,5 мс до первого байта, 82,6 и 137,7 МиБ RSS. Для 2 МиБ — 687 и 596 МиБ/с, 10,9 и 59,3 мс, 82,6 и 154,7 МиБ.</title>
+  <rect class="surface" width="520" height="352" rx="12"/>
+  <g class="label">
+    <text x="15" y="28">Размер части</text>
+    <text x="228" y="28" text-anchor="middle">256 КиБ</text>
+    <text x="415" y="28" text-anchor="middle">2 МиБ</text>
+  </g>
+  <path class="rule" d="M15 42H505 M15 137H505 M15 241H505"/>
+  <g transform="translate(0 49)">
+    <text class="label" x="15" y="18">Скорость потока, МиБ/с</text>
+    <text class="hint" x="502" y="18">чем выше, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="99.21" height="14" rx="2"/>
+        <text class="value" x="173" y="14">798</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="85.41" height="14" rx="2"/>
+        <text class="value" x="173" y="14">687</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="68.12" height="14" rx="2"/>
+        <text class="value" x="173" y="14">548</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="74.16" height="14" rx="2"/>
+        <text class="value" x="173" y="14">596</text>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(0 153)">
+    <text class="label" x="15" y="18">До первого байта, мс</text>
+    <text class="hint" x="502" y="18">чем ниже, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="16.72" height="14" rx="2"/>
+        <text class="value" x="173" y="14">11,4</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="15.96" height="14" rx="2"/>
+        <text class="value" x="173" y="14">10,9</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="88.94" height="14" rx="2"/>
+        <text class="value" x="173" y="14">60,5</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="87.20" height="14" rx="2"/>
+        <text class="value" x="173" y="14">59,3</text>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(0 257)">
+    <text class="label" x="15" y="18">Пик памяти (RSS), МиБ</text>
+    <text class="hint" x="502" y="18">чем ниже, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="53.36" height="14" rx="2"/>
+        <text class="value" x="173" y="14">82,6</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="53.37" height="14" rx="2"/>
+        <text class="value" x="173" y="14">82,6</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="88.99" height="14" rx="2"/>
+        <text class="value" x="173" y="14">137,7</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="99.97" height="14" rx="2"/>
+        <text class="value" x="173" y="14">154,7</text>
+      </g>
+    </g>
+  </g>
+</svg>
+</p>
+<p>У обоих серверов уменьшилась медиана времени до первого байта.
+При частях по 256 КиБ медиана ожидания у CrabServer сократилась с 15,6
+до 11,4 мс, хотя скорость передачи всего файла в этой серии была чуть ниже
+(798 вместо 836 МиБ/с).</p>
+<h3 id="comparison--результаты-на-linux-arm64">Результаты на Linux ARM64</h3>
+<p>Как часто каждый сервер передавал весь файл быстрее при одинаковых настройках?</p>
+<table>
+<thead>
+<tr>
+<th>Режим и размер части</th>
+<th class="align-right">CrabServer</th>
+<th class="align-right">TorrServer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>С проверкой, 256 КиБ</td>
+<td class="align-right">10 из 10</td>
+<td class="align-right">0 из 10</td>
+</tr>
+<tr>
+<td>С проверкой, 2 МиБ</td>
+<td class="align-right">8 из 10</td>
+<td class="align-right">2 из 10</td>
+</tr>
+<tr>
+<td>Быстрое чтение, 256 КиБ</td>
+<td class="align-right">10 из 10</td>
+<td class="align-right">0 из 10</td>
+</tr>
+<tr>
+<td>Быстрое чтение, 2 МиБ</td>
+<td class="align-right">9 из 10</td>
+<td class="align-right">1 из 10</td>
+</tr>
+</tbody>
+</table>
+<p>Все шкалы начинаются с нуля. Для каждого показателя на графиках используется
+один масштаб. <strong>Скорость</strong> учитывает всё время от запроса до конца передачи.
+<strong>Пик RSS</strong> включает кэш, код и сетевые буферы процесса сервера. Память сида
+и HTTP-клиента в этот показатель не входит.</p>
+<p>Дома на скорость влияют также пиры и Wi-Fi. Если раздача отдаёт 5 МиБ/с,
+а для просмотра нужно 10 МиБ/с, запас в буфере со временем закончится.</p>
+<h2 id="comparison--перемотка">Перемотка</h2>
+<p>В отдельной серии клиент трижды запрашивал по 8 МиБ из одной раздачи.
+Сначала он читал начало файла, затем переходил к отметке 192 МиБ
+и возвращался к 96 МиБ. Расстояние между участками превышало размер
+кэша. Оба сервера проверяли части перед отдачей.</p>
+<p>Для каждого запроса измеряли время до первого байта нового диапазона.
+Возобновление видео на экране занимает дополнительное время. Оно зависит
+от буфера плеера и расположения ключевых кадров.</p>
+<p><svg xmlns="http://www.w3.org/2000/svg" class="benchmark" width="585" height="396" viewBox="0 0 520 352" role="img">
+  <title>Ожидание первого байта у CrabServer и TorrServer. Для 256 КиБ в начале файла 12,6 и 62,4 мс, вперёд 3,1 и 9,3 мс, назад 2,4 и 9,9 мс. Для 2 МиБ — 21,2 и 70,8 мс, 8,7 и 10,7 мс, 6,3 и 31,1 мс.</title>
+  <rect class="surface" width="520" height="352" rx="12"/>
+  <g class="label">
+    <text x="15" y="28">Размер части</text>
+    <text x="228" y="28" text-anchor="middle">256 КиБ</text>
+    <text x="415" y="28" text-anchor="middle">2 МиБ</text>
+  </g>
+  <path class="rule" d="M15 42H505 M15 137H505 M15 241H505"/>
+  <g transform="translate(0 49)">
+    <text class="label" x="15" y="18">Начало файла, мс</text>
+    <text class="hint" x="502" y="18">чем ниже, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="18.52" height="14" rx="2"/>
+        <text class="value" x="173" y="14">12,6</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="31.10" height="14" rx="2"/>
+        <text class="value" x="173" y="14">21,2</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="91.77" height="14" rx="2"/>
+        <text class="value" x="173" y="14">62,4</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="103.99" height="14" rx="2"/>
+        <text class="value" x="173" y="14">70,8</text>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(0 153)">
+    <text class="label" x="15" y="18">Переход к 192 МиБ, мс</text>
+    <text class="hint" x="502" y="18">чем ниже, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="4.52" height="14" rx="2"/>
+        <text class="value" x="173" y="14">3,1</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="12.81" height="14" rx="2"/>
+        <text class="value" x="173" y="14">8,7</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="13.70" height="14" rx="2"/>
+        <text class="value" x="173" y="14">9,3</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="15.65" height="14" rx="2"/>
+        <text class="value" x="173" y="14">10,7</text>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(0 257)">
+    <text class="label" x="15" y="18">Возврат к 96 МиБ, мс</text>
+    <text class="hint" x="502" y="18">чем ниже, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="3.59" height="14" rx="2"/>
+        <text class="value" x="173" y="14">2,4</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="9.24" height="14" rx="2"/>
+        <text class="value" x="173" y="14">6,3</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="14.59" height="14" rx="2"/>
+        <text class="value" x="173" y="14">9,9</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="45.72" height="14" rx="2"/>
+        <text class="value" x="173" y="14">31,1</text>
+      </g>
+    </g>
+  </g>
+</svg>
+</p>
+<p>При переходе <strong>вперёд</strong> с частями по 2 МиБ медианы были близки
+(8,7 и 10,7 мс). В 7 парах из 10 раньше ответил CrabServer, в трёх —
+TorrServer.</p>
+<p>При перемотке <strong>назад</strong> CrabServer ответил раньше во всех 20 парах.
+С частями по 2 МиБ медиана ожидания составила 6,3 мс у CrabServer
+и 31,1 мс у TorrServer.</p>
 <h2 id="comparison--что-меняется-для-владельца-сервера">Что меняется для владельца сервера</h2>
+<p>Обе программы поддерживают прямой поток, библиотеку, веб-панель, HTTPS
+и WAF. Для обработки видео и звука доступны <a href="#gstreamer">GStreamer в CrabServer</a>
+и <a href="https://github.com/YouROK/TorrServer/blob/MatriX.152/README.md" target="_blank" rel="noopener noreferrer">сборки TorrServer с GStreamer</a>.
+Все замеры выше выполнены без перекодирования.</p>
+<p>В <strong>PRISMA</strong>, <strong>Lampa</strong> или <strong>VoKino</strong> укажите адрес CrabServer в настройках
+TorrServer. Если оба сервера работают на одной приставке, проверьте порт
+в разделе <strong>Сервер</strong> в CrabPlay. По адресу <code>/echo</code> можно узнать, какая
+программа отвечает. Клиенты, проверяющие строку версии <code>MatriX</code>, могут
+не распознать CrabServer.</p>
 <table>
 <thead>
 <tr>
 <th>Задача</th>
-<th>CrabServer</th>
+<th>CrabServer 0.3.5</th>
 <th>TorrServer MatriX.152</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Ограничить кэш нескольких фильмов</td>
+<td>Показать кэш выбранной серии</td>
+<td>Запрос <a href="#api--управление"><code>/cache</code> с <code>playback_file</code></a> возвращает проверенные участки файла и запас до ближайшего пропуска</td>
+<td><a href="https://github.com/YouROK/TorrServer/blob/MatriX.152/server/torr/storage/state/state.go" target="_blank" rel="noopener noreferrer">Карта кэша</a> описывает части раздачи и позиции чтения</td>
+</tr>
+<tr>
+<td>Ограничить память при нескольких просмотрах</td>
 <td><code>CacheSize</code> для одной раздачи и <code>--memory-mib</code> для всех кэшей в RAM</td>
-<td><a href="https://github.com/YouROK/TorrServer/blob/MatriX.152/server/torr/storage/torrstor/storage.go" target="_blank" rel="noopener noreferrer">Отдельный кэш</a> с заданной ёмкостью для каждой раздачи</td>
+<td>Для каждой раздачи создаётся <a href="https://github.com/YouROK/TorrServer/blob/MatriX.152/server/torr/storage/torrstor/storage.go" target="_blank" rel="noopener noreferrer">отдельный кэш</a> заданной ёмкости</td>
 </tr>
 <tr>
-<td>Дать телевизору доступ только к просмотру</td>
-<td>Роль зрителя, отдельный ключ устройства, лимит одновременных просмотров</td>
-<td><a href="https://github.com/YouROK/TorrServer/blob/MatriX.152/server/web/auth/auth.go" target="_blank" rel="noopener noreferrer">HTTP Basic</a> с именем и паролем из файла учётных записей</td>
-</tr>
-<tr>
-<td>Защитить вход администратора</td>
-<td>Argon2id с отдельной солью для каждого пароля, второй фактор TOTP, одноразовые коды восстановления</td>
-<td>В штатном <code>accs.db</code> пары имён и паролей в открытом виде</td>
+<td>Подключить телевизор</td>
+<td>Роль зрителя, ключ на каждое устройство и лимит одновременных просмотров</td>
+<td><a href="https://github.com/YouROK/TorrServer/blob/MatriX.152/server/web/auth/auth.go" target="_blank" rel="noopener noreferrer">HTTP Basic</a> с логином и паролем из <code>accs.db</code></td>
 </tr>
 <tr>
 <td>Встроить сервер в приложение</td>
-<td>Библиотека на Rust, <a href="#apple">XCFramework для iOS и tvOS</a>, <a href="#android">AAR для Android</a></td>
-<td>Движок на Go. Существующая интеграция через API Go потребует адаптации</td>
-</tr>
-<tr>
-<td>Перенести клиент с HTTP API</td>
-<td>Поддерживаются основные операции с раздачами, файлами и воспроизведением</td>
-<td>Клиенты, жёстко привязанные к строке версии <code>MatriX</code> или внутренним форматам, рассчитаны на оригинальный сервер</td>
+<td>Библиотека на Rust, <a href="#android">AAR для Android</a> и <a href="#apple">XCFramework для iOS и tvOS</a></td>
+<td>Движок на Go. При переходе с внутреннего API Go потребуется адаптация</td>
 </tr>
 </tbody>
 </table>
-<p>Если в настройках каждой раздачи задать 64 МиБ и запустить CrabServer
-с <code>--memory-mib 128</code>, две большие раздачи смогут держать по 64 МиБ данных.
-При нехватке места сервер сначала освободит кэш неактивной раздачи.
-Если весь бюджет занят просмотрами, для следующего фильма понадобится
-освободить место. Память самого процесса, сетевых соединений и кодировщиков
-учитывается отдельно. <a href="#memory--что-ограничивает-сервер">Как выбрать размер кэша</a>.</p>
+<p><strong>Просмотр на Android TV.</strong> В <a href="#crabplay--просмотр-из-prisma">CrabPlay и PMA Player</a>
+бирюзовая полоска показывает проверенные участки выбранного файла. Положение
+на шкале приблизительное, если битрейт меняется. В модуле CrabServer 0.3.5
+по умолчанию включена адаптивная предзагрузка. На быстрой раздаче сервер
+может разрешить старт раньше, когда уже проверил непрерывный фрагмент
+в начале и нужные данные в конце файла. В тесте выше плеер не запрашивал
+отдельную предзагрузку.</p>
+<p><strong>Два одновременных просмотра.</strong> При <code>CacheSize</code> 64 МиБ и <code>--memory-mib 128</code>
+в память помещаются два полных кэша больших раздач. Если понадобится место
+для третьей, CrabServer сначала освободит кэш простаивающей раздачи.
+<a href="#memory--что-ограничивает-сервер">Общий лимит</a> распространяется только на кэши.</p>
+<p><strong>Обновление на Linux.</strong> Для systemd и Docker Compose, настроенных
+<a href="#install--обновление-из-панели">мастером на хосте с systemd</a>, администратор
+может запустить обновление из веб-панели. Перед перезапуском сервер дождётся
+завершения просмотра и минуты без запросов к видео.</p>
 <h2 id="comparison--безопасность-на-примере-телевизора">Безопасность на примере телевизора</h2>
-<p>Для домашней приставки создайте зрителя, выпустите ключ и укажите его
-в плеере вместо пароля. Зритель может смотреть доступные раздачи, но не
-управляет библиотекой и настройками. Если вы продадите приставку, отзовите
-только её ключ. Сервер прервёт активную передачу, а другие устройства
-продолжат работать. Уже полученные плеером данные могут ещё воспроизводиться
-из его буфера.</p>
-<p>Для администратора включите <a href="#access--второй-фактор">второй фактор</a>.
-В панели видны активные сеансы и последние входы. <a href="#waf">Журнал WAF</a>
-помогает выяснить, какой клиент запрашивал файл и почему запрос отклонён.
-Файл <code>accs.db</code> и его копии по-прежнему требуют защиты. В них есть данные
-для проверки паролей и секреты второго фактора. Для доступа через интернет
-используйте HTTPS. Хеширование пароля защищает его при хранении, а HTTPS
-защищает логин, пароль, ключ и содержимое запросов в сети.</p>
-<h2 id="comparison--скорость-и-память">Скорость и память</h2>
-<p>Прямой поток сохраняет исходное разрешение и качество видео, включая 4K.
-CrabServer объединяет готовые запросы блоков к пиру и подбирает длину
-очереди по скорости его ответов. Для отправки плееру сервер повторно
-использует буферы HTTP. Короткие операции с кэшем в RAM выполняются
-в том же потоке, который обрабатывает запрос.</p>
-<p>По умолчанию CrabServer ждёт, пока получит всю часть и сверит её хеш.
-Если включить <a href="#settings">«Быстрое чтение»</a>, плеер может получить
-первые блоки раньше. При повреждении части видео может исказиться до
-повторной загрузки. Другим пирам сервер отдаёт только проверенные части.</p>
-<h3 id="comparison--результаты-на-linux-arm64">Результаты на Linux ARM64</h3>
-<p>На одном компьютере запускали сид, сервер и HTTP-клиент, который читал
-файл целиком. Серверы по очереди передавали один и тот же ролик 4K H.264 в
-контейнере MPEG-TS (289 932 096 байт). В каждой строке приведены медианы
-10 запусков с пустым кэшем. Скорость учитывает ожидание первого байта.
-Пик RSS показывает, сколько оперативной памяти занимал процесс сервера.</p>
-<p><strong>Оба сервера ждут проверки части</strong></p>
-<table>
-<thead>
-<tr>
-<th>Часть</th>
-<th>Сервер</th>
-<th class="align-right">МиБ/с</th>
-<th class="align-right">Первый байт, мс</th>
-<th class="align-right">Пик RSS, МиБ</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>256 КиБ</td>
-<td>CrabServer</td>
-<td class="align-right">739</td>
-<td class="align-right">5,2</td>
-<td class="align-right">81,9</td>
-</tr>
-<tr>
-<td>256 КиБ</td>
-<td>TorrServer</td>
-<td class="align-right">519</td>
-<td class="align-right">57,2</td>
-<td class="align-right">137,8</td>
-</tr>
-<tr>
-<td>2 МиБ</td>
-<td>CrabServer</td>
-<td class="align-right">674</td>
-<td class="align-right">7,8</td>
-<td class="align-right">81,9</td>
-</tr>
-<tr>
-<td>2 МиБ</td>
-<td>TorrServer</td>
-<td class="align-right">598</td>
-<td class="align-right">59,2</td>
-<td class="align-right">153,5</td>
-</tr>
-</tbody>
-</table>
-<p>При частях по 256 КиБ CrabServer передал файл быстрее во всех 10 парах.
-Его медианная скорость оказалась выше на 42,5%. При частях по 2 МиБ
-разница медиан составила 12,7%, но каждый сервер выиграл по 5 пар.
-Для крупных частей в этом режиме преимущество по скорости нестабильно.</p>
-<p><strong>Быстрое чтение включено у обоих серверов</strong></p>
-<table>
-<thead>
-<tr>
-<th>Часть</th>
-<th>Сервер</th>
-<th class="align-right">МиБ/с</th>
-<th class="align-right">Первый байт, мс</th>
-<th class="align-right">Пик RSS, МиБ</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>256 КиБ</td>
-<td>CrabServer</td>
-<td class="align-right">645</td>
-<td class="align-right">4,6</td>
-<td class="align-right">82,0</td>
-</tr>
-<tr>
-<td>256 КиБ</td>
-<td>TorrServer</td>
-<td class="align-right">458</td>
-<td class="align-right">55,2</td>
-<td class="align-right">140,0</td>
-</tr>
-<tr>
-<td>2 МиБ</td>
-<td>CrabServer</td>
-<td class="align-right">712</td>
-<td class="align-right">3,8</td>
-<td class="align-right">81,8</td>
-</tr>
-<tr>
-<td>2 МиБ</td>
-<td>TorrServer</td>
-<td class="align-right">573</td>
-<td class="align-right">55,2</td>
-<td class="align-right">155,2</td>
-</tr>
-</tbody>
-</table>
-<p>При частях по 256 КиБ CrabServer передал файл быстрее в 7 парах из 10.
-При частях по 2 МиБ он опередил TorrServer в 9 парах из 10. Выигрыш по
-медианной скорости составил 41% и 24% соответственно. Каждую пару запускали
-в одном режиме. Разброс скорости между сериями не позволяет по этим цифрам
-судить, какой режим быстрее на конкретном устройстве.</p>
-<h3 id="comparison--условия-измерения">Условия измерения</h3>
-<p>Тест проходил в виртуальной машине Debian 13.8 на Apple M4 с двумя
-виртуальными процессорами и 2304 МиБ RAM. Оба сервера использовали кэш
-в RAM на 64 МиБ и чтение вперёд на 95%. Один сид libtorrent 2.0.11.0,
-соединение TCP через <code>127.0.0.1</code>, прямой HTTP без TLS, входа, отдельной
-предзагрузки и перекодирования. Ограничения скорости сняты.</p>
-<p>Для таблиц выше взяли готовые файлы из выпусков
-<a href="https://github.com/Sheinices/CrabServer/releases/tag/v0.3.0" target="_blank" rel="noopener noreferrer">CrabServer 0.3.0</a>
-и <a href="https://github.com/YouROK/TorrServer/releases/tag/MatriX.152" target="_blank" rel="noopener noreferrer">TorrServer MatriX.152</a>.
-В <a href="https://github.com/Sheinices/CrabServer/tree/main/docs/benchmarks" target="_blank" rel="noopener noreferrer">каталоге замеров</a>
-файлы с префиксом <code>release-</code> содержат результаты этих 80 передач, настройки
-и SHA-256 программ. Файлы без префикса относятся к предварительной сборке.
-Её результаты остались во встроенной справке версии 0.3.0.</p>
-<p>Скорость в домашней сети ограничивают и другие факторы. Если раздача
-отдаёт 5 МиБ/с, сервер не сможет постоянно получать из неё 10 МиБ/с.
-Для просмотра 4K важны также стабильность Wi-Fi, поддержка кодека на
-приставке и запас данных перед точкой просмотра. При перекодировании
-результат зависит от CPU, GPU и выбранных фильтров.
-<a href="#gstreamer">Режимы передачи 4K и звука</a> · <a href="#memory--сравнение-с-torrserver">Ранние замеры памяти с ограничением скорости</a>.</p>
+<p>Для готовой библиотеки создайте зрителя и выдайте телевизору
+<a href="#access--как-подключить-телевизор">ключ для просмотра</a>. Если плеер сам
+добавляет magnet-ссылки, дайте учётной записи и ключу права пользователя.
+При замене телевизора достаточно отозвать его ключ. Остальные устройства
+сохранят доступ.</p>
+<p>Для панели администратора доступен <a href="#access--второй-фактор">второй фактор</a>.
+CrabServer хранит хеши паролей Argon2id. В штатном файле
+<a href="https://github.com/YouROK/TorrServer/blob/MatriX.152/server/web/auth/auth.go" target="_blank" rel="noopener noreferrer"><code>accs.db</code> TorrServer</a>
+хранятся пары логинов и паролей. Защитите файл и его резервные копии
+у обоих серверов. Для доступа через интернет используйте <a href="#access--https">HTTPS</a>.</p>
 <h2 id="comparison--как-повторить-замер">Как повторить замер</h2>
-<p>На Linux понадобятся Python 3.11 или новее, <code>python3-libtorrent</code>,
-<code>ffmpeg</code> с libx264, <code>iproute2</code>, <code>util-linux</code> и <code>sudo</code>. Запускайте под обычным
-пользователем из корня исходников или распакованного
-<a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-Documentation.zip" target="_blank" rel="noopener noreferrer">архива документации</a>.
-Положите в текущий каталог
-исполняемые файлы <code>CrabServer</code> и <code>TorrServer</code> для вашей архитектуры.
-Вместо своего фильма можно создать тестовый ролик в пустом рабочем каталоге.</p>
+<h3 id="comparison--условия-измерения">Условия измерения</h3>
+<ul>
+<li>Виртуальная машина Debian 13.8 на Apple M4, два виртуальных процессора
+ARM64, 2304 МиБ RAM. Ядро Linux <code>6.12.122+deb13-cloud-arm64</code>.</li>
+<li>Готовые файлы выпусков для Linux ARM64. Один сид libtorrent 2.0.11.0,
+один локальный трекер, TCP через <code>127.0.0.1</code>, прямой HTTP без TLS
+и авторизации. Ограничения скорости сняты.</li>
+<li>Кэш в RAM 64 МиБ, чтение вперёд 95%. Для каждого запуска скрипт создаёт
+новую библиотеку и запускает новый процесс. Порядок серверов меняется
+после каждой пары.</li>
+<li>Ролик H.264 в MPEG-TS, 3840 × 2160, 24 кадра/с, 36 с, 289 932 096 байт.
+В каждой серии оба сервера получили одинаковую magnet-ссылку.
+Время измеряется от запроса к готовому серверу. Получение метаданных
+входит в первый запрос.</li>
+</ul>
+<p>В <a href="https://github.com/Sheinices/CrabServer/tree/main/docs/benchmarks" target="_blank" rel="noopener noreferrer">каталоге замеров</a>
+выберите шесть файлов с префиксом <code>release-0.3.5-</code>. В них записаны
+настройки, SHA-256 программ и ролика, все запуски и медианы. Четыре серии
+охватывают 80 передач полного файла, ещё две — 40 запусков с двумя
+перемотками в каждом. Проценты посчитаны до округления значений на графиках.
+Более ранние файлы сохранены отдельно для истории.</p>
+<h3 id="comparison--команды-для-linux">Команды для Linux</h3>
+<p>Понадобятся Python 3.11 или новее, <code>python3-libtorrent</code>, <code>ffmpeg</code> с libx264,
+<code>iproute2</code>, <code>util-linux</code> и <code>sudo</code>. Запускайте команды от обычного пользователя
+в корне проекта или распакованного архива документации. Проверьте, что
+<a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/compare_streaming.py" target="_blank" rel="noopener noreferrer">скрипт сравнения</a>
+поддерживает <code>--seek</code>. Положите рядом исполняемые файлы <code>CrabServer</code> и
+<code>TorrServer</code> для вашей архитектуры.</p>
+<p>Создайте тестовый ролик в каталоге, где ещё нет <code>test.ts</code> и <code>clip.ts</code>.</p>
 <pre><code class="language-sh">ffmpeg -v error -f lavfi -i testsrc2=size=3840x2160:rate=24 -t 6 \
   -c:v libx264 -pix_fmt yuv420p -threads 3 -preset ultrafast -crf 20 \
   -g 48 -an -f mpegts test.ts
 ffmpeg -v error -stream_loop 5 -i test.ts -c copy -f mpegts clip.ts
 </code></pre>
-<p><a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/compare_streaming.py" target="_blank" rel="noopener noreferrer">Скрипт сравнения</a>
-создаёт торрент и запускает один сид, локальный трекер и HTTP-клиент.
-Команда ниже изолирует их от внешней сети. Права root нужны для создания
-сетевого пространства имён и включения <code>lo</code>. Оба сервера и тест запускаются
-от вашего пользователя.</p>
-<pre><code class="language-sh">sudo unshare --net sh -ec '
-  ip link set lo up
-  exec runuser -u &quot;$SUDO_USER&quot; -- python3 scripts/compare_streaming.py \
-    --crab ./CrabServer --torr ./TorrServer --rounds 10 --piece-kib 256 clip.ts
-' &gt; comparison.jsonl
-tail -n 2 comparison.jsonl
+<p>Команда <code>unshare</code> изолирует участников теста от внешней сети. Права root
+нужны для создания сетевого пространства имён и включения <code>lo</code>.
+Скрипт и оба сервера работают от вашего пользователя.</p>
+<pre><code class="language-sh">compare_local_streams() {
+  sudo unshare --net sh -ec '
+    ip link set lo up
+    exec runuser -u &quot;$SUDO_USER&quot; -- python3 scripts/compare_streaming.py \
+      --crab ./CrabServer --torr ./TorrServer --rounds 10 &quot;$@&quot; clip.ts
+  ' compare &quot;$@&quot;
+}
+
+for size in 256 2048; do
+  compare_local_streams --piece-kib &quot;$size&quot; --verified &gt; &quot;verified-$size.jsonl&quot;
+  compare_local_streams --piece-kib &quot;$size&quot; &gt; &quot;responsive-$size.jsonl&quot;
+  compare_local_streams --piece-kib &quot;$size&quot; --verified --seek &gt; &quot;seek-$size.jsonl&quot;
+done
+tail -n 2 verified-256.jsonl
 </code></pre>
-<p>При каждом запуске у сервера пустые библиотека и кэш. Порядок программ
-меняется после каждой пары. Оба сервера получают одну и ту же magnet-ссылку,
-одного TCP-пира и HTTP-запрос <code>Range</code> на весь файл. Скрипт проверяет HTTP 206,
-диапазон, длину и SHA-256 полученных байтов. В начале файла отчёта записаны
-настройки и контрольные суммы, в конце — медианы. Для проверки крупных
-частей повторите команду с <code>--piece-kib 2048</code> и другим именем файла отчёта.
-Пример включает быстрое чтение у обоих серверов. Чтобы дождаться проверки
-каждой части у обоих серверов, добавьте <code>--verified</code> перед <code>clip.ts</code>.</p>
-<p>Время отсчитывается от запроса плеера к готовому серверу. Оно включает
-получение метаданных и проверку данных клиентом. <code>first_byte_ms</code> показывает
-ожидание первого байта. <code>mib_per_second</code> учитывает всю передачу, включая
-это ожидание. <code>idle_mib</code> и <code>peak_mib</code> — RSS до запроса и максимальный RSS
-серверного процесса по <code>/proc/PID/status</code>. Сид и клиент в RSS сервера не входят.</p>
+<p>В обычной серии клиент запрашивает весь файл одним запросом <code>Range</code>.
+С флагом <code>--seek</code> нужны минимум 200 МиБ исходных данных. Для каждого
+ответа скрипт проверяет HTTP 206, диапазон, длину и SHA-256 полученных
+байтов. Время передачи включает проверку данных на стороне клиента.</p>
+<p><code>first_byte_ms</code> показывает ожидание первого байта, <code>mib_per_second</code> —
+скорость передачи всего файла. Для перемотки <code>forward_ms</code> и <code>backward_ms</code>
+показывают ожидание первого байта нового диапазона. <code>idle_mib</code> и <code>peak_mib</code>
+показывают RSS до запроса и пик RSS процесса сервера по <code>/proc/PID/status</code>.</p>
+<p><a href="#gstreamer">Передача 4K и обработка звука</a> · <a href="#memory--сравнение-с-torrserver">Замеры памяти с ограничением скорости</a></p>
 </article>
 <article id="usage" data-group="Начало работы" tabindex="-1">
 <h1 id="usage--от-первого-запуска-до-просмотра">От первого запуска до просмотра</h1>
@@ -4740,6 +5048,11 @@ node scripts/docs/build.cjs
 текста. Rust встраивает их в сервер при сборке, поэтому для просмотра на
 <code>/docs/</code> после изменения статей пересоберите CrabServer. Для проверки
 актуальности файлов выполните <code>node scripts/docs/build.cjs --check</code>.</p>
+<p>Графики для <a href="#comparison">сравнения с TorrServer</a> строятся из отчётов
+в <code>docs/benchmarks</code>. Сборка сверяет медианы с результатами отдельных запусков,
+сохраняет SVG для Markdown и встраивает их в HTML. При новом замере обновите
+версию в <code>scripts/docs/benchmarks.cjs</code> вместе с отчётами и текстом сравнения.
+Обычный выпуск сервера не меняет подписи к ранее измеренным версиям.</p>
 <p>Для выпуска полного комплекта с теми же зависимостями выполните</p>
 <pre><code class="language-sh">python3 scripts/package-docs.py
 </code></pre>
@@ -5570,26 +5883,117 @@ python3 scripts/check_gst_memory.py --loops 2 --hdr --sequential --gpu-tone
 <article id="project" data-group="О проекте" tabindex="-1">
 <h1 id="project--crabserver">CrabServer</h1>
 <p>CrabServer позволяет смотреть видео из торрента, пока оно загружается.
-Мы разрабатываем его в первую очередь для <strong>PRISMA</strong>. К серверу также можно
-подключить <strong>Lampa</strong>, <strong>VoKino</strong> и другие приложения с поддержкой TorrServer.
+К серверу можно подключить <strong>PRISMA</strong>, <strong>Lampa</strong>, <strong>VoKino</strong> и другие
+приложения с поддержкой TorrServer.
 В одном исполняемом файле собраны торрент-клиент на Rust, библиотека,
 веб-панель с плеером и HTTP API.</p>
 <h2 id="project--чем-crabserver-отличается-от-torrserver">Чем CrabServer отличается от TorrServer</h2>
-<ul>
-<li><strong>Прямой поток.</strong> В локальном тесте на Linux ARM64 CrabServer 0.3.0
-передал исходное 4K-видео со скоростью 739 МиБ/с, TorrServer MatriX.152
-показал 519 МиБ/с. Оба сервера проверяли части перед отправкой плееру.
-Это медианы 10 запусков с одним сидом, частями по 256 КиБ и кэшем
-64 МиБ. В интернете скорость зависит от пиров и сети.</li>
-<li><strong>Память.</strong> В том же тесте медиана пикового потребления памяти процессом
-составила 81,9 МиБ у CrabServer и 137,8 МиБ у TorrServer. В CrabServer
-можно задать размер кэша одной раздачи и общий лимит RAM для всех кэшей.</li>
-<li><strong>Доступ.</strong> Для телевизора можно выпустить отдельный ключ с правом просмотра.
-Его легко отозвать, сохранив доступ на остальных устройствах. Для панели
-доступны роли, второй фактор и журнал входов. Пароли хранятся в виде хешей Argon2id.</li>
-</ul>
-<p><a href="#comparison">Сравнение с TorrServer и методика замеров</a> ·
-<a href="#access--логин-и-пароль">Настройка доступа</a></p>
+<p>20 декабря 2026 года мы сравнили <a href="https://github.com/Sheinices/CrabServer/releases/tag/v0.3.5" target="_blank" rel="noopener noreferrer">CrabServer 0.3.5</a>
+и <a href="https://github.com/YouROK/TorrServer/releases/tag/MatriX.152" target="_blank" rel="noopener noreferrer">TorrServer MatriX.152</a>
+на Linux ARM64 в двух режимах чтения. В <strong>37 из 40 пар запусков</strong>
+CrabServer передал 4K-видео быстрее, чем TorrServer.</p>
+<p>С проверкой частей по 256 КиБ медианная скорость составила <strong>836 МиБ/с</strong>
+у CrabServer и <strong>509 МиБ/с</strong> у TorrServer. При размере части 2 МиБ серверы
+показали <strong>681 и 569 МиБ/с</strong> соответственно.</p>
+<p><svg xmlns="http://www.w3.org/2000/svg" class="benchmark" width="585" height="396" viewBox="0 0 520 352" role="img">
+  <title>С проверкой частей. При 256 КиБ первый байт пришёл через 15,6 и 64,5 мс, пик RSS составил 82,5 и 137,3 МиБ. При 2 МиБ — 22,7 и 70,8 мс, 82,5 и 160,9 МиБ. Первым указан CrabServer.</title>
+  <rect class="surface" width="520" height="352" rx="12"/>
+  <g class="label">
+    <text x="15" y="28">Размер части</text>
+    <text x="228" y="28" text-anchor="middle">256 КиБ</text>
+    <text x="415" y="28" text-anchor="middle">2 МиБ</text>
+  </g>
+  <path class="rule" d="M15 42H505 M15 137H505 M15 241H505"/>
+  <g transform="translate(0 49)">
+    <text class="label" x="15" y="18">Скорость потока, МиБ/с</text>
+    <text class="hint" x="502" y="18">чем выше, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="104.00" height="14" rx="2"/>
+        <text class="value" x="173" y="14">836</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="84.72" height="14" rx="2"/>
+        <text class="value" x="173" y="14">681</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="63.35" height="14" rx="2"/>
+        <text class="value" x="173" y="14">509</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="70.81" height="14" rx="2"/>
+        <text class="value" x="173" y="14">569</text>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(0 153)">
+    <text class="label" x="15" y="18">До первого байта, мс</text>
+    <text class="hint" x="502" y="18">чем ниже, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="22.85" height="14" rx="2"/>
+        <text class="value" x="173" y="14">15,6</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="33.34" height="14" rx="2"/>
+        <text class="value" x="173" y="14">22,7</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="94.71" height="14" rx="2"/>
+        <text class="value" x="173" y="14">64,5</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="104.00" height="14" rx="2"/>
+        <text class="value" x="173" y="14">70,8</text>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(0 257)">
+    <text class="label" x="15" y="18">Пик памяти (RSS), МиБ</text>
+    <text class="hint" x="502" y="18">чем ниже, тем лучше</text>
+    <g transform="translate(0 36)">
+      <text x="15" y="14">CrabServer</text>
+      <g transform="translate(142 0)">
+        <rect class="CrabServer" width="53.33" height="14" rx="2"/>
+        <text class="value" x="173" y="14">82,5</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="CrabServer" width="53.33" height="14" rx="2"/>
+        <text class="value" x="173" y="14">82,5</text>
+      </g>
+    </g>
+    <g transform="translate(0 63)">
+      <text x="15" y="14">TorrServer</text>
+      <g transform="translate(142 0)">
+        <rect class="TorrServer" width="88.77" height="14" rx="2"/>
+        <text class="value" x="173" y="14">137,3</text>
+      </g>
+      <g transform="translate(329 0)">
+        <rect class="TorrServer" width="104.00" height="14" rx="2"/>
+        <text class="value" x="173" y="14">160,9</text>
+      </g>
+    </g>
+  </g>
+</svg>
+</p>
+<p>На графике показаны медианы 10 пар запусков для каждого размера части
+в режиме с проверкой. Оба сервера начинали с пустым кэшем 64 МиБ. Сид,
+сервер и клиент работали на одной машине. В интернете скорость зависит
+также от пиров и сети.</p>
+<p>В CrabServer можно ограничить общий объём кэшей в памяти, выдать телевизору
+отдельный ключ для просмотра и видеть на шкале CrabPlay или PMA Player,
+какие участки выбранной серии уже проверены.</p>
+<p><a href="#comparison">Быстрое чтение, перемотка и методика замеров</a> ·
+<a href="#crabplay--просмотр-из-prisma">Шкала кэша в плеере</a> ·
+<a href="#access--как-подключить-телевизор">Доступ для телевизора</a></p>
 <h2 id="project--установка-и-обновление-на-linux">Установка и обновление на Linux</h2>
 <p>Выполните команду в терминале сервера. Нужны <code>curl</code>, Python 3.9+ и права
 <code>sudo</code> или root. Для контейнера заранее установите

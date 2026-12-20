@@ -151,7 +151,7 @@ header button {
   height: 2.5rem;
 }
 
-svg {
+header svg {
   width: 1.25rem;
   height: 1.25rem;
   vertical-align: middle;
@@ -355,6 +355,14 @@ article ol {
 
 article li + li {
   margin-top: 0.6rem;
+}
+
+.benchmark {
+  display: block;
+  width: min(100%, 36rem);
+  height: auto;
+  margin: 1.25rem auto;
+  break-inside: avoid;
 }
 
 article ul,
@@ -641,7 +649,8 @@ th:first-child {
     margin-top: 0.4rem;
   }
 
-  .wide td::before {
+  .wide td::before,
+  #comparison td + td::before {
     content: attr(data-heading) " ";
     font-size: 0.78rem;
     color: var(--muted);

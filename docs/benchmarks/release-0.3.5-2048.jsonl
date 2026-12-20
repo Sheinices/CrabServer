@@ -1,0 +1,24 @@
+{"kernel": "6.12.122+deb13-cloud-arm64", "arch": "aarch64", "cpus": 2, "python": "3.13.5", "binaries": {"CrabServer": "5b94c91d6d190fcaf43970fefa741ca55df9b07c6e62c2141979b5c8bf884166", "TorrServer": "4c4de4e0a3f3ecf7ad1efe233cf0287043e35381f1caa8a225dfa89a46c4b7d9"}, "bytes": 289932096, "sha256": "7f00785a2337451ec6e37932f8f9df97ab579e3fb882c195377449e9f8b9a353", "common": {"CacheSize": 67108864, "PreloadCache": 50, "ReaderReadAHead": 95, "UseDisk": false, "ResponsiveMode": true, "RetrackersMode": 0, "DisableTCP": false, "DisableUTP": true, "DisableDHT": true, "DisablePEX": true, "DisableUPNP": true, "DisableUpload": false, "DownloadRateLimit": 0, "UploadRateLimit": 0, "ConnectionsLimit": 25, "ForceEncrypt": false, "EnableLPD": false, "EnableBonjour": false}}
+{"libtorrent": "2.0.11.0", "piece_bytes": 2097152}
+{"round": 1, "server": "CrabServer", "first_byte_ms": 10.74, "seconds": 0.319, "mib_per_second": 866.5, "idle_mib": 12.32, "peak_mib": 82.53}
+{"round": 1, "server": "TorrServer", "first_byte_ms": 57.69, "seconds": 0.472, "mib_per_second": 585.99, "idle_mib": 48.27, "peak_mib": 169.1}
+{"round": 2, "server": "TorrServer", "first_byte_ms": 60.08, "seconds": 0.456, "mib_per_second": 606.82, "idle_mib": 48.26, "peak_mib": 164.28}
+{"round": 2, "server": "CrabServer", "first_byte_ms": 11.45, "seconds": 0.382, "mib_per_second": 724.53, "idle_mib": 12.32, "peak_mib": 82.64}
+{"round": 3, "server": "CrabServer", "first_byte_ms": 12.7, "seconds": 0.41, "mib_per_second": 674.41, "idle_mib": 12.32, "peak_mib": 82.65}
+{"round": 3, "server": "TorrServer", "first_byte_ms": 60.89, "seconds": 0.493, "mib_per_second": 560.74, "idle_mib": 46.22, "peak_mib": 162.27}
+{"round": 4, "server": "TorrServer", "first_byte_ms": 54.32, "seconds": 0.454, "mib_per_second": 609.2, "idle_mib": 48.32, "peak_mib": 141.24}
+{"round": 4, "server": "CrabServer", "first_byte_ms": 4.09, "seconds": 0.385, "mib_per_second": 718.76, "idle_mib": 12.32, "peak_mib": 82.64}
+{"round": 5, "server": "CrabServer", "first_byte_ms": 7.79, "seconds": 0.41, "mib_per_second": 674.61, "idle_mib": 12.32, "peak_mib": 82.66}
+{"round": 5, "server": "TorrServer", "first_byte_ms": 56.09, "seconds": 0.433, "mib_per_second": 638.44, "idle_mib": 46.48, "peak_mib": 156.86}
+{"round": 6, "server": "TorrServer", "first_byte_ms": 63.61, "seconds": 0.501, "mib_per_second": 551.97, "idle_mib": 46.16, "peak_mib": 153.41}
+{"round": 6, "server": "CrabServer", "first_byte_ms": 10.28, "seconds": 0.459, "mib_per_second": 602.85, "idle_mib": 12.32, "peak_mib": 82.56}
+{"round": 7, "server": "CrabServer", "first_byte_ms": 10.98, "seconds": 0.31, "mib_per_second": 893.26, "idle_mib": 12.32, "peak_mib": 82.57}
+{"round": 7, "server": "TorrServer", "first_byte_ms": 62.28, "seconds": 0.37, "mib_per_second": 746.96, "idle_mib": 48.23, "peak_mib": 155.91}
+{"round": 8, "server": "TorrServer", "first_byte_ms": 53.39, "seconds": 0.567, "mib_per_second": 488.06, "idle_mib": 48.52, "peak_mib": 145.59}
+{"round": 8, "server": "CrabServer", "first_byte_ms": 12.76, "seconds": 0.495, "mib_per_second": 558.07, "idle_mib": 12.32, "peak_mib": 82.42}
+{"round": 9, "server": "CrabServer", "first_byte_ms": 10.7, "seconds": 0.395, "mib_per_second": 699.17, "idle_mib": 12.32, "peak_mib": 82.46}
+{"round": 9, "server": "TorrServer", "first_byte_ms": 61.12, "seconds": 0.387, "mib_per_second": 713.99, "idle_mib": 48.3, "peak_mib": 148.16}
+{"round": 10, "server": "TorrServer", "first_byte_ms": 58.59, "seconds": 0.532, "mib_per_second": 519.77, "idle_mib": 46.07, "peak_mib": 146.62}
+{"round": 10, "server": "CrabServer", "first_byte_ms": 14.11, "seconds": 0.476, "mib_per_second": 580.51, "idle_mib": 12.32, "peak_mib": 82.45}
+{"server": "CrabServer", "median": {"first_byte_ms": 10.86, "seconds": 0.40249999999999997, "mib_per_second": 686.89, "idle_mib": 12.32, "peak_mib": 82.565}}
+{"server": "TorrServer", "median": {"first_byte_ms": 59.335, "seconds": 0.46399999999999997, "mib_per_second": 596.405, "idle_mib": 48.245, "peak_mib": 154.66}}

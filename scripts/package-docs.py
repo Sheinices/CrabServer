@@ -7,6 +7,7 @@ import shutil
 import tempfile
 
 from mobile_build import DIST, ROOT, archive, publish, run
+from stage import stage_markdown
 
 
 def example(article, language, marker):
@@ -56,13 +57,8 @@ def package():
     with tempfile.TemporaryDirectory(dir=DIST) as temp:
         work = Path(temp)
         tree = work / "files"
-        (tree / "docs").mkdir(parents=True)
-        for name in ("README.md", "LICENSE"):
-            shutil.copyfile(ROOT / name, tree / name)
-        for source in (ROOT / "docs").glob("*.md"):
-            shutil.copyfile(source, tree / "docs" / source.name)
+        stage_markdown(tree)
         results = tree / "docs" / "benchmarks"
-        results.mkdir()
         for source in (ROOT / "docs" / "benchmarks").glob("*.jsonl"):
             shutil.copyfile(source, results / source.name)
 
