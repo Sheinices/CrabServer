@@ -116,7 +116,7 @@ fn operation(method: &str, path: &str, tag: &str, summary: &str) -> Value {
             "Команда defaults только возвращает исходные значения. Команда def сбрасывает настройки. Через set передайте изменённые поля в sets."
         }
         ("get", "/stream") => {
-            "Флаги работают по факту наличия. Для просмотра передайте play. Предзагрузку можно запустить через preload, а состояние запросить через stat."
+            "Для просмотра передайте play, для предзагрузки preload, для проверки состояния stat. При AdaptivePreload=true параметр preload=external ограничивает предзагрузку для внешнего плеера до 8 МиБ."
         }
         ("get", "/gst/{id}/master.m3u8") => {
             "Вместо id укажите info hash. Для независимого сеанса задайте sid. Сегменты и плейлисты запрашивайте по ссылкам из ответа."
@@ -174,7 +174,12 @@ fn parameters(method: &str, path: &str) -> Vec<Value> {
         "/stream" => {
             query("link", true, &text);
             query("index", false, &index);
-            for flag in ["play", "preload", "stat", "m3u", "save"] {
+            query(
+                "preload",
+                false,
+                &json!({"type": "string", "enum": ["", "1", "external"]}),
+            );
+            for flag in ["play", "stat", "m3u", "save"] {
                 query(flag, false, &json!({"type": "string", "enum": ["1"]}));
             }
             for field in ["title", "category", "poster"] {

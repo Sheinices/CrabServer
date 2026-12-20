@@ -79,8 +79,11 @@ async fn parked_preload_keeps_filling_after_the_first_batch_of_tiny_pieces() -> 
 }
 
 async fn warm(server: &Server, hash: &str, index: usize) -> Result<Value> {
+    warm_with(server, hash, index, "preload").await
+}
+
+async fn warm_with(server: &Server, hash: &str, index: usize, mut op: &str) -> Result<Value> {
     let path = server.url(&format!("/stream?link={hash}&index={index}"));
-    let mut op = "preload";
     for _ in 0..150 {
         let response = server
             .client
@@ -99,6 +102,71 @@ async fn warm(server: &Server, hash: &str, index: usize) -> Result<Value> {
         op = "stat";
     }
     anyhow::bail!("preload did not finish")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn external_preload_warms_the_header_and_index_without_changing_normal_playback() -> Result<()>
+{
+    let length = 16 * MIB;
+    let seed = Seeder::with_piece_length(
+        vec![("movie.mkv", data(0, length as usize))],
+        2 * MIB as u32,
+    )
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(
+        dir.path(),
+        &["--memory-mib", "32", "--peer", &seed.addr.to_string()],
+    )
+    .await?;
+    let status = server.upload(seed.torrent.clone()).await?;
+    let hash = status["hash"].as_str().unwrap();
+    let configure = |adaptive: bool, percent: u32| {
+        server.post(
+            "/settings",
+            json!({
+                "action": "set",
+                "sets": {"AdaptivePreload": adaptive, "PreloadCache": percent}
+            }),
+        )
+    };
+
+    configure(true, 50).await?.error_for_status()?;
+    let short = warm_with(&server, hash, 1, "preload=external").await?;
+    assert_eq!(short["preload_size"], 8 * MIB);
+    let cache = server
+        .query(
+            "/cache",
+            json!({"action": "get", "hash": hash, "playback_file": 1}),
+        )
+        .await?;
+    assert_eq!(cache["Ranges"], json!([[0, 6 * MIB], [14 * MIB, length]]));
+    assert_eq!(cache["Capacity"], length);
+
+    // The short warmup must not redefine the configured target for this file.
+    let full = warm(&server, hash, 1).await?;
+    assert_eq!(full["preload_size"], length);
+    configure(false, 50).await?.error_for_status()?;
+    let fixed = warm_with(&server, hash, 1, "preload=external").await?;
+    assert_eq!(fixed["preload_size"], length);
+    configure(true, 10).await?.error_for_status()?;
+    let small = warm_with(&server, hash, 1, "preload=external").await?;
+    assert_eq!(small["preload_size"], 32 * MIB / 10);
+
+    configure(true, 0).await?.error_for_status()?;
+    let disabled = server
+        .client
+        .get(server.url(&format!("/stream?link={hash}&index=1&preload=external")))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    assert_eq!(disabled["stat"], 3);
+    assert_eq!(disabled["preload_size"], 0);
+    server.stop().await?;
+    seed.session.stop().await;
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

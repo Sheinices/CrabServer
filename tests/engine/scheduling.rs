@@ -244,6 +244,46 @@ async fn cancellation_preserves_blocks_needed_by_a_parked_reader() -> Result<()>
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parked_preload_recovers_stalled_blocks_after_the_first_piece() -> Result<()> {
+    let slow = TcpListener::bind("127.0.0.1:0").await?;
+    let fast = TcpListener::bind("127.0.0.1:0").await?;
+    let swarm = Swarm::start(&[&slow, &fast], 8).await?;
+    let file = swarm.meta.file(1).unwrap();
+    let piece = PIECE as u64;
+    let head = swarm.live.park(file, 0, 3 * piece).await?;
+    let tail = swarm.live.park(file, 6 * piece, 2 * piece).await?;
+
+    timeout(Duration::from_secs(4), async {
+        // The slow peer holds only the final piece of the index. It stays
+        // connected, so a disconnect cannot put its requests back in the queue.
+        let mut slow = connect(&slow, 73, 0x01).await?;
+        expect_piece(&mut slow, 6, 7).await?;
+        let mut fast = connect(&fast, 74, 0xff).await?;
+        for _ in 0..4 * PIECE / BLOCK {
+            let (index, offset) = block_message(&mut fast, 6).await?;
+            assert!(matches!(index, 0..=2 | 6));
+            send_block(&mut fast, index, offset).await?;
+        }
+
+        // Neither reader advances while the player waits for preload.
+        // Sixteen accepted blocks cannot buy a speculative duplicate.
+        expect_piece(&mut fast, 6, 7).await?;
+        expect_piece(&mut slow, 8, 7).await?;
+        send_piece(&mut fast, 7).await?;
+        while swarm.live.cache.verified_in(6 * piece, 2 * piece) != 2 * piece {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(swarm.live.cache.verified_in(0, 3 * piece), 3 * piece);
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+
+    drop((head, tail));
+    swarm.stop().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_budgeted_duplicate_wins_and_the_late_copy_cannot_overwrite_it() -> Result<()> {
     let slow = TcpListener::bind("127.0.0.1:0").await?;
     let fast = TcpListener::bind("127.0.0.1:0").await?;

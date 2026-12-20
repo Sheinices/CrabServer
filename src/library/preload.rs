@@ -14,6 +14,10 @@ use crate::{
     metainfo::File,
 };
 
+// External players buffer at their own resume position after probing the
+// container. Warm only the header and index before handing them the URL.
+const EXTERNAL_PRELOAD_LIMIT: u64 = 8 * MIB;
+
 #[derive(Default)]
 pub(super) struct Preload {
     pub busy: bool,
@@ -21,6 +25,7 @@ pub(super) struct Preload {
     pub loaded: u64,
     pub parked: Vec<Reader>,
     index: usize,
+    requested: u64,
     pieces: u64,
     cancel: CancellationToken,
 }
@@ -57,9 +62,21 @@ impl Active {
 
 impl Library {
     pub async fn preload(self: &Arc<Self>, active: &Arc<Active>, file: File) -> Result<()> {
+        self.preload_for_player(active, file, false).await
+    }
+
+    pub(crate) async fn preload_for_player(
+        self: &Arc<Self>,
+        active: &Arc<Active>,
+        file: File,
+        external: bool,
+    ) -> Result<()> {
         let settings = self.settings();
-        let wanted = (settings.capacity(&self.args) * u64::from(settings.preload_cache) / 100)
+        let mut wanted = (settings.capacity(&self.args) * u64::from(settings.preload_cache) / 100)
             .min(file.length);
+        if external && settings.adaptive_preload {
+            wanted = wanted.min(EXTERNAL_PRELOAD_LIMIT);
+        }
         if wanted == 0 {
             active.stop_preload();
             return Ok(());
@@ -77,7 +94,12 @@ impl Library {
         let cancel = active.cancel.child_token();
         {
             let mut state = active.preload.lock();
-            if state.index == file.id && (state.busy || !state.parked.is_empty()) {
+            // Reuse a larger warm window, but let a normal request expand
+            // a short external preload without losing already verified bytes.
+            if state.index == file.id
+                && state.requested >= head + tail
+                && (state.busy || !state.parked.is_empty())
+            {
                 return Ok(());
             }
             state.cancel.cancel();
@@ -89,6 +111,7 @@ impl Library {
             *state = Preload {
                 busy: true,
                 target: head + tail,
+                requested: head + tail,
                 pieces,
                 index: file.id,
                 cancel: cancel.clone(),

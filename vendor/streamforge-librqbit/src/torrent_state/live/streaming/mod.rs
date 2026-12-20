@@ -349,11 +349,11 @@ fn admit(
 }
 
 /// Visit every reader's current piece before any reader's lookahead.
-/// Reuse the window snapshot until a reader crosses a piece boundary.
+/// Return the preceding range in that reader's window with each piece.
 fn priorities<'a>(
     windows: &'a mut [Range<u32>],
     lengths: &'a Lengths,
-) -> impl Iterator<Item = (ValidPieceIndex, bool)> + 'a {
+) -> impl Iterator<Item = (ValidPieceIndex, Range<usize>)> + 'a {
     if windows.len() > 1 {
         use rand::seq::SliceRandom;
         windows.shuffle(&mut rand::rng());
@@ -362,8 +362,8 @@ fn priorities<'a>(
     let depth = windows.iter().map(Range::len).max().unwrap_or_default();
     (0..depth).flat_map(move |offset| {
         windows.iter().filter_map(move |window| {
-            let id = window.clone().nth(offset)?;
-            Some((lengths.validate_piece_index(id)?, offset == 0))
+            let index = lengths.validate_piece_index(window.clone().nth(offset)?)?;
+            Some((index, window.start as usize..index.get_usize()))
         })
     })
 }
@@ -407,11 +407,12 @@ impl StreamRequests {
         let windows = self
             .windows
             .get_or_insert_with(|| state.streams.windows(lengths));
-        for (index, current) in priorities(windows, lengths) {
+        for (index, preceding) in priorities(windows, lengths) {
             if !live.bitfield.get(index.get_usize()).is_some_and(|bit| *bit) {
                 continue;
             }
             if tracker.needs_reservation(index) {
+                let current = preceding.is_empty();
                 if blocked && !current {
                     continue;
                 }
@@ -452,8 +453,12 @@ impl StreamRequests {
                 return Ok(result);
             }
 
-            if current
-                && self.peers.len() > 1
+            // A parked preload never advances its read offset. Once the
+            // prefix is verified, the first gap can stall the entire player
+            // handoff. Rescue that gap without preempting other readers.
+            if self.peers.len() > 1
+                && !piece.pending.is_empty()
+                && tracker.chunks().get_have_pieces().as_slice()[preceding].all()
                 && let Some(result) = batch.rescue(piece, &mut self.peers, &mut self.credit)?
             {
                 return Ok(result);

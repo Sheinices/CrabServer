@@ -190,8 +190,9 @@ pub async fn stream(
         };
         let file = meta.file(index).ok_or_else(ApiError::missing)?;
         check_size(&app, file)?;
+        let external = query.get("preload").is_some_and(|mode| mode == "external");
         app.library
-            .preload(&active, file.clone())
+            .preload_for_player(&active, file.clone(), external)
             .await
             .map_err(ApiError::busy)?;
         if let Some(Extension(source)) = player {

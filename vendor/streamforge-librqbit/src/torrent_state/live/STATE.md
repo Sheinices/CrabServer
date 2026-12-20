@@ -68,9 +68,11 @@ cancelling another request never takes a second peer table lock.
    removal and a change of either piece boundary. A closed byte range keeps
    its exclusive end. The scheduler visits all current pieces before lookahead.
 2. The cursor issues each new block once. A disconnect or choke returns
-   outstanding holes to the retry queue. A second copy of a delayed current
-   block requires credit from accepted bytes. A stalled request can also
-   be reassigned, cancelling its previous assignments.
+   outstanding holes to the retry queue. The first unverified piece of each
+   window is eligible for rescue even when a preload reader stays parked.
+   A second copy requires credit from accepted bytes. A stalled request can
+   also be reassigned, cancelling its previous assignments. Only the actual
+   current read may displace other lookahead to obtain a cache slot.
 3. The writer and cancellation path atomically claim each request ticket.
    If cancellation wins, the writer skips the request. Otherwise a Cancel
    follows it, and the queue remembers the exact block for a late reply.
