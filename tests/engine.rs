@@ -218,13 +218,16 @@ async fn seek_can_read_the_index_while_another_reader_holds_a_full_window() -> R
     let offset = file.length - 32;
     let mut index = live.reader(file, offset, 32).await?;
     let mut bytes = [0; 32];
-    let count = timeout(Duration::from_secs(2), index.read(&mut bytes))
+    // Keep the index window open while checking all three slots. At EOF
+    // the scheduler can immediately recycle its slot for video read-ahead.
+    let count = timeout(Duration::from_secs(2), index.read(&mut bytes[..16]))
         .await
         .expect("the index was blocked by speculative reads")?;
-    assert_eq!(count, bytes.len());
-    assert_eq!(&bytes[..], data(offset as usize, count));
+    assert_eq!(count, 16);
     assert_eq!(live.cache.filled(), settings.cache_size);
     assert_eq!(live.cache.verified_in(0, PIECE * 2), PIECE * 2);
+    assert_eq!(index.read(&mut bytes[count..]).await?, bytes.len() - count);
+    assert_eq!(&bytes[..], data(offset as usize, bytes.len()));
     assert_eq!(video.read(&mut bytes).await?, bytes.len());
     assert_eq!(&bytes[..], data(0, bytes.len()));
 

@@ -204,6 +204,35 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 Если установлены обе, укажите нужную явно. Для работы через меню достаточно
 повторить [первую команду](#linux) и выбрать прежний способ запуска.
 
+#### Обновление из панели
+
+Войдите как администратор. В уведомлении над библиотекой нажмите
+**Обновить сервер** или откройте **О сервере → Проверить обновления**.
+Сверьте версию и подтвердите установку. Можно закрыть вкладку. Сервер
+загрузит и проверит архив, дождётся окончания просмотра и минуты без запросов
+к видео, затем перезапустится. До перезапуска можно нажать **Отменить обновление**.
+Параметры, библиотека и аккаунты сохранятся. После перезапуска может
+понадобиться повторный вход.
+
+Кнопка работает для systemd и Docker Compose из мастера, если на хосте есть
+systemd. Для Docker включите вход по паролю. При доступе через обратный
+прокси укажите в мастере домен панели. Если старая версия только сообщает
+о новом выпуске, один раз [обновите сервер через мастер](#обновить-сервер-или-сменить-пароль)
+с параметром `--update`. Если уже установили программу с поддержкой кнопки
+вручную, для подключения службы обновления запустите мастер с `--configure`.
+Для контейнера без systemd на хосте остаётся команда `--update`.
+
+Мастер сохраняет локальную копию установщика в папке программы. По запросу
+CrabServer хост запускает её через закрытый Unix-сокет. Установщик сверяет
+выпуск и SHA-256 с GitHub. Для Docker он заранее собирает новый образ.
+Если запуск не удался, установщик пытается вернуть прежнюю программу или образ.
+Перед переходом на новый формат данных отдельно сделайте [резервную копию](administration.md#резервная-копия).
+Для диагностики на хосте выполните
+
+```sh
+sudo journalctl -u 'crabserver-update-*@*.service' -n 50 --no-pager
+```
+
 #### Проверить обновления
 
 ```sh
@@ -226,7 +255,7 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 пароль, замените `--update` на `--configure` и выберите **Изменить логин
 или пароль**. Для сохранения логина нажмите Enter в поле логина.
 
-Обновление прерывает просмотр. Мастер предложит записать копию программы и
+Обновление из терминала прерывает просмотр. Мастер предложит записать копию программы и
 данных в `/var/backups/crabserver`. Проверьте свободное место, если используете
 дисковый кэш. При ошибке запуска мастер пытается вернуть предыдущие файлы
 программы и параметры. База и пакеты ОС автоматически не откатываются.
@@ -420,6 +449,15 @@ If you plan to downgrade to a version before 0.3.0, keep a private copy of
 your original `accs.db`. Older versions cannot read Argon2id accounts.
 
 ### Manage the server
+
+To update from the dashboard, sign in as an administrator and select
+**About → Check for updates → Update server**. Confirm the version.
+The host verifies the package and waits for playback to finish before
+restarting. You can close the tab. This works for installations managed
+by the installer, including Docker Compose, when the host runs systemd.
+On older installations, run the **Update** command below once. If you have
+already replaced the binary manually, run the installer with `--configure`
+to enable dashboard updates.
 
 Run these commands **on the server**. Replace `--backend systemd` with
 `--backend docker` for a container created by this installer. To change

@@ -3,6 +3,59 @@ use super::*;
 const PIECE: usize = 64 * 1024;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn playback_cache_uses_the_original_file_order_without_exposing_other_files() -> Result<()> {
+    let len = PIECE * 5 + 1337;
+    let seed = Seeder::from_files(vec![
+        ("S01E10.mkv", data(88, PIECE * 9 + 25)),
+        ("S01E2.mkv", data(0, len)),
+    ])
+    .await?;
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(
+        dir.path(),
+        &["--memory-mib", "1", "--peer", &seed.addr.to_string()],
+    )
+    .await?;
+    let status = server.upload(seed.torrent.clone()).await?;
+    let hash = status["hash"].as_str().unwrap();
+    warm(&server, hash, 1).await?;
+    let report = server
+        .query(
+            "/cache",
+            json!({"action":"get","hash":hash,"playback_file":1}),
+        )
+        .await?;
+    assert_eq!(report["Server"], VERSION);
+    assert_eq!(report["FileId"], 1);
+    assert_eq!(report["FileLength"], len);
+    assert_eq!(report["Ranges"], json!([[0, len]]));
+    assert_eq!(report["Truncated"], false);
+    assert!(report["Ahead"].is_null());
+    assert!(report["Torrent"]["active_peers"].is_number());
+    assert!(report["Torrent"].get("file_stats").is_none());
+    assert!(report.get("Pieces").is_none());
+    assert!(!report.to_string().contains("S01E10"));
+    let other = server
+        .query(
+            "/cache",
+            json!({"action":"get","hash":hash,"playback_file":2}),
+        )
+        .await?;
+    // Directory enumeration order is platform-dependent. Whichever file
+    // comes first, only the part of the shared piece inside file 2 counts.
+    let meta = crabserver::metainfo::Metadata::parse(seed.torrent.clone())?;
+    let shared = if meta.file(2).unwrap().offset == 0 {
+        [PIECE * 9, PIECE * 9 + 25]
+    } else {
+        [0, PIECE - 1337]
+    };
+    assert_eq!(other["Ranges"], json!([shared]));
+    server.stop().await?;
+    seed.session.stop().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn parked_preload_keeps_filling_after_the_first_batch_of_tiny_pieces() -> Result<()> {
     let size = 5 * MIB as usize + 19;
     let files = vec![("short.mkv", data(0, size))];
@@ -131,7 +184,15 @@ async fn idle_timeout_releases_preloaded_torrent_but_preserves_saved_record() ->
     assert_eq!(library.engine.reserved_bytes(), MIB);
     server.app.maintain().await;
     assert!(library.cache_bytes() > 0);
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(370)).await;
+        server
+            .query(
+                "/cache",
+                json!({"action":"get", "hash":hash, "playback_file":1}),
+            )
+            .await?;
+    }
     server.app.maintain().await;
     assert_eq!(library.engine.reserved_bytes(), 0);
     assert_eq!(library.cache_bytes(), 0);

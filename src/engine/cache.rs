@@ -173,6 +173,40 @@ impl Cache {
         (slots.reserved, pieces)
     }
 
+    /// Ordered, half-open byte ranges relative to a single file. Never bridge a
+    /// hole to save space: a missing piece is exactly where a seek would wait.
+    pub(crate) fn file_ranges(&self, offset: u64, length: u64) -> (Vec<[u64; 2]>, bool) {
+        const LIMIT: usize = 256;
+        if length == 0 || offset >= self.total {
+            return (Vec::new(), false);
+        }
+        let end = offset.saturating_add(length).min(self.total);
+        let first = (offset / self.piece_length) as u32;
+        let mut ranges: Vec<[u64; 2]> = Vec::new();
+        let slots = self.slots.lock();
+        for (&id, piece) in slots.pieces.range(first..) {
+            let start = u64::from(id) * self.piece_length;
+            if start >= end {
+                break;
+            }
+            if !piece.state.completed {
+                continue;
+            }
+            let left = start.saturating_sub(offset);
+            let right = (start + piece.state.length).min(end) - offset;
+            if let Some(last) = ranges.last_mut()
+                && last[1] == left
+            {
+                last[1] = right;
+            } else if ranges.len() < LIMIT {
+                ranges.push([left, right]);
+            } else {
+                return (ranges, true);
+            }
+        }
+        (ranges, false)
+    }
+
     pub(crate) fn piece_map(&self) -> PieceMap {
         const MAX_GROUPS: u64 = 512;
         let piece_count = self.total.div_ceil(self.piece_length);
@@ -496,6 +530,39 @@ impl TorrentStorage for Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_ranges_clip_edges_and_preserve_unverified_gaps() -> Result<()> {
+        let cache = Cache::new(22, 4, 22, None, None)?;
+        for id in 0..6 {
+            assert!(cache.admit(id)?);
+            if id != 3 {
+                cache.complete(id)?;
+            }
+        }
+        assert_eq!(cache.file_ranges(5, 13), (vec![[0, 7], [11, 13]], false));
+        assert_eq!(cache.file_ranges(19, 3), (vec![[0, 3]], false));
+        assert_eq!(cache.file_ranges(11, 0), (vec![], false));
+        cache.complete(3)?;
+        assert_eq!(cache.file_ranges(5, 13), (vec![[0, 13]], false));
+        cache.release(2, true);
+        assert_eq!(cache.file_ranges(5, 13), (vec![[0, 3], [7, 13]], false));
+        Ok(())
+    }
+
+    #[test]
+    fn fragmented_cache_is_bounded_without_filling_gaps() -> Result<()> {
+        let cache = Cache::new(2048, 4, 4096, None, None)?;
+        for id in (0..1024).step_by(2) {
+            assert!(cache.admit(id)?);
+            cache.complete(id)?;
+        }
+        let (ranges, truncated) = cache.file_ranges(0, 4096);
+        assert!(truncated);
+        assert_eq!(ranges.len(), 256);
+        assert_eq!(ranges.last(), Some(&[2040, 2044]));
+        Ok(())
+    }
 
     #[test]
     fn map_groups_large_torrents_and_counts_only_verified_bytes() -> Result<()> {

@@ -6,9 +6,52 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
+use serde_json::json;
 
 use super::{ApiError, App, Result};
 use crate::engine::{Live, PieceMap};
+
+/// A TV only needs one file's verified ranges, never a copy of every path,
+/// tracker, poster and piece in the torrent. Polling must not keep it alive.
+pub(super) fn playback(app: &App, hash: &str, index: usize) -> Result<Response> {
+    let active = app.library.active(hash).ok_or_else(ApiError::missing)?;
+    let Some(live) = active.live() else {
+        return Ok(Json(json!({})).into_response());
+    };
+    let status = app.library.status(hash).ok_or_else(ApiError::missing)?;
+    let file = status
+        .file_stats
+        .as_ref()
+        .and_then(|files| files.iter().find(|file| file.id == index))
+        .ok_or_else(ApiError::missing)?;
+    let (ranges, truncated) = live.cache.file_ranges(file.offset, file.length);
+    let mut readers = live.readers().into_iter().filter(|reader| {
+        !reader.background && (file.offset..file.offset + file.length).contains(&reader.position)
+    });
+    // Two devices or a thumbnail probe can be reading different positions.
+    // Do not attribute one reader's contiguous reserve to another.
+    let ahead = match (readers.next(), readers.next()) {
+        (Some(reader), None) => Some(live.cache.buffered_ahead(
+            reader.position,
+            reader.window_end.min(file.offset + file.length),
+        )),
+        _ => None,
+    };
+    Ok(Json(json!({
+        "Server": crate::VERSION,
+        "Hash": hash,
+        "FileId": file.id,
+        "FileLength": file.length,
+        "Capacity": live.cache.capacity,
+        "Filled": live.cache.filled(),
+        "Verified": status.transfer.loaded_size,
+        "Ahead": ahead,
+        "Ranges": ranges,
+        "Truncated": truncated,
+        "Torrent": status.transfer,
+    }))
+    .into_response())
+}
 
 #[derive(Serialize)]
 struct Position {

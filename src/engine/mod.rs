@@ -130,7 +130,9 @@ impl Engine {
                     max_request_window: Some(256),
                     connect_timeout: Some(Duration::from_secs(8)),
                     read_write_timeout: Some(Duration::from_secs(30)),
-                    ..Default::default()
+                    // A player can stop reading for tens of seconds once its
+                    // buffer fills. Some seeds close a silent socket after 10s.
+                    keep_alive_interval: Some(Duration::from_secs(5)),
                 }),
             }),
             ratelimits: LimitsConfig {

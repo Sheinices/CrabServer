@@ -33,6 +33,7 @@ class MaintenanceTests(unittest.TestCase):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
         self.stack.enter_context(contextlib.redirect_stdout(self.output))
+        self.stack.enter_context(patch.object(install, "SERVICE", self.root / "crabserver.service"))
         self.addCleanup(setattr, install, "LANGUAGE", install.LANGUAGE)
         install.LANGUAGE = "en"
 

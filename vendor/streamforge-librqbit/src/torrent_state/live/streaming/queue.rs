@@ -56,6 +56,10 @@ impl PeerQueue {
         self.window.limit(limit).saturating_sub(self.pending)
     }
 
+    pub(super) fn idle_after_reply(&self) -> bool {
+        self.last_reply.is_some() && self.pending == 0
+    }
+
     pub(super) fn estimate(&self) -> Option<Duration> {
         self.window.estimate(self.pending)
     }

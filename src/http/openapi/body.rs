@@ -120,6 +120,7 @@ pub(super) fn request(path: &str) -> Option<Value> {
             json!({
                 "action": actions(&["stats", "get"]),
                 "hash": hash(),
+                "playback_file": {"type": "integer", "minimum": 1, "description": "Для get вернуть только статистику воспроизведения и проверенные диапазоны байтов выбранного файла."},
                 "peers": {"type": "boolean", "description": "Список пиров доступен администратору в режиме stats."}
             }),
         ),

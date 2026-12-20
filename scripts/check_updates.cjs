@@ -59,7 +59,9 @@ async function inspect(engine, address, language) {
             .map(el => el.id || el.nodeName)
         })
         assert.deepEqual(clipped, [], engine.name() + ' ' + language + ' width ' + width)
-        if (width === 375 && page.url().endsWith('#about')) await screenshot('update-narrow')
+        if (width === 375 && page.url().endsWith('#about')) {
+          await screenshot(status.installable ? 'update-narrow' : 'update-setup-narrow')
+        }
       }
     }
     await page.goto(address)
@@ -96,10 +98,25 @@ async function inspect(engine, address, language) {
     await page.locator('#update-install').waitFor()
     assert.equal(commands.at(-1).action, 'cancel')
     status.installable = false
+    status.blocked = 'setup'
     await page.click('#update-check')
     await page.locator('#update-install').waitFor({ state: 'hidden' })
     assert.deepEqual(commands.at(-1), { action: 'check', manual: true })
     assert(await page.isVisible('#update-release'))
+    assert.match(await page.textContent('#update-note'), /--configure/)
+    assert.match(await page.getAttribute('#update-help', 'href'), /#install--/)
+    await layout()
+    status.blocked = 'local'
+    await page.click('#update-check')
+    await page.locator('#update-note').filter({ hasText: /локальному|local dashboard/ }).waitFor()
+    status.blocked = null
+    status.installable = true
+    status.error = 'install'
+    await page.click('#update-check')
+    await page.locator('#update-panel[data-error]').waitFor()
+    assert.match(await page.textContent('#update-title'), /журнал|update log/)
+    assert(await page.isVisible('#update-install'))
+    status.error = null
     status.available = false
     status.checked_at = Math.floor(Date.now() / 1000)
     await page.click('#update-check')
@@ -124,6 +141,7 @@ async function main() {
   await withServer([], async ({ address }) => {
     const response = await fetch(address + '/updates')
     assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
     assert.equal((await response.json()).installable, false)
     for (const origin of [null, 'https://prisma.ws', 'https://lampa.mx']) {
       const headers = { 'content-type': 'application/json' }

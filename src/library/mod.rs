@@ -736,6 +736,8 @@ impl Library {
             || old.torrents_save_path != next.torrents_save_path
             || old.reader_read_a_head != next.reader_read_a_head
             || old.responsive_mode != next.responsive_mode;
+        let reset_preload = old.preload_cache != next.preload_cache
+            || old.adaptive_preload != next.adaptive_preload;
         self.settings.send_replace(Arc::new(next));
         if reset_cache {
             let lives: Vec<_> = self
@@ -756,7 +758,7 @@ impl Library {
             for live in lives {
                 live.close().await;
             }
-        } else if old.preload_cache != self.settings().preload_cache {
+        } else if reset_preload {
             for entry in self.entries.read().values() {
                 if let Some(active) = &entry.active {
                     active.stop_preload();

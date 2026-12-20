@@ -31,6 +31,7 @@ const serverUpdates = (() => {
       check: tr('Не удалось проверить обновления на GitHub.'),
       download: tr('Не удалось загрузить архив или сохранить его на диск.'),
       verify: tr('Архив или новая сборка не прошли проверку.'),
+      install: tr('Не удалось перезапустить службу. Проверьте журнал обновления на сервере.'),
       restored: tr('Новая версия не запустилась. Восстановлена предыдущая версия.'),
     }
     if (info.error) return [errors[info.error] || tr('Не удалось обновить сервер.'), version]
@@ -50,10 +51,14 @@ const serverUpdates = (() => {
         return [tr('Перезапускаем сервер…'), tr('Панель подключится автоматически.')]
     }
     if (info.available) {
-      const note = info.installable
-        ? version + ' · ' + size
-        : tr('Обновите сервер тем же способом, которым его установили.')
-      return [title, note]
+      if (info.installable) return [title, version + ' · ' + size]
+      if (info.blocked === 'setup') {
+        return [title, tr('Для обновления из панели нужен systemd на хосте. Запустите мастер Linux с --configure.')]
+      }
+      if (info.blocked === 'local') {
+        return [title, tr('Откройте панель по локальному адресу на компьютере с CrabServer.')]
+      }
+      return [title, tr('Обновите сервер тем же способом, которым его установили.')]
     }
     if (!info.checked_at) return [tr('Обновление сервера'), version]
     const checked = new Date(info.checked_at * 1000).toLocaleString(panelLocale, {
@@ -87,6 +92,9 @@ const serverUpdates = (() => {
     $('update-progress').value = info.size ? (100 * info.received) / info.size : 0
     $('update-release').hidden = !idle || (!info.available && !info.error)
     $('update-help').hidden = !idle || (!info.error && (!info.available || info.installable))
+    $('update-help').href = info.blocked === 'setup' || info.error === 'install'
+      ? '/docs/#install--обновление-из-панели'
+      : '/docs/#administration--обновление'
     $('update-release').href = releases + (info.tag ? 'tag/' + encodeURIComponent(info.tag) : 'latest')
 
     if (info.available) {

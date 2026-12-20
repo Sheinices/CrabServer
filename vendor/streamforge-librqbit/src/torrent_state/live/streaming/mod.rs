@@ -513,6 +513,12 @@ impl StreamRequests {
         self.retry_alone.insert(index);
     }
 
+    pub(super) fn idle_after_reply(&self, addr: PeerHandle) -> bool {
+        self.peers
+            .get(&addr)
+            .is_some_and(PeerQueue::idle_after_reply)
+    }
+
     pub(super) fn release_peer(&mut self, addr: PeerHandle, disconnected: bool) {
         if disconnected {
             self.peers.remove(&addr);

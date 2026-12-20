@@ -75,7 +75,7 @@ zeroize = "1"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 fuser = { version = "0.20", default-features = false }
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tar = { version = "0.4.46", default-features = false, optional = true }

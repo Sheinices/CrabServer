@@ -2,6 +2,8 @@
 mod archive;
 mod install;
 mod release;
+#[cfg(unix)]
+mod service;
 
 pub use install::{Prepared, confirm_restart};
 
@@ -30,7 +32,6 @@ use super::{
     security::{self, Access},
 };
 use crate::config::Args;
-use install::Target;
 use release::Release;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 3600);
@@ -84,9 +85,59 @@ impl Status {
     }
 }
 
+#[derive(Clone)]
+enum Target {
+    Standalone(install::Target),
+    #[cfg(unix)]
+    Service(service::Service),
+}
+
+impl Target {
+    fn current(args: &Args, desktop: bool) -> Option<Self> {
+        if args.rdb || args.port == 0 {
+            return None;
+        }
+        if !desktop {
+            #[cfg(unix)]
+            if let Some(service) = service::Service::current() {
+                return Some(Self::Service(service));
+            }
+            // A supervisor owns the process lifetime even if the program
+            // directory happens to be writable by the service account.
+            if !cfg!(target_os = "linux")
+                || std::env::var_os("INVOCATION_ID").is_some()
+                || std::process::id() == 1
+            {
+                return None;
+            }
+        } else if args.trusted_proxy.is_some() || args.public_url.is_some() {
+            return None;
+        }
+        let target = install::Target::current(args.gst, args.gst_worker.is_some())?;
+        Some(Self::Standalone(target))
+    }
+
+    fn available(&self) -> bool {
+        match self {
+            Self::Standalone(_) => true,
+            #[cfg(unix)]
+            Self::Service(service) => service.available(),
+        }
+    }
+
+    fn recovered(&self) -> bool {
+        match self {
+            Self::Standalone(_) => install::recovered(),
+            #[cfg(unix)]
+            Self::Service(service) => service.recovered(),
+        }
+    }
+}
+
 pub(crate) struct Updater {
     current: Version,
     target: Option<Target>,
+    worker: bool,
     status: Mutex<Status>,
 }
 
@@ -107,24 +158,20 @@ impl Updater {
             return None;
         }
         release::package()?;
-        let target = if desktop
-            && !args.rdb
-            && args.port != 0
-            && args.trusted_proxy.is_none()
-            && args.public_url.is_none()
-        {
-            Target::current(args.gst, args.gst_worker.is_some())
-        } else {
-            None
+        let target = Target::current(args, desktop);
+        let worker = match &target {
+            Some(Target::Standalone(target)) => target.worker,
+            _ => args.gst && args.gst_worker.is_none(),
         };
         let mut status = Status::default();
-        if install::recovered() {
+        if target.as_ref().is_some_and(Target::recovered) {
             status.error = Some("restored");
             status.checked = Some(Instant::now());
         }
         Some(Arc::new(Self {
             current: Version::parse(env!("CARGO_PKG_VERSION")).ok()?,
             target,
+            worker,
             status: Mutex::new(status),
         }))
     }
@@ -147,7 +194,13 @@ impl Updater {
         self.status.lock().prepared.take()
     }
 
-    fn view(&self, local: bool) -> Json<Value> {
+    fn view(&self, allowed: bool) -> Json<Value> {
+        let blocked = match &self.target {
+            None => Some("manual"),
+            Some(target) if !target.available() => Some("setup"),
+            Some(_) if !allowed => Some("local"),
+            Some(_) => None,
+        };
         let status = self.status.lock();
         let release = status.release.as_ref();
         Json(json!({
@@ -155,7 +208,8 @@ impl Updater {
             "latest": release.map(|r| r.version.to_string()),
             "tag": release.map(|r| &r.tag),
             "available": release.is_some_and(|r| r.version > self.current),
-            "installable": local && self.target.is_some(),
+            "installable": blocked.is_none(),
+            "blocked": blocked,
             "archive": release.map(|r| &r.name),
             "size": release.map(|r| r.size),
             "phase": status.phase,
@@ -173,7 +227,7 @@ impl Updater {
         state.phase = Phase::Checking;
         state.error = None;
         let updates = self.clone();
-        let worker = self.target.as_ref().is_some_and(|target| target.worker);
+        let worker = self.worker;
         tokio::spawn(async move {
             let result = AssertUnwindSafe(release::latest(worker))
                 .catch_unwind()
@@ -195,7 +249,11 @@ impl Updater {
     }
 
     fn install(self: &Arc<Self>, app: App, version: &str) -> Result<()> {
-        let target = self.target.clone().ok_or_else(forbidden)?;
+        let target = self
+            .target
+            .clone()
+            .filter(Target::available)
+            .ok_or_else(forbidden)?;
         let mut state = self.status.lock();
         let release = state
             .release
@@ -219,12 +277,15 @@ impl Updater {
                 _ = app.shutdown.cancelled() => {}
                 result = AssertUnwindSafe(task).catch_unwind() => {
                     if !matches!(result, Ok(Ok(()))) {
+                        if let Ok(Err(error)) = result {
+                            tracing::warn!(%error, "server update failed");
+                        }
                         let mut status = updates.status.lock();
                         if !cancel.is_cancelled() {
-                            status.error = Some(if status.phase == Phase::Downloading {
-                                "download"
-                            } else {
-                                "verify"
+                            status.error = Some(match status.phase {
+                                Phase::Downloading => "download",
+                                Phase::Waiting | Phase::Restarting => "install",
+                                _ => "verify",
                             });
                             status.phase = Phase::Idle;
                         }
@@ -242,29 +303,61 @@ impl Updater {
         release: Release,
         cancel: &CancellationToken,
     ) -> anyhow::Result<()> {
-        let mut prepared = target
-            .prepare(release.clone(), |received| {
-                let mut status = self.status.lock();
-                if !cancel.is_cancelled() {
-                    status.bytes = received;
-                    if received == release.size {
-                        status.phase = Phase::Verifying;
+        let size = release.size;
+        let progress = |received| {
+            let mut status = self.status.lock();
+            if !cancel.is_cancelled() {
+                status.bytes = received;
+                if received == size {
+                    status.phase = Phase::Verifying;
+                }
+            }
+        };
+        match target {
+            Target::Standalone(target) => {
+                let prepared = target.prepare(release, progress).await?;
+                if self.begin_restart(app, cancel, Some(prepared)).await? {
+                    app.shutdown.cancel();
+                }
+            }
+            #[cfg(unix)]
+            Target::Service(service) => {
+                use tokio::io::AsyncReadExt;
+
+                let mut socket = service.prepare(&release, progress).await?;
+                tokio::select! {
+                    _ = socket.read_u8() => anyhow::bail!("update helper disconnected"),
+                    ready = self.begin_restart(app, cancel, None) => {
+                        if ready? {
+                            service::commit(socket).await?;
+                        }
                     }
                 }
-            })
-            .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn begin_restart(
+        &self,
+        app: &App,
+        cancel: &CancellationToken,
+        mut prepared: Option<Prepared>,
+    ) -> anyhow::Result<bool> {
+        // Only a standalone launch replaces its own files. For a service the
+        // verified package stays in a private host directory until commit.
         let mut verified = false;
         loop {
             let in_use = app.library.playback_active();
             let idle = {
                 let mut status = self.status.lock();
                 if cancel.is_cancelled() || app.shutdown.is_cancelled() {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let idle = !in_use && !status.busy();
-                if idle && verified {
+                if idle && (prepared.is_none() || verified) {
                     status.phase = Phase::Restarting;
-                    status.prepared = Some(prepared);
+                    status.prepared = prepared;
                     break;
                 }
                 status.phase = if idle {
@@ -274,13 +367,13 @@ impl Updater {
                 };
                 idle
             };
-            if idle {
+            if idle && let Some(files) = prepared.take() {
                 // A user can change files during a long viewing session.
                 // Verify again before stopping the working server, then
                 // check the playback lock once more after disk I/O.
                 prepared = tokio::task::spawn_blocking(move || {
-                    prepared.validate()?;
-                    Ok::<_, anyhow::Error>(prepared)
+                    files.validate()?;
+                    Ok::<_, anyhow::Error>(Some(files))
                 })
                 .await??;
                 verified = true;
@@ -291,8 +384,7 @@ impl Updater {
         }
         // Keep status visible for one poll before the old listeners drain.
         tokio::time::sleep(Duration::from_secs(2)).await;
-        app.shutdown.cancel();
-        Ok(())
+        Ok(!app.shutdown.is_cancelled())
     }
 
     fn cancel(&self) -> Result<()> {
@@ -317,25 +409,45 @@ fn conflict(message: &str) -> ApiError {
 fn forbidden() -> ApiError {
     ApiError(
         StatusCode::FORBIDDEN,
-        "requires a local desktop administrator".into(),
+        "server update unavailable from this panel".into(),
     )
 }
 
-fn direct(app: &App, peer: SocketAddr, headers: &HeaderMap) -> bool {
+fn allowed(app: &App, access: Access, peer: SocketAddr, headers: &HeaderMap) -> bool {
+    let args = &app.library.args;
+    let headless = args.standalone == Some(false);
+    if headless && args.httpauth && access.role == Some(security::Role::Admin) {
+        return true;
+    }
+    if args.public_url.is_some() || args.trusted_proxy.is_some() {
+        return false;
+    }
     let Some(host) = security::authority(headers) else {
         return false;
     };
     let port = if app.secure {
-        app.library.args.sslport
+        args.sslport
     } else {
         app.http_port()
     };
     peer.ip().to_canonical().is_loopback()
         && matches!(host.host(), "127.0.0.1" | "[::1]" | "localhost")
-        && host.port_u16().unwrap_or(if app.secure { 443 } else { 80 }) == port
+        // An SSH tunnel to a headless server may translate the local port.
+        && (headless || host.port_u16().unwrap_or(if app.secure { 443 } else { 80 }) == port)
         && !headers.contains_key("forwarded")
         && !headers.contains_key("x-forwarded-for")
         && !headers.contains_key("x-forwarded-host")
+        && !headers.contains_key("x-forwarded-proto")
+        && !headers.contains_key("x-real-ip")
+}
+
+fn same_panel(app: &App, headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ORIGIN)
+        .is_some_and(|origin| security::is_panel_origin(app, headers, origin.as_bytes()))
+        && headers
+            .get("sec-fetch-site")
+            .is_none_or(|v| v == "same-origin")
 }
 
 fn manager(app: &App, access: Access) -> Result<&Arc<Updater>> {
@@ -351,7 +463,8 @@ pub(super) async fn status(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
-    Ok(manager(&app, access)?.view(direct(&app, peer, &headers)))
+    let updates = manager(&app, access)?;
+    Ok(updates.view(allowed(&app, access, peer, &headers)))
 }
 
 #[derive(Deserialize)]
@@ -376,22 +489,14 @@ pub(super) async fn command(
     body: Bytes,
 ) -> Result<Json<Value>> {
     let updates = manager(&app, access)?;
-    let local = direct(&app, peer, &headers);
+    let allowed = allowed(&app, access, peer, &headers);
     let action: Action = decode(&body)?;
     operation.record(match &action {
         Action::Check { .. } => "check",
         Action::Install { .. } => "install",
         Action::Cancel => "cancel",
     });
-    if !matches!(action, Action::Check { .. })
-        && (!local
-            || headers
-                .get(header::ORIGIN)
-                .is_none_or(|v| v.as_bytes() != app.origin(&headers).as_bytes())
-            || headers
-                .get("sec-fetch-site")
-                .is_some_and(|v| v != "same-origin"))
-    {
+    if !matches!(action, Action::Check { .. }) && (!allowed || !same_panel(&app, &headers)) {
         return Err(forbidden());
     }
     match action {
@@ -399,12 +504,13 @@ pub(super) async fn command(
         Action::Install { version } => updates.install(app.clone(), &version)?,
         Action::Cancel => updates.cancel()?,
     }
-    Ok(updates.view(local))
+    Ok(updates.view(allowed))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::Library;
     use clap::Parser;
 
     #[test]
@@ -417,6 +523,79 @@ mod tests {
         args.offline = false;
         args.disable_updates = true;
         assert!(Updater::new(&args).is_none());
+    }
+
+    #[tokio::test]
+    async fn only_authenticated_admins_can_update_through_a_server_proxy() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(dir.path().join("accs.db"), r#"{"admin":"test-account"}"#)?;
+        let mut args = Args::local(8090, dir.path())?;
+        args.offline = true;
+        args.httpauth = true;
+        args.standalone = Some(false);
+        args.public_url = Some("https://media.example.org".parse()?);
+        args.trusted_proxy = Some("127.0.0.1".parse()?);
+        let app = App::new(Library::open(args)?)?;
+        let peer = "127.0.0.1:12345".parse()?;
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "127.0.0.1:8090".parse()?);
+        headers.insert("x-real-ip", "192.0.2.1".parse()?);
+        let mut access = Access {
+            admin: true,
+            guest: false,
+            role: Some(security::Role::Admin),
+            player_only: false,
+        };
+        assert!(allowed(&app, access, peer, &headers));
+        assert!(!same_panel(&app, &headers));
+        headers.insert(header::ORIGIN, "https://player.example.org".parse()?);
+        assert!(!same_panel(&app, &headers));
+        headers.insert(header::ORIGIN, "https://media.example.org".parse()?);
+        assert!(same_panel(&app, &headers));
+        headers.insert("sec-fetch-site", "same-site".parse()?);
+        assert!(!same_panel(&app, &headers));
+        for role in [
+            Some(security::Role::User),
+            Some(security::Role::Viewer),
+            None,
+        ] {
+            access.role = role;
+            assert!(!allowed(&app, access, peer, &headers));
+        }
+        app.library.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_updates_stay_on_loopback() -> anyhow::Result<()> {
+        let access = Access {
+            admin: true,
+            guest: false,
+            role: None,
+            player_only: false,
+        };
+        for desktop in [true, false] {
+            let dir = tempfile::tempdir()?;
+            let mut args = Args::local(8090, dir.path())?;
+            args.offline = true;
+            args.standalone = Some(desktop);
+            let app = App::new(Library::open(args)?)?;
+            let local = "127.0.0.1:23456".parse()?;
+            let remote = "192.168.1.23:23456".parse()?;
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, "127.0.0.1:8090".parse()?);
+            assert!(allowed(&app, access, local, &headers));
+            assert!(!allowed(&app, access, remote, &headers));
+            headers.insert(header::HOST, "127.0.0.1:18090".parse()?);
+            assert_eq!(allowed(&app, access, local, &headers), !desktop);
+            headers.insert("x-forwarded-for", "192.168.1.23".parse()?);
+            assert!(!allowed(&app, access, local, &headers));
+            headers.remove("x-forwarded-for");
+            headers.insert(header::HOST, "192.168.1.23:8090".parse()?);
+            assert!(!allowed(&app, access, local, &headers));
+            app.library.shutdown().await;
+        }
+        Ok(())
     }
 
     #[test]

@@ -309,6 +309,7 @@ fn mask_admin_fields(value: &mut Value) {
                 "CacheSize"
                     | "ReaderReadAHead"
                     | "PreloadCache"
+                    | "AdaptivePreload"
                     | "UseDisk"
                     | "TorrentDisconnectTimeout"
                     | "EnableIPv6"
@@ -332,6 +333,7 @@ fn mask_admin_fields(value: &mut Value) {
 struct CacheQuery {
     action: String,
     hash: String,
+    playback_file: Option<usize>,
     #[serde(default)]
     peers: bool,
 }
@@ -346,7 +348,10 @@ pub async fn cache(
     action.record(&req.action);
     let hash = hash_id(&req.hash).map_err(ApiError::bad)?;
     match req.action.as_str() {
-        "get" => cache_status(&app, hash).await,
+        "get" => match req.playback_file {
+            Some(index) => super::stats::playback(&app, &hash, index),
+            None => cache_status(&app, hash).await,
+        },
         "stats" => {
             if req.peers {
                 access.require_admin()?;

@@ -2,6 +2,7 @@
 """Install and manage CrabServer on Linux using systemd or Docker Compose."""
 
 import argparse
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 import fcntl
 import getpass
@@ -19,6 +20,7 @@ import shutil
 import socket
 import ssl
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -725,7 +727,7 @@ def select_release(media, version, local):
     return max(candidates, key=lambda pair: version_number(pair[0]))
 
 
-def download(directory, tag, name, local, media):
+def download(directory, tag, name, local, media, *, expected=None, progress=None):
     url = f"{RELEASES}/download/{tag}/{name}"
     say("Проверяю {name} из {source}…", "Checking {name} from {source}…", name=name, source=local or tag)
     if local:
@@ -738,9 +740,16 @@ def download(directory, tag, name, local, media):
         )
     else:
         raw = fetch(url + ".sha256", 1024)
+    if expected:
+        require(
+            hashlib.sha256(raw).hexdigest() == expected["checksum"],
+            "Файл контрольной суммы отличается от опубликованного.",
+            "Checksum file differs from the published release.",
+        )
     checksum = raw.decode("ascii").split()
     require(
-        len(checksum) == 2 and checksum[1] == name and re.fullmatch("[a-f0-9]{64}", checksum[0]),
+        len(checksum) == 2 and checksum[1] == name and re.fullmatch("[a-f0-9]{64}", checksum[0])
+        and (not expected or checksum[0] == expected["digest"]),
         "Неверный формат файла контрольной суммы.",
         "Invalid checksum file format.",
     )
@@ -750,14 +759,16 @@ def download(directory, tag, name, local, media):
     with source, archive.open("xb") as target:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             require(
-                target.tell() + len(chunk) <= 128 * 1024**2,
+                target.tell() + len(chunk) <= (expected["size"] if expected else 128 * 1024**2),
                 "Архив слишком большой.",
                 "Archive too large.",
             )
             digest.update(chunk)
             target.write(chunk)
+            if progress:
+                progress(target.tell())
     require(
-        digest.hexdigest() == checksum[0],
+        digest.hexdigest() == checksum[0] and (not expected or archive.stat().st_size == expected["size"]),
         "SHA-256 не совпадает. Установка прервана.",
         "SHA-256 mismatch. Installation stopped.",
     )
@@ -1292,6 +1303,48 @@ def certbot_program(root, *, install):
     return private
 
 
+def configure_task(task, trigger, enabled):
+    if not enabled and not (trigger.exists() or task.unit.exists()):
+        return
+    for path in (task.unit, trigger):
+        require(
+            not path.is_symlink() and (
+                not path.exists()
+                or (path.is_file() and path.read_text(encoding="utf-8").startswith(task.marker + "\n"))
+            ),
+            "Найдена сторонняя служба {path}.",
+            "Found a custom unit at {path}.",
+            path=path,
+        )
+    was_enabled = trigger.exists() and command(
+        "systemctl", "is-enabled", trigger.name, capture=True, check=False,
+    ).returncode == 0
+    with tempfile.TemporaryDirectory() as tmp:
+        previous = remember([task.runner, task.unit, trigger], Path(tmp))
+        try:
+            if enabled:
+                task.write_units()
+                command("systemctl", "daemon-reload")
+                command("systemctl", "enable", "--now", trigger.name)
+                if was_enabled and trigger.suffix == ".socket":
+                    # Apply a changed service account to the socket inode too.
+                    command("systemctl", "restart", trigger.name)
+                command("systemctl", "is-active", "--quiet", trigger.name)
+            else:
+                command("systemctl", "disable", "--now", trigger.name)
+                for path in previous:
+                    path.unlink(missing_ok=True)
+                command("systemctl", "daemon-reload")
+        except (Exception, KeyboardInterrupt):
+            if trigger.exists():
+                command("systemctl", "disable", "--now", trigger.name, check=False)
+            restore_files(previous)
+            command("systemctl", "daemon-reload")
+            if was_enabled:
+                command("systemctl", "enable", "--now", trigger.name)
+            raise
+
+
 class Renewal:
     """Keep the ACME account, executables and renewal units outside service-writable data."""
 
@@ -1362,43 +1415,9 @@ class Renewal:
         return chain.read_text(encoding="ascii") + key.read_text(encoding="ascii")
 
     def configure(self, enabled):
-        if not enabled and not (self.timer.exists() or self.unit.exists()):
-            return
-        self.check_root()
-        for path in (self.unit, self.timer):
-            require(
-                not path.is_symlink() and (
-                    not path.exists()
-                    or (path.is_file() and path.read_text(encoding="utf-8").startswith(self.marker + "\n"))
-                ),
-                "Найдена сторонняя служба {path}.",
-                "Found a custom unit at {path}.",
-                path=path,
-            )
-        was_enabled = self.timer.exists() and command(
-            "systemctl", "is-enabled", self.timer.name, capture=True, check=False,
-        ).returncode == 0
-        with tempfile.TemporaryDirectory() as tmp:
-            previous = remember([self.runner, self.unit, self.timer], Path(tmp))
-            try:
-                if enabled:
-                    self.write_units()
-                    command("systemctl", "daemon-reload")
-                    command("systemctl", "enable", "--now", self.timer.name)
-                    command("systemctl", "is-active", "--quiet", self.timer.name)
-                else:
-                    command("systemctl", "disable", "--now", self.timer.name)
-                    for path in previous:
-                        path.unlink(missing_ok=True)
-                    command("systemctl", "daemon-reload")
-            except (Exception, KeyboardInterrupt):
-                if self.timer.exists():
-                    command("systemctl", "disable", "--now", self.timer.name, check=False)
-                restore_files(previous)
-                command("systemctl", "daemon-reload")
-                if was_enabled:
-                    command("systemctl", "enable", "--now", self.timer.name)
-                raise
+        if enabled or self.timer.exists() or self.unit.exists():
+            self.check_root()
+            configure_task(self, self.timer, enabled)
 
     def write_units(self):
         # Save a local copy. Unattended renewal must never download or run a
@@ -1757,7 +1776,7 @@ ENTRYPOINT ["/usr/local/bin/CrabServer"]
 """
 
 
-def compose_yaml(settings, image):
+def compose_yaml(settings, image, *, updates=False):
     ports = [LOCAL]
     if settings.address != LOCAL:
         ports.append(url_host(str(ipaddress.ip_address(settings.address))))
@@ -1771,6 +1790,11 @@ def compose_yaml(settings, image):
     if settings.player_origins:
         value = ",".join(settings.player_origins).replace("$", "$$")
         origins = f'\n      CRAB_PLAYER_ORIGIN: {json.dumps(value)}'
+    channel = ""
+    if updates:
+        # Mount the directory so the container sees a recreated socket after boot.
+        directory = "/run/crabserver-update-docker"
+        channel = f"\n      - {directory}:{directory}:ro"
     return f"""# CrabServer installer
 services:
   crabserver:
@@ -1785,7 +1809,7 @@ services:
       CRAB_GST: "{str(settings.media == 'gst').lower()}"
       CRAB_HLS: "{str(settings.media == 'ffmpeg').lower()}"
     volumes:
-      - /var/lib/crabserver-docker:/data
+      - /var/lib/crabserver-docker:/data{channel}
     stop_grace_period: 15s
 """
 
@@ -1817,7 +1841,10 @@ class Compose:
             image = re.search(r"^    image: (crabserver-local:[0-9a-f]{16})$", text, re.MULTILINE)
             settings = Settings.load(read_env(self.env.read_text(encoding="utf-8")), self.enabled())
             require(
-                image and text == compose_yaml(settings, image[1]),
+                image and text in (
+                    compose_yaml(settings, image[1]),
+                    compose_yaml(settings, image[1], updates=True),
+                ),
                 "Проект Compose создан или изменён вручную. Проверьте конфигурацию.",
                 "The Compose project was created or modified manually. Check the configuration.",
             )
@@ -1858,7 +1885,7 @@ class Compose:
             )
 
     def configure(self, binaries, settings):
-        atomic_write(self.unit, compose_yaml(settings, self.image))
+        atomic_write(self.unit, compose_yaml(settings, self.image, updates=panel_updates_supported()))
         self.compose("config", "--quiet")
 
     def start(self):
@@ -1880,6 +1907,77 @@ class Compose:
     def restore(self, enabled):
         # The previous image and restart policy are recorded in compose.yaml.
         pass
+
+
+def panel_updates_supported():
+    return Path("/run/systemd/system").is_dir()
+
+
+class PanelUpdates:
+    """Only the host installer can change the root-owned program or Docker image."""
+
+    marker = "# CrabServer installer: panel updates"
+
+    def __init__(self, service):
+        docker = isinstance(service, Compose)
+        self.backend = "docker" if docker else "systemd"
+        self.name = f"crabserver-update-{self.backend}"
+        self.runner = service.directory / "panel-update.py"
+        self.unit = SERVICE.parent / f"{self.name}@.service"
+        self.socket = SERVICE.parent / f"{self.name}.socket"
+        self.directory = Path("/run") / self.name
+        if docker:
+            # The container UID need not have an account in the host's passwd database.
+            uid, gid = service.owner
+            self.owner = f"ExecStartPost=/usr/bin/chown {uid}:{gid} {self.directory}/control.sock"
+        else:
+            self.owner = f"SocketUser={service.username}"
+
+    def configure(self, enabled):
+        if enabled and not panel_updates_supported():
+            return
+        if enabled and not self.unit.exists():
+            require(
+                not self.runner.exists() and not self.runner.is_symlink(),
+                "Файл {path} уже существует. Проверьте его перед установкой.",
+                "The file {path} already exists. Review it before installation.",
+                path=self.runner,
+            )
+        configure_task(self, self.socket, enabled)
+
+    def write_units(self):
+        atomic_write(self.runner, Path(__file__))
+        unit = f"""{self.marker}
+[Unit]
+Description=Update CrabServer from the panel ({self.backend})
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/python3 -I {self.runner} --backend {self.backend} --panel-update
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+"""
+        channel = f"""{self.marker}
+[Unit]
+Description=CrabServer panel update socket ({self.backend})
+
+[Socket]
+ListenStream={self.directory}/control.sock
+{self.owner}
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+"""
+        atomic_write(self.unit, unit, 0o644)
+        atomic_write(self.socket, channel, 0o644)
 
 
 def protected_paths(service):
@@ -1932,10 +2030,37 @@ def restore_files(previous):
             atomic_write(path, *state)
 
 
+def replace_program(service, binaries):
+    binary = service.directory / "CrabServer"
+    worker = service.directory / "crabserver-gst"
+    atomic_write(binary, binaries / binary.name, 0o755)
+    if (binaries / worker.name).exists():
+        atomic_write(worker, binaries / worker.name, 0o755)
+    else:
+        worker.unlink(missing_ok=True)
+
+
+def start_checked(service, settings, tag):
+    service.start()
+    reported = verify_server(
+        settings.port, settings.auth, tag,
+        address=settings.listener(), vps_host=settings.vps_host,
+    )
+    if settings.http_players:
+        verify_player_port(settings)
+    require(
+        service.running(),
+        "Процесс сервера завершился после запуска.",
+        "The server process exited after startup.",
+    )
+    if settings.acme:
+        check_trusted_listener(settings)
+    return reported
+
+
 def apply(service, settings, binaries, env, backup, existing, tag=None):
     accounts = service.data / "accs.db"
     binary = service.directory / "CrabServer"
-    worker = service.directory / "crabserver-gst"
     was_running = existing and service.running()
     was_enabled = existing and service.enabled()
     if not was_running:
@@ -1983,11 +2108,7 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
             if backup:
                 backup_service(service)
             if binaries != service.directory:
-                atomic_write(binary, binaries / binary.name, 0o755)
-                if (binaries / worker.name).exists():
-                    atomic_write(worker, binaries / worker.name, 0o755)
-                else:
-                    worker.unlink(missing_ok=True)
+                replace_program(service, binaries)
             if env is not None:
                 atomic_write(service.env, env)
             records = settings.accounts or read_accounts(accounts)
@@ -2001,21 +2122,9 @@ def apply(service, settings, binaries, env, backup, existing, tag=None):
             else:
                 ensure_vps_certificate(service, settings)
             service.configure(binaries, settings)
-            service.start()
-            reported = verify_server(
-                settings.port, settings.auth, tag,
-                address=settings.listener(), vps_host=settings.vps_host,
-            )
-            if settings.http_players:
-                verify_player_port(settings)
-            require(
-                service.running(),
-                "Процесс сервера завершился после запуска.",
-                "The server process exited after startup.",
-            )
-            if settings.acme:
-                check_trusted_listener(settings)
+            reported = start_checked(service, settings, tag)
             renewal.configure(settings.acme)
+            PanelUpdates(service).configure(True)
             return reported
         except (Exception, KeyboardInterrupt):
             say(
@@ -2046,6 +2155,153 @@ def installed_version(service):
         "Could not determine the installed CrabServer version.",
     )
     return version.removeprefix("v")
+
+
+def panel_release(media, tag, digest):
+    """Resolve the approved package independently of the unprivileged process."""
+    version_number(tag)
+    release = json.loads(fetch(f"{API}/tags/{tag}", 8 * 1024 * 1024))
+    require(
+        release["tag_name"] == tag and not release["draft"] and not release["prerelease"],
+        "Нужен опубликованный стабильный выпуск.",
+        "Expected a published stable release.",
+    )
+    assets = {asset["name"]: asset for asset in release["assets"] if asset["state"] == "uploaded"}
+    name = asset_name()
+    choices = [name]
+    if media == "gst":
+        choices.insert(0, name.replace(".tar.gz", "-gst.tar.gz"))
+    for candidate in choices:
+        archive = assets.get(candidate)
+        sums = assets.get(candidate + ".sha256")
+        if not archive or not sums:
+            continue
+        if (
+            0 < archive["size"] <= 128 * 1024**2 and 0 < sums["size"] <= 1024
+            and re.fullmatch("[a-f0-9]{64}", digest)
+            and archive.get("digest") == "sha256:" + digest
+            and re.fullmatch("sha256:[a-f0-9]{64}", sums.get("digest") or "")
+        ):
+            return candidate, {
+                "digest": digest,
+                "checksum": sums["digest"].removeprefix("sha256:"),
+                "size": archive["size"],
+            }
+    raise InstallError(tr(
+        "Состав выпуска изменился. Проверьте обновления заново.",
+        "Release assets changed. Check for updates again.",
+    ))
+
+
+def panel_state(service, pid):
+    protected_paths(service)
+    service.check()
+    if isinstance(service, Compose):
+        container = service.compose("ps", "-q", "crabserver", capture=True).stdout.strip()
+        running = command("docker", "inspect", "--format", "{{.State.Pid}}", container, capture=True)
+    else:
+        running = command("systemctl", "show", "crabserver.service", "-p", "MainPID", "--value", capture=True)
+    require(
+        pid > 0 and running.stdout.strip() == str(pid),
+        "Запрос получен не от запущенной службы CrabServer.",
+        "The request did not come from the running CrabServer service.",
+    )
+    env = service.env.read_text(encoding="utf-8") if service.env.exists() else ""
+    settings = Settings.load(read_env(env), service.enabled())
+    return installed_version(service), settings
+
+
+def stage_panel_release(service, settings, binaries, tag, digest, progress):
+    name, expected = panel_release(settings.media, tag, digest)
+    download(binaries, tag, name, None, settings.media, expected=expected, progress=progress)
+    binaries.chmod(0o711)
+    binary = binaries / "CrabServer"
+    probe = run_unprivileged(binary, "--version")
+    require(
+        probe.returncode == 0 and probe.stdout.strip() == f"CrabServer {tag.removeprefix('v')}".encode(),
+        "Версия в архиве не совпадает с выпуском.",
+        "The binary version does not match the release.",
+    )
+    check_player_support(binary, settings)
+    if isinstance(service, Compose):
+        service.prepare(binaries, settings)
+    elif settings.media == "gst":
+        check_gstreamer("runuser", "-u", service.username, "--", binaries / "crabserver-gst")
+
+
+def switch_service(service, settings, binaries, current, tag):
+    # Change only the program and, for Docker, the image reference. The panel
+    # cannot reconfigure accounts, certificates, system packages or the unit.
+    paths = [service.directory / "CrabServer", service.directory / "crabserver-gst"]
+    if isinstance(service, Compose):
+        paths.append(service.unit)
+    restored = PanelUpdates(service).directory / "restored"
+    with tempfile.TemporaryDirectory() as tmp:
+        previous = remember(paths, Path(tmp))
+        service.stop()
+        try:
+            replace_program(service, binaries)
+            if isinstance(service, Compose):
+                service.configure(binaries, settings)
+            start_checked(service, settings, tag)
+        except (Exception, KeyboardInterrupt):
+            service.undo_start(True)
+            restore_files(previous)
+            # A failure to notify the panel must never prevent recovery.
+            with suppress(OSError, InstallError):
+                atomic_write(restored, current, 0o644)
+            try:
+                start_checked(service, settings, current)
+            finally:
+                with suppress(OSError):
+                    restored.unlink(missing_ok=True)
+            raise
+
+
+def panel_update(backend, channel):
+    require(
+        backend in ("systemd", "docker"),
+        "Укажите способ запуска сервера.",
+        "Specify the service type.",
+    )
+    service = Systemd() if backend == "systemd" else Compose()
+    peer = channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    pid, _, _ = struct.unpack("3i", peer)
+    channel.settimeout(15)
+    with channel.makefile("rb") as requests:
+        request = requests.readline(128)
+        match = re.fullmatch(rb"(v?[0-9.]{5,40}) ([a-f0-9]{64})\n", request)
+        require(match, "Неверный запрос обновления.", "Invalid update request.")
+        tag, digest = (field.decode("ascii") for field in match.groups())
+        with install_lock():
+            current, settings = panel_state(service, pid)
+        require(
+            version_number(tag) > version_number(current),
+            "Разрешено только обновление на новую версию.",
+            "Only upgrades to a newer version are allowed.",
+        )
+
+        def progress(received):
+            channel.sendall(f"{received}\n".encode("ascii"))
+
+        # Stage under the checked installation directory. /tmp may be noexec.
+        with tempfile.TemporaryDirectory(dir=service.directory, prefix=".crabserver-update-") as tmp:
+            binaries = Path(tmp)
+            stage_panel_release(service, settings, binaries, tag, digest, progress)
+
+            # Closing the connection cancels the update. No installer lock is held
+            # while the user is watching a film or the image is being built.
+            channel.sendall(b"ready\n")
+            channel.settimeout(None)
+            if requests.readline(9) != b"install\n":
+                return
+            with install_lock():
+                require(
+                    panel_state(service, pid) == (current, settings),
+                    "Установка изменилась во время ожидания.",
+                    "The installation changed while waiting.",
+                )
+                switch_service(service, settings, binaries, current, tag)
 
 
 def check_updates(service, settings):
@@ -2109,6 +2365,7 @@ def uninstall(service):
             for binary in binaries:
                 binary.unlink(missing_ok=True)
             Renewal(service).configure(False)
+            PanelUpdates(service).configure(False)
         except (Exception, KeyboardInterrupt):
             say("Возвращаю прежнюю установку.", "Restoring the previous installation.")
             restore_files(previous)
@@ -2196,6 +2453,10 @@ def change_service_user(service, settings, name):
                 "Проверьте владельца данных и состояние службы.",
                 "Check the data owner and service status.",
             )
+            service.username = new_user.pw_name
+            updates = PanelUpdates(service)
+            if updates.socket.exists():
+                updates.configure(True)
         except (Exception, KeyboardInterrupt):
             say("Возвращаю прежнего пользователя службы.", "Restoring the previous service user.")
             if running:
@@ -2504,6 +2765,11 @@ def wizard(args):
 
     print(f"\n{service.title} · {source} · {service.directory}")
     settings.describe()
+    if panel_updates_supported():
+        say(
+            "Мастер настроит службу обновления из веб-панели. Для установки нужно подтверждение администратора.",
+            "The installer will set up dashboard updates. Installation requires administrator confirmation.",
+        )
     if not docker:
         say("Пользователь службы: {user}", "Service user: {user}", user=service.username)
     say(
@@ -2581,6 +2847,10 @@ def parse_args(argv=None):
         help=argparse.SUPPRESS,
     )
     options.add_argument(
+        "--panel-update", dest="action", action="store_const", const="panel",
+        help=argparse.SUPPRESS,
+    )
+    options.add_argument(
         "--check-updates", "--check", dest="action", action="store_const", const="check",
         help=tr("Проверить обновления без установки", "Check for updates without installing"),
     )
@@ -2619,11 +2889,24 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
+@contextmanager
+def install_lock():
+    with open("/run/crabserver-install.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise InstallError(tr(
+                "Уже запущен другой установщик.",
+                "Another installer is already running.",
+            )) from None
+        yield
+
+
 def main():
     global LANGUAGE
     args = parse_args()
     require(sys.platform == "linux", "Запустите установщик на Linux.", "Run the installer on Linux.")
-    interactive = args.action not in ("check", "renew")
+    interactive = args.action not in ("check", "renew", "panel")
     if interactive:
         require(
             sys.stdin.isatty(),
@@ -2639,20 +2922,17 @@ def main():
     )
     os.umask(0o077)
     os.environ["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    if args.action == "panel":
+        with socket.socket(fileno=sys.stdin.fileno()) as channel:
+            panel_update(args.backend, channel)
+        return
     say("CrabServer · Установка и обслуживание", "CrabServer · Installation and maintenance")
     if interactive:
         say(
             "Enter оставляет предложенное значение. Для отмены нажмите Ctrl+C.",
             "Press Enter to accept the default or Ctrl+C to cancel.",
         )
-    with open("/run/crabserver-install.lock", "a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise InstallError(tr(
-                "Уже запущен другой установщик.",
-                "Another installer is already running.",
-            )) from None
+    with install_lock():
         if args.action == "renew":
             renew_certificate(args.backend)
         else:

@@ -85,6 +85,50 @@ async fn send_piece(peer: &mut TcpStream, index: usize) -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn full_playback_window_keeps_the_seed_for_a_later_seek() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let swarm = Swarm::start(&[&listener], 1).await?;
+    let file = swarm.meta.file(1).unwrap();
+    let first = swarm.live.reader(file, 0, PIECE as u64).await?;
+    let mut peer = connect(&listener, 72, 0xff).await?;
+    expect_piece(&mut peer, 6, 0).await?;
+    send_piece(&mut peer, 0).await?;
+
+    // A filled window has no requests. The seed must see a keep-alive
+    // before its ten-second idle deadline, even when it sends no data.
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let size = peer.read_u32().await? as usize;
+            if size == 0 {
+                return Ok::<_, anyhow::Error>(());
+            }
+            assert!(size <= 4096);
+            let mut message = vec![0; size];
+            peer.read_exact(&mut message).await?;
+            assert_ne!(message[0], 6);
+        }
+    })
+    .await??;
+    drop(first);
+    let mut next = swarm
+        .live
+        .reader(file, 5 * PIECE as u64, PIECE as u64)
+        .await?;
+    timeout(Duration::from_secs(2), async {
+        expect_piece(&mut peer, 6, 5).await?;
+        send_piece(&mut peer, 5).await?;
+        let mut bytes = vec![0; PIECE];
+        assert_eq!(next.read(&mut bytes).await?, PIECE);
+        assert_eq!(bytes, data(5 * PIECE, PIECE));
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    drop(next);
+    swarm.stop().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn closed_range_does_not_move_its_end_after_a_read() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let swarm = Swarm::start(&[&listener], 4).await?;

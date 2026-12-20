@@ -1626,6 +1626,29 @@ sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
 Если установлена одна служба, мастер сам определит её при вызове с действием.
 Если установлены обе, укажите нужную явно. Для работы через меню достаточно
 повторить <a href="#install--linux">первую команду</a> и выбрать прежний способ запуска.</p>
+<h4 id="install--обновление-из-панели">Обновление из панели</h4>
+<p>Войдите как администратор. В уведомлении над библиотекой нажмите
+<strong>Обновить сервер</strong> или откройте <strong>О сервере → Проверить обновления</strong>.
+Сверьте версию и подтвердите установку. Можно закрыть вкладку. Сервер
+загрузит и проверит архив, дождётся окончания просмотра и минуты без запросов
+к видео, затем перезапустится. До перезапуска можно нажать <strong>Отменить обновление</strong>.
+Параметры, библиотека и аккаунты сохранятся. После перезапуска может
+понадобиться повторный вход.</p>
+<p>Кнопка работает для systemd и Docker Compose из мастера, если на хосте есть
+systemd. Для Docker включите вход по паролю. При доступе через обратный
+прокси укажите в мастере домен панели. Если старая версия только сообщает
+о новом выпуске, один раз <a href="#install--обновить-сервер-или-сменить-пароль">обновите сервер через мастер</a>
+с параметром <code>--update</code>. Если уже установили программу с поддержкой кнопки
+вручную, для подключения службы обновления запустите мастер с <code>--configure</code>.
+Для контейнера без systemd на хосте остаётся команда <code>--update</code>.</p>
+<p>Мастер сохраняет локальную копию установщика в папке программы. По запросу
+CrabServer хост запускает её через закрытый Unix-сокет. Установщик сверяет
+выпуск и SHA-256 с GitHub. Для Docker он заранее собирает новый образ.
+Если запуск не удался, установщик пытается вернуть прежнюю программу или образ.
+Перед переходом на новый формат данных отдельно сделайте <a href="#administration--резервная-копия">резервную копию</a>.
+Для диагностики на хосте выполните</p>
+<pre><code class="language-sh">sudo journalctl -u 'crabserver-update-*@*.service' -n 50 --no-pager
+</code></pre>
 <h4 id="install--проверить-обновления">Проверить обновления</h4>
 <pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --backend systemd --check-updates
 </code></pre>
@@ -1640,7 +1663,7 @@ sudo journalctl -u crabserver-acme-systemd.service -n 40 --no-pager
 При обновлении сохраняются параметры, пользователи и библиотека. Чтобы сменить
 пароль, замените <code>--update</code> на <code>--configure</code> и выберите <strong>Изменить логин
 или пароль</strong>. Для сохранения логина нажмите Enter в поле логина.</p>
-<p>Обновление прерывает просмотр. Мастер предложит записать копию программы и
+<p>Обновление из терминала прерывает просмотр. Мастер предложит записать копию программы и
 данных в <code>/var/backups/crabserver</code>. Проверьте свободное место, если используете
 дисковый кэш. При ошибке запуска мастер пытается вернуть предыдущие файлы
 программы и параметры. База и пакеты ОС автоматически не откатываются.</p>
@@ -1817,6 +1840,14 @@ runs three times a day and the server reloads the certificate automatically.
 If you plan to downgrade to a version before 0.3.0, keep a private copy of
 your original <code>accs.db</code>. Older versions cannot read Argon2id accounts.</p>
 <h3 id="install--manage-the-server">Manage the server</h3>
+<p>To update from the dashboard, sign in as an administrator and select
+<strong>About → Check for updates → Update server</strong>. Confirm the version.
+The host verifies the package and waits for playback to finish before
+restarting. You can close the tab. This works for installations managed
+by the installer, including Docker Compose, when the host runs systemd.
+On older installations, run the <strong>Update</strong> command below once. If you have
+already replaced the binary manually, run the installer with <code>--configure</code>
+to enable dashboard updates.</p>
 <p>Run these commands <strong>on the server</strong>. Replace <code>--backend systemd</code> with
 <code>--backend docker</code> for a container created by this installer. To change
 your dashboard password, repeat the install command and select
@@ -2062,6 +2093,23 @@ Bonjour</strong>. На телевизоре запустите <a href="#usage--
 <li>В настройках плеера PRISMA для торрентов выберите <strong>Встроенный PMA</strong>
 или <strong>Встроенный (WEB)</strong>. Откройте раздачу и выберите видео.</li>
 </ol>
+<p><strong>Как читать статистику плеера</strong></p>
+<p>В CrabPlay откройте панель управления и нажмите на значок графика. В PMA Player
+показатели видны на информационной панели. Название и порт сервера помогают
+проверить, через какое приложение сейчас идёт просмотр.</p>
+<p>Бирюзовая полоска над шкалой показывает проверенные части выбранного файла.
+Положение рассчитано по доле байтов, поэтому при переменном битрейте оно
+приблизительное. В старых версиях сервера для раздачи с несколькими файлами
+полоска может отсутствовать.</p>
+<p>«Буфер» показывает запас плеера в секундах. «Впереди» показывает непрерывный
+запас сервера в МиБ от текущей позиции чтения. При нескольких читателях
+этот показатель скрыт. «Перемотка» измеряет ожидание готовности плеера
+после выбора позиции. Нулевая скорость раздачи при достаточном запасе
+часто означает, что загрузка временно не нужна.</p>
+<p>В параметрах кэша CrabServer на Android можно отключить <strong>Адаптивную предзагрузку</strong>.
+Когда она включена, заданный процент ограничивает объём ожидания перед стартом.
+На быстрой раздаче сервер может завершить ожидание раньше, если уже проверены
+начало файла без пропусков и часть в конце с данными для перемотки.</p>
 <p><strong>Открывать торренты в CrabPlay</strong></p>
 <p>В PRISMA выключите <strong>Настройки → TorrServer → Встроенный клиент</strong>.
 Для торрентов выберите <strong>Android - внешние</strong>. Откройте раздачу и укажите
@@ -2309,11 +2357,10 @@ target/gst/release/crabserver-gst --check
 без экрана удобнее служба systemd. Ниже приведены команды для Debian и Ubuntu.
 На NAS без доступа к systemd используйте <a href="#docker">Docker Compose</a>, если
 устройство поддерживает контейнеры.</p>
-<p>При запуске из графического сеанса откройте <strong>О сервере → Проверить
-обновления</strong> в <a href="http://127.0.0.1:8090/#about" target="_blank" rel="noopener noreferrer">локальной панели</a>.
-<a href="#administration--через-панель-на-компьютере">Установка через панель</a>
-сохраняет параметры запуска. Службу systemd и контейнер Docker обновляйте
-через <a href="#install--обслуживание-сервера">мастер</a>.</p>
+<p>Откройте <strong>О сервере → Проверить обновления → Обновить сервер</strong>.
+При <a href="#administration--через-веб-панель">запуске из терминала</a> нужна
+запись в папку программы. Для службы systemd или контейнера Docker
+из мастера см. <a href="#install--обновление-из-панели">обновление из панели</a>.</p>
 <h2 id="linux--распаковка">Распаковка</h2>
 <p>Выполните <code>uname -m</code> на устройстве, <strong>где будет работать сервер</strong>.</p>
 <table>
@@ -2500,10 +2547,13 @@ IP сервера. Для плеера уберите <code>/echo</code>. При
 <article id="docker" data-group="Установка" tabindex="-1">
 <h1 id="docker--docker-compose">Docker Compose</h1>
 <p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install">Мастер с готовой сборкой</a> · <a href="#linux">Linux без контейнера</a> · <a href="#access">Доступ</a></p>
-<p>Если вы устанавливали готовую сборку через мастер, используйте
-<a href="#install--обслуживание-сервера">команды обслуживания</a> с <code>--backend docker</code>.
+<p>Если вы установили готовую сборку через мастер на хосте с systemd,
+войдите как администратор и нажмите <a href="#install--обновление-из-панели"><strong>Обновить сервер</strong> в панели</a>.
+Для первой настройки на старой установке или обновления без systemd используйте
+<a href="#install--обслуживание-сервера">команды мастера</a> с <code>--backend docker</code>.
 Мастер хранит данные в <code>/var/lib/crabserver-docker</code>.</p>
-<p>Вариант ниже собирает образ из исходников CrabServer. Нужны Docker с
+<p>Вариант ниже собирает образ из исходников CrabServer. Для обновления такого
+контейнера пересоберите образ из новых исходников. Нужны Docker с
 <a href="https://docs.docker.com/compose/install/" target="_blank" rel="noopener noreferrer">Compose</a>, доступ к сети при сборке
 и исходники проекта. Если у вас <code>CrabServer-source.tar.gz</code>, распакуйте архив.
 Откройте папку, где лежат <code>compose.yaml</code>, <code>Dockerfile</code>, <code>Cargo.lock</code>, <code>src</code>,
@@ -3717,14 +3767,17 @@ tar -tzf &quot;$backup&quot;
 получат роль администратора. Проверьте роли и выдайте <a href="#access--как-подключить-телевизор">ключи плеерам</a>.
 В режиме <code>--rdb</code> запись на диск отключена. Мастер сохраняет копию до миграции.
 При ручной установке сделайте её сами и ограничьте доступ к старым паролям.</p>
-<p>Для установки через мастер Linux используйте <a href="#install--обслуживание-сервера">команды обслуживания</a>.
+<p>Для установки через мастер Linux доступны <a href="#install--обновление-из-панели">обновление из панели</a>
+и <a href="#install--обслуживание-сервера">команды обслуживания</a>.
 Проверка обновлений доступна и при остановленной службе. Перед откатом
 или сменой пользователя systemd мастер сохранит копию в <code>/var/backups/crabserver</code>.</p>
-<h3 id="administration--через-панель-на-компьютере">Через панель на компьютере</h3>
+<h3 id="administration--через-веб-панель">Через веб-панель</h3>
 <ol>
 <li>На компьютере с CrabServer откройте <a href="http://127.0.0.1:8090/#about" target="_blank" rel="noopener noreferrer">О сервере</a>.
-Если вы меняли порт, подставьте его. При включённой авторизации войдите
-как администратор. Для установки нужен именно локальный адрес панели.</li>
+Для сервера Linux без рабочего стола можно открыть его панель по сети
+и войти как администратор. Для доступа через интернет используйте HTTPS.
+Без пароля установка доступна только через локальный адрес, в том числе
+через <a href="#linux--3-запустите-и-откройте-панель">туннель SSH</a> к службе systemd.</li>
 <li>Нажмите <strong>Проверить обновления</strong>. Если панель уже сообщила о новой версии
 над списком раздач, можно сразу нажать <strong>Обновить сервер</strong>. Кнопка
 <strong>Позже</strong> скрывает это уведомление на сутки в текущем браузере.</li>
@@ -3745,16 +3798,18 @@ tar -tzf &quot;$backup&quot;
 интервалом шесть часов. Повторная ручная проверка в течение минуты
 использует последний результат. Для отключения запустите сервер с
 <code>--disable-updates</code> или задайте <code>CRAB_DISABLE_UPDATES=true</code>.</p>
-<p>Установка из панели доступна для обычного запуска на macOS, Windows и
-Linux с рабочим столом. Папка программы должна быть доступна для записи.
+<p>При обычном запуске на macOS, Windows и Linux папка программы должна быть
+доступна для записи. На компьютере с рабочим столом нужен локальный адрес.
 Заменяются только <code>CrabServer</code> и установленный рядом <code>crabserver-gst</code>
 (в Windows оба файла имеют расширение <code>.exe</code>). Сохраняются параметры
 запуска и каталог данных. Если новая программа не подтвердит запуск,
 сервер попытается вернуть предыдущие исполняемые файлы. Резервную копию
 базы перед переходом на новый формат сделайте отдельно.</p>
-<p>Если раздел обновлений отсутствует в старой версии, установите свежий
-выпуск вручную. Для systemd и Docker Compose используйте
-<a href="#install--обслуживание-сервера">мастер Linux</a>. В <a href="#crabplay">CrabPlay</a>
+<p>Для systemd и Docker Compose из мастера программу заменяет отдельная
+служба на хосте. Если видна только новая версия, проверьте
+<a href="#install--обновление-из-панели">настройку обновлений на Linux</a>.
+Если раздел обновлений отсутствует в старой версии, установите свежий
+выпуск вручную. В <a href="#crabplay">CrabPlay</a>
 обновлениями встроенного сервера управляет само приложение.</p>
 <h3 id="administration--windows-и-macos">Windows и macOS</h3>
 <ol>
@@ -4721,11 +4776,14 @@ Rust и systemd. Архив можно распространять отдель
 <p>Локальный <a href="http://127.0.0.1:8090/swagger/" target="_blank" rel="noopener noreferrer">справочник Swagger UI</a> показывает доступные маршруты. Схема OpenAPI 3 доступна по <code>/openapi.json</code> и <code>/swagger/doc.json</code>. Справочник не выполняет запросы от имени пользователя и не отправляет схему внешнему валидатору.</p>
 <h2 id="api--обновление-программы">Обновление программы</h2>
 <p>Если в ответе <code>GET /version</code> поле <code>updates</code> равно <code>true</code>, администратор
-может открыть <a href="#administration--через-панель-на-компьютере">раздел обновлений</a>.
+может открыть <a href="#administration--через-веб-панель">раздел обновлений</a>.
 <code>GET /updates</code> возвращает состояние без обращения к GitHub. Поля <code>current</code>
 и <code>latest</code> обозначают установленную и найденную версии. Флаг <code>available</code>
 показывает наличие более новой версии, а <code>installable</code> разрешает установку
-с текущего адреса. Во время загрузки <code>received</code> и <code>size</code> выражены в байтах.</p>
+с текущего адреса. Во время загрузки <code>received</code> и <code>size</code> выражены в байтах.
+При <code>installable=false</code> поле <code>blocked</code> объясняет, что потребуется для установки.
+Значение <code>setup</code> означает, что недоступна <a href="#install--обновление-из-панели">служба обновления</a>,
+<code>local</code> требует локального подключения, а <code>manual</code> — установки вручную.</p>
 <p>Команды передаются через <code>POST /updates</code> в формате <code>application/json</code>.</p>
 <table>
 <thead>
@@ -4749,8 +4807,10 @@ Rust и systemd. Архив можно распространять отдель
 </tr>
 </tbody>
 </table>
-<p>Для установки и отмены нужен прямой запрос на локальный порт с заголовком
-<code>Origin</code>, совпадающим с адресом панели. Команды выполняются в фоне.
+<p>Для установки и отмены обязателен заголовок <code>Origin</code>, совпадающий с адресом
+панели или настроенным <code>--public-url</code>. Если передан <code>Sec-Fetch-Site</code>, его
+значение должно быть <code>same-origin</code>. Удалённая установка на Linux без рабочего
+стола требует входа администратора. Команды выполняются в фоне.
 Отслеживайте <code>phase</code> через <code>GET /updates</code>. Возможные значения — <code>idle</code>,
 <code>checking</code>, <code>downloading</code>, <code>verifying</code>, <code>waiting</code> и <code>restarting</code>. После
 перезапуска проверьте версию через <code>GET /version</code>.</p>
@@ -4845,6 +4905,10 @@ curl -fsS -D - -H 'Range: bytes=0-4095' &quot;$url&amp;play&quot; -o /dev/null
 <td><code>{&quot;action&quot;:&quot;get&quot;,&quot;hash&quot;:&quot;…&quot;}</code> возвращает <code>Capacity</code>, <code>Filled</code>, <code>Pieces</code>, <code>Readers</code> и <code>Torrent</code>. Для неактивного кэша возможен ответ <code>{}</code></td>
 </tr>
 <tr>
+<td><code>POST /cache</code></td>
+<td><code>{&quot;action&quot;:&quot;get&quot;,&quot;hash&quot;:&quot;…&quot;,&quot;playback_file&quot;:2}</code> возвращает компактную статистику для плеера. Номер файла совпадает с <code>index</code> в ссылке на поток. Запрос не запускает раздачу и не продлевает время простоя</td>
+</tr>
+<tr>
 <td><code>POST /settings</code></td>
 <td><code>get</code> читает текущие значения, <code>defaults</code> показывает исходные без записи, <code>def</code> возвращает исходные. Для <code>set</code> передайте изменённые поля в объекте <code>sets</code></td>
 </tr>
@@ -4871,6 +4935,22 @@ curl -fsS -D - -H 'Range: bytes=0-4095' &quot;$url&amp;play&quot; -o /dev/null
 </tbody>
 </table>
 <p><strong>Сохранение и остановка.</strong> Команды <code>get</code> и <code>magnet</code> принимают <code>hash</code>. При <code>add</code> доступны <code>link</code>, <code>save_to_db</code>, <code>title</code>, <code>category</code>, <code>poster</code> и <code>data</code>. Команда <code>set</code> обновляет подписи по хешу. Полный <code>list</code> возвращает записи потоком в виде JSON-массива. Для быстрого списка без метаданных фильмов и файлов есть <code>summary</code>. Команда <code>drop</code> останавливает раздачу и сохраняет запись, если она была записана в базу. Команда <code>rem</code> удаляет запись. Команда <code>wipe</code> удаляет библиотеку и требует прав администратора. История просмотров хранится отдельно.</p>
+<p><strong>Статистика для плеера.</strong> В ответе с <code>playback_file</code> проверьте <code>Hash</code>, <code>FileId</code> и <code>FileLength</code>.
+<code>Server</code> содержит название и версию. В <code>Torrent</code> передаются счётчики пиров и скорость
+<code>download_speed</code> в байтах в секунду. <code>Capacity</code>, <code>Filled</code> и <code>Verified</code> обозначают лимит,
+занятое место и объём проверенных данных всей раздачи в байтах. <code>Ahead</code> считает
+проверенные байты от позиции единственного активного читателя выбранного файла
+до первого пропуска в его окне. При отсутствии такого читателя или при нескольких
+читателях возвращается <code>null</code>.</p>
+<p><code>Ranges</code> содержит до 256 пар <code>[начало, конец)</code> в байтах от начала выбранного файла.
+Соседние проверенные участки объединены. При <code>Truncated=true</code> показаны только первые
+256 участков. Для старого ответа с <code>Pieces</code> положение файла нельзя восстановить
+по порядку имён в <code>file_stats</code>. При закрытии раздачи сбрасывайте показания.</p>
+<p><strong>Адаптивная предзагрузка.</strong> В настройках <code>AdaptivePreload</code> по умолчанию включена в
+Android-модуле. При выключенной опции сохраняется обычный объём <code>PreloadCache</code>.
+Нулевой процент отключает предзагрузку в обоих режимах. При раннем старте
+<code>preload_size</code> и <code>preloaded_bytes</code> показывают фактически проверенный объём к моменту
+готовности. Для контроля буфера во время просмотра используйте <code>Ahead</code> и <code>Ranges</code>.</p>
 <p><strong>Прогресс.</strong> При <code>TrackTimecode=true</code> передавайте дробное число <code>timecode</code> в <code>set</code> на <code>/viewed</code>. Без этого параметра в настройках отмечается сам факт просмотра. Обычный запрос видео с <code>Range</code> не обнуляет уже сохранённое время. <code>HEAD</code>, проверка метаданных и предзагрузка не ставят отметку. Поле <code>Readers[0]</code> отдаёт приоритет текущему просмотру. <code>Reader</code> и <code>End</code> обозначают номера частей в раздаче, верхняя граница не включена.</p>
 <pre><code class="language-sh">curl -fsS &quot;$base/settings&quot; --json '{&quot;action&quot;:&quot;set&quot;,&quot;sets&quot;:{&quot;TrackTimecode&quot;:true}}'
 curl -fsS &quot;$base/viewed&quot; --json \
@@ -5527,6 +5607,11 @@ GStreamer или FFmpeg. Чтобы сменить настройки или п�
 <pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en
 </code></pre>
 <h3 id="project--обслуживание-сервера--server-maintenance">Обслуживание сервера / Server maintenance</h3>
+<p>Для обновления через веб-панель войдите как администратор и откройте
+<strong>О сервере → Проверить обновления → Обновить сервер</strong>. После подтверждения
+CrabServer проверит архив и дождётся окончания просмотра. Для systemd и
+Docker Compose из мастера нужен systemd на хосте. На старой установке
+<a href="#install--обновление-из-панели">один раз обновитесь через мастер</a>.</p>
 <p>Выполните на сервере. Проверка обновлений не прерывает просмотр.
 Run on the server. Only changes require confirmation.</p>
 <pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --check-updates
@@ -5611,10 +5696,9 @@ For English prompts, add <code>--lang en</code> after <code>sh -s --</code>.</p>
 </tbody>
 </table>
 <p><a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">Все версии, модули Android и контрольные суммы</a>.</p>
-<p>На компьютере панель сообщит о новом стабильном выпуске. Откройте
-<strong>О сервере → Проверить обновления</strong> и нажмите <strong>Обновить сервер</strong>.
-После подтверждения CrabServer проверит архив и дождётся окончания просмотра.
-Если такой кнопки ещё нет, <a href="#administration--обновление">один раз обновите программу вручную</a>.</p>
+<p>На компьютере панель сообщит о новом стабильном выпуске.
+Нажмите <strong>Обновить сервер</strong> в <a href="#administration--через-веб-панель">локальной панели</a>.
+Если раздела обновлений ещё нет, <a href="#administration--обновление">один раз обновите программу вручную</a>.</p>
 <h2 id="project--первый-просмотр-в-браузере">Первый просмотр в браузере</h2>
 <ol>
 <li>На компьютере с запущенным сервером откройте <a href="http://127.0.0.1:8090/" target="_blank" rel="noopener noreferrer">веб-панель</a>.</li>

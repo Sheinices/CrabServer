@@ -31,6 +31,13 @@ impl Target {
         if path.file_name()?.to_str()? != SERVER || !path.is_file() {
             return None;
         }
+        #[cfg(target_os = "linux")]
+        {
+            use rustix::fs::{Access, access};
+
+            // A standalone update needs to stage files and rename them here.
+            access(path.parent()?, Access::WRITE_OK | Access::EXEC_OK).ok()?;
+        }
         let worker = path.with_file_name(WORKER).is_file();
         let check_worker = gst && !external_worker;
         if check_worker && !worker {

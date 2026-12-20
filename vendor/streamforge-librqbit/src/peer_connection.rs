@@ -38,6 +38,10 @@ use crate::{
 };
 
 pub trait PeerConnectionHandler {
+    fn idle_stream_peer(&self) -> bool {
+        false
+    }
+
     fn on_connected(&self, _connection_time: Duration) {}
     fn should_send_bitfield(&self) -> bool;
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize>;
@@ -538,8 +542,26 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         };
 
         let reader = async move {
+            let mut quiet = Duration::ZERO;
             loop {
-                let message = read_buf.read_message(&mut read, rwtimeout).await?;
+                let message = match read_buf.read_message(&mut read, rwtimeout).await {
+                    Ok(message) => message,
+                    Err(error @ Error::Timeout("reading")) => {
+                        // A productive seed owes no reply while the playback
+                        // window is full. Recheck demand every normal timeout,
+                        // allowing one ordinary two-minute keep-alive interval.
+                        quiet = quiet.saturating_add(rwtimeout);
+                        if quiet >= Duration::from_secs(150)
+                            || !read_buf.is_empty()
+                            || !self.handler.idle_stream_peer()
+                        {
+                            return Err(error);
+                        }
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                quiet = Duration::ZERO;
                 trace!("received: {:?}", &message);
 
                 tokio::task::consume_budget().await;

@@ -138,6 +138,16 @@ fn trusted_host(app: &App, host: &Authority) -> bool {
     name.eq_ignore_ascii_case("localhost") || name.to_ascii_lowercase().ends_with(".local")
 }
 
+pub(super) fn is_panel_origin(app: &App, headers: &HeaderMap, value: &[u8]) -> bool {
+    value == app.origin(headers).as_bytes()
+        || app
+            .library
+            .args
+            .public_url
+            .as_ref()
+            .is_some_and(|url| value == url.origin().ascii_serialization().as_bytes())
+}
+
 fn origin_allowed(app: &App, path: &str, headers: &HeaderMap, value: &str) -> bool {
     let args = &app.library.args;
     if args.msx
@@ -149,11 +159,7 @@ fn origin_allowed(app: &App, path: &str, headers: &HeaderMap, value: &str) -> bo
     {
         return true;
     }
-    if value == app.origin(headers)
-        || args
-            .public_url
-            .as_ref()
-            .is_some_and(|u| u.origin().ascii_serialization() == value)
+    if is_panel_origin(app, headers, value.as_bytes())
         || args.origin.iter().any(|s| s == value || s == "*")
     {
         return true;
@@ -259,7 +265,7 @@ pub async fn guard(State(app): State<App>, mut request: Request, next: Next) -> 
     let path = request.uri().path();
     let private = waf_path(path)
         || login_asset(path)
-        || matches!(path, "/auth/logout" | "/security" | "/version")
+        || matches!(path, "/auth/logout" | "/security" | "/version" | "/updates")
         || (app.security.enabled && matches!(path, "/" | "/index.html"));
     let (mut trace, denial) = Trace::begin(&app.filter, &mut request, remote);
     let mut response = match denial {
@@ -368,12 +374,9 @@ async fn authorize(
         ip: remote,
         agent: trace.client_name(),
     };
-    let own_origin = origin.as_ref().is_none_or(|value| {
-        value.as_bytes() == app.origin(headers).as_bytes()
-            || args.public_url.as_ref().is_some_and(|url| {
-                value.as_bytes() == url.origin().ascii_serialization().as_bytes()
-            })
-    });
+    let own_origin = origin
+        .as_ref()
+        .is_none_or(|value| is_panel_origin(app, headers, value.as_bytes()));
     let cross_site = headers
         .get("sec-fetch-site")
         .is_some_and(|v| v == "cross-site");

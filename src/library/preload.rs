@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::Result;
 use tokio::time::timeout;
@@ -96,7 +99,10 @@ impl Library {
         tokio::spawn(async move {
             let result = tokio::select! {
                 _ = cancel.cancelled() => return,
-                result = timeout(settings.timeout(), warm(&active, &live, &file, head, tail, &cancel)) => result,
+                result = timeout(
+                    settings.timeout(),
+                    warm(&active, &live, &file, head, tail, settings.adaptive_preload, &cancel),
+                ) => result,
             };
             let mut state = active.preload.lock();
             if !cancel.is_cancelled() {
@@ -136,36 +142,87 @@ fn windows(live: &Live, file: &File, wanted: u64) -> (u64, u64) {
     (target - tail, tail)
 }
 
+// Keep the configured preload as the upper bound. Only relax the head
+// requirement after measuring freshly verified bytes, never a cache hit.
+fn required_head(head: u64, fresh: u64, elapsed: Duration) -> u64 {
+    if head <= 8 * MIB || fresh < 8 * MIB {
+        return head;
+    }
+    let rate = fresh as f64 / elapsed.as_secs_f64().max(0.001);
+    if rate >= (8 * MIB) as f64 {
+        (head / 2).max(8 * MIB)
+    } else if rate >= (4 * MIB) as f64 {
+        (head * 3 / 4).max(8 * MIB)
+    } else {
+        head
+    }
+}
+
 async fn warm(
     active: &Active,
     live: &Arc<Live>,
     file: &File,
     head: u64,
     tail: u64,
+    adaptive: bool,
     cancel: &CancellationToken,
 ) -> Result<Vec<Reader>> {
     // Park both windows through the handoff to the player. Advancing a reader
     // releases the verified pieces behind it to the progressive scheduler.
+    let tail_offset = file.offset + file.length - tail;
+    let adaptive = adaptive && tail > 0 && head > 8 * MIB;
+    let initial = if adaptive {
+        live.cache.verified_in(file.offset, head) + live.cache.verified_in(tail_offset, tail)
+    } else {
+        0
+    };
+    let started = Instant::now();
     let mut readers = vec![live.park(file, 0, head).await?];
     if tail > 0 {
         readers.push(live.park(file, file.length - tail, tail).await?);
     }
     loop {
         let changed = live.cache.changed.notified();
-        let loaded = live.cache.verified_in(file.offset, head)
-            + live
-                .cache
-                .verified_in(file.offset + file.length - tail, tail);
+        let tail_loaded = live.cache.verified_in(tail_offset, tail);
+        let loaded = live.cache.verified_in(file.offset, head) + tail_loaded;
+        let mut ready = loaded >= head + tail;
+        if adaptive && !ready && tail_loaded == tail {
+            let prefix = required_head(head, loaded.saturating_sub(initial), started.elapsed());
+            // A high total can hide a hole at the very start of the movie.
+            ready = prefix < head
+                && live.cache.buffered_ahead(file.offset, file.offset + prefix) == prefix;
+        }
         {
             let mut state = active.preload.lock();
             if cancel.is_cancelled() {
                 return Ok(Vec::new());
             }
             state.loaded = loaded;
+            if ready {
+                state.target = loaded;
+            }
         }
-        if loaded >= head + tail {
+        if ready {
             return Ok(readers);
         }
         changed.await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adaptive_head_respects_small_windows_slow_swarms_and_cached_bytes() {
+        let head = 24 * MIB;
+        let second = Duration::from_secs(1);
+        assert_eq!(required_head(5 * MIB, 10 * MIB, second), 5 * MIB);
+        assert_eq!(required_head(head, 0, second), head);
+        assert_eq!(required_head(head, 7 * MIB, second / 2), head);
+        assert_eq!(required_head(head, 10 * MIB, second * 4), head);
+        assert_eq!(required_head(head, 10 * MIB, second * 2), 18 * MIB);
+        assert_eq!(required_head(head, 10 * MIB, second), 12 * MIB);
+        assert_eq!(required_head(10 * MIB, 10 * MIB, second), 8 * MIB);
     }
 }

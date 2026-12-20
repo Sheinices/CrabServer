@@ -35,7 +35,7 @@ pub(super) struct Release {
     pub tag: String,
     pub name: String,
     pub size: u64,
-    digest: [u8; 32],
+    pub digest: [u8; 32],
     checksum_digest: [u8; 32],
 }
 

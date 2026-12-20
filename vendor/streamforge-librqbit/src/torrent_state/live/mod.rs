@@ -498,6 +498,7 @@ impl TorrentStateLive {
         let options = PeerConnectionOptions {
             connect_timeout: self.shared.options.peer_connect_timeout,
             read_write_timeout: self.shared.options.peer_read_write_timeout,
+            keep_alive_interval: self.shared.options.peer_keep_alive_interval,
             ..Default::default()
         };
         let peer_connection = PeerConnection::new(
@@ -563,6 +564,7 @@ impl TorrentStateLive {
         let options = PeerConnectionOptions {
             connect_timeout: state.shared.options.peer_connect_timeout,
             read_write_timeout: state.shared.options.peer_read_write_timeout,
+            keep_alive_interval: state.shared.options.peer_keep_alive_interval,
             ..Default::default()
         };
         let peer_connection = PeerConnection::new(
@@ -1221,6 +1223,15 @@ struct PeerHandler {
 }
 
 impl PeerConnectionHandler for &'_ PeerHandler {
+    fn idle_stream_peer(&self) -> bool {
+        self.state.is_progressive_mode()
+            && self
+                .state
+                .lock_read("idle stream peer")
+                .stream_requests
+                .idle_after_reply(self.addr)
+    }
+
     fn on_connected(&self, connection_time: Duration) {
         self.counters
             .outgoing_connections
