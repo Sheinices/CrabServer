@@ -19,7 +19,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::cache::Cache;
+use super::{cache::Cache, peers::PeerHistory};
 use crate::{config::Settings, metainfo::File};
 
 // librqbit holds a blocking-I/O permit for the lifetime of every FileStream.
@@ -83,6 +83,7 @@ pub struct Live {
     next_id: AtomicU64,
     slots: Arc<Semaphore>,
     limits: Arc<ReaderLimits>,
+    peer_history: Arc<PeerHistory>,
     read_ahead: u64,
     responsive: bool,
 }
@@ -93,6 +94,7 @@ impl Live {
         handle: Arc<ManagedTorrent>,
         cache: Arc<Cache>,
         limits: Arc<ReaderLimits>,
+        peer_history: Arc<PeerHistory>,
         settings: &Settings,
         cancel: CancellationToken,
     ) -> Arc<Self> {
@@ -117,6 +119,7 @@ impl Live {
             next_id: AtomicU64::new(1),
             slots: Arc::new(Semaphore::new(readers as usize)),
             limits,
+            peer_history,
             read_ahead,
             responsive: settings.responsive_mode,
         })
@@ -139,6 +142,13 @@ impl Live {
     }
 
     pub async fn close(&self) {
+        if let Some(live) = self.handle.live() {
+            self.peer_history.remember(
+                self.handle.info_hash().as_string(),
+                live.preferred_peers(),
+                std::time::Instant::now(),
+            );
+        }
         self.cancel.cancel();
         if let Err(error) = self.session.delete(self.handle.id().into(), false).await {
             tracing::warn!(%error, "cannot close torrent");

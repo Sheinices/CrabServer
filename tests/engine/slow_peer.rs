@@ -73,12 +73,16 @@ async fn block_message(stream: &mut TcpStream, kind: u8) -> Result<(usize, usize
 }
 
 fn piece_message(index: usize, offset: usize) -> Vec<u8> {
+    piece_message_with_length(index, offset, PIECE)
+}
+
+fn piece_message_with_length(index: usize, offset: usize, piece_length: usize) -> Vec<u8> {
     let mut message = Vec::with_capacity(BLOCK + 13);
     message.extend_from_slice(&((BLOCK + 9) as u32).to_be_bytes());
     message.push(7);
     message.extend_from_slice(&(index as u32).to_be_bytes());
     message.extend_from_slice(&(offset as u32).to_be_bytes());
-    message.extend_from_slice(&data(index * PIECE + offset, BLOCK));
+    message.extend_from_slice(&data(index * piece_length + offset, BLOCK));
     message
 }
 
@@ -202,6 +206,7 @@ async fn corrupt_piece_is_discarded_before_reading_from_another_peer() -> Result
         // The failed digest must disconnect the peer and free the only slot.
         source.read_to_end(&mut Vec::new()).await?;
         assert_eq!(live.cache.verified_in(0, PIECE as u64), 0);
+        assert!(live.handle.live().unwrap().preferred_peers().is_empty());
         let mut buf = vec![0; PIECE];
         assert!(
             timeout(Duration::from_millis(80), reader.read(&mut buf))
@@ -220,6 +225,10 @@ async fn corrupt_piece_is_discarded_before_reading_from_another_peer() -> Result
         }
         assert_eq!(buf, data(0, PIECE));
         assert_eq!(live.cache.verified_in(0, PIECE as u64), PIECE as u64);
+        assert_eq!(
+            live.handle.live().unwrap().preferred_peers(),
+            [good.local_addr()?]
+        );
         Ok::<_, anyhow::Error>(())
     })
     .await??;

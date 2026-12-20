@@ -80,10 +80,28 @@ cancelling another request never takes a second peer table lock.
    the other copy and takes a shared piece guard before releasing the
    torrent lock. The bitmap is updated only after storage succeeds. An
    invalid hash with multiple contributors triggers a single-source retry.
+   If this retry still blocks the first gap after 600 ms, one other peer
+   can restart it from zero. The peer must have contributed verified data
+   and replied since the retry began. Its estimated time for the whole
+   piece must be less than half the current peer's remaining time. All
+   issued blocks count against the duplicate budget and may cover at most
+   a quarter of the piece.
 5. A seek or close cancels work outside every reader's window. If necessary
    an active read can displace an incomplete lookahead, protecting each
    reader's current piece. Discard requires a nonblocking exclusive piece
    guard. An active writer rechecks deferred pruning after the write.
+6. Only a verified, stored piece credits its contributors. Each rate sample
+   spans that contributor's first request through its last accepted reply.
+   The bounded source table excludes incoming and WebRTC connections.
+   Private torrents never export addresses for the next playback session.
+
+### 5. Outgoing connections
+
+`DialQueue` waits for work before reserving a connection slot. Its single
+consumer selects an address after the permit becomes available. A recent,
+productive source can take a priority turn after the usual retry delay.
+The next turn goes to a regular peer if one is waiting. A source must
+deliver verified data again before it can take another priority turn.
 
 ## Piece State Invariant
 

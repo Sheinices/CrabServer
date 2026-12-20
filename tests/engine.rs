@@ -1,4 +1,6 @@
 mod common;
+#[path = "engine/preferred_peers.rs"]
+mod preferred_peers;
 #[path = "engine/slow_peer.rs"]
 mod slow_peer;
 

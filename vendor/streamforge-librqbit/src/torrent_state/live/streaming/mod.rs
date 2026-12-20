@@ -1,5 +1,6 @@
 // CrabServer's block scheduler for progressive torrents. See PATCH.md.
 mod queue;
+mod sources;
 mod window;
 
 use std::{
@@ -86,15 +87,43 @@ impl Block {
     }
 }
 
+struct Contribution {
+    peer: Arc<AtomicPeerCounters>,
+    address: Option<PeerHandle>,
+    bytes: u64,
+    first_request: Instant,
+    last_reply: Instant,
+}
+
 #[derive(Default)]
-pub(super) struct Contributors(Vec<(Arc<AtomicPeerCounters>, u64)>);
+pub(super) struct Contributors(Vec<Contribution>);
 
 impl Contributors {
-    fn add(&mut self, peer: &Arc<AtomicPeerCounters>, bytes: u32) {
-        if let Some((_, total)) = self.0.iter_mut().find(|(p, _)| Arc::ptr_eq(p, peer)) {
-            *total += u64::from(bytes);
+    fn add(
+        &mut self,
+        peer: &Arc<AtomicPeerCounters>,
+        address: Option<PeerHandle>,
+        bytes: u32,
+        sent: Instant,
+        received: Instant,
+    ) {
+        if let Some(entry) = self.0.iter_mut().find(|c| Arc::ptr_eq(&c.peer, peer)) {
+            // Counters can survive a reconnect. Never keep a return address
+            // for a sample that includes data from an incoming connection.
+            if entry.address != address {
+                entry.address = None;
+            }
+            entry.bytes += u64::from(bytes);
+            entry.first_request = entry.first_request.min(sent);
+            entry.last_reply = received;
         } else {
-            self.0.push((peer.clone(), u64::from(bytes)));
+            self.0.push(Contribution {
+                peer: peer.clone(),
+                address,
+                bytes: u64::from(bytes),
+                first_request: sent,
+                last_reply: received,
+            });
         }
     }
 
@@ -105,12 +134,14 @@ impl Contributors {
     /// Attribute verified bytes to their sources. Count the completed
     /// piece once, at the peer that delivered its final block.
     pub(super) fn publish(self, last: &Arc<AtomicPeerCounters>, elapsed: Duration) {
-        for (peer, bytes) in self.0 {
-            if Arc::ptr_eq(last, &peer) {
-                peer.on_piece_completed(bytes, elapsed);
+        for entry in self.0 {
+            if Arc::ptr_eq(last, &entry.peer) {
+                entry.peer.on_piece_completed(entry.bytes, elapsed);
             } else {
-                peer.downloaded_and_checked_bytes
-                    .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+                entry
+                    .peer
+                    .downloaded_and_checked_bytes
+                    .fetch_add(entry.bytes, std::sync::atomic::Ordering::Relaxed);
             }
         }
     }
@@ -125,6 +156,7 @@ struct Piece {
     pending: BTreeMap<u32, Block>,
     contributors: Contributors,
     exclusive: Option<PeerHandle>,
+    retry_moved: bool,
 }
 
 impl Piece {
@@ -206,6 +238,7 @@ pub(super) struct StreamRequests {
     peers: Peers,
     pieces: HashMap<ValidPieceIndex, Piece>,
     retry_alone: HashSet<ValidPieceIndex>,
+    sources: sources::Sources,
     credit: u64,
     pub(super) prune_after_write: bool,
 }
@@ -230,6 +263,40 @@ impl Batch {
         self.allowance -= size;
         self.slots -= 1;
         self.slots == 0
+    }
+
+    // An isolated retry can take seconds even if every individual block
+    // beats its timeout. Only restart a small prefix, on a peer that has
+    // delivered verified data and can finish twice as fast from scratch.
+    fn retry_cost(
+        &self,
+        piece: &Piece,
+        index: ValidPieceIndex,
+        tracker: &PieceTracker,
+        helper: &PeerQueue,
+        counters: &AtomicPeerCounters,
+    ) -> Option<u64> {
+        if piece.exclusive? == self.addr || piece.retry_moved || self.allowance < CHUNK_SIZE {
+            return None;
+        }
+        let started = tracker.get_inflight(index)?.started;
+        let elapsed = self.now.saturating_duration_since(started);
+        let blocks = tracker.chunks().get_lengths().chunks_per_piece(index);
+        if elapsed < RETRY_AFTER || piece.next == 0 || piece.next > blocks / 4 {
+            return None;
+        }
+        let eta = helper.estimate_retry(started, blocks)?;
+        let remaining = (elapsed / piece.next).saturating_mul(blocks - piece.next);
+        if eta.saturating_mul(2) >= remaining
+            || counters
+                .downloaded_and_checked_bytes
+                .load(std::sync::atomic::Ordering::Relaxed)
+                == 0
+        {
+            return None;
+        }
+        // Charge even outstanding requests to the existing duplicate budget.
+        Some(u64::from(piece.next) * u64::from(CHUNK_SIZE) * DUPLICATE_COST)
     }
 
     fn fill_available(
@@ -369,19 +436,38 @@ fn priorities<'a>(
 }
 
 impl StreamRequests {
+    pub(super) fn verified(&mut self, contributors: &Contributors) {
+        let now = Instant::now();
+        for entry in &contributors.0 {
+            if let Some(addr) = entry.address {
+                let elapsed = entry.last_reply.duration_since(entry.first_request);
+                self.sources.verified(addr, entry.bytes, elapsed, now);
+            }
+        }
+    }
+
+    pub(super) fn preferred_peers(&self) -> Vec<PeerHandle> {
+        self.sources.preferred(Instant::now())
+    }
+
+    pub(super) fn take_retry_priority(&mut self, addr: PeerHandle) -> bool {
+        self.sources.take_retry(addr, Instant::now())
+    }
+
     fn fill(
         &mut self,
-        state: &TorrentStateLive,
+        handler: &super::PeerHandler,
         tracker: &mut PieceTracker,
         live: &LivePeerState,
-        addr: PeerHandle,
         limit: usize,
         allowance: u32,
     ) -> crate::Result<Fill> {
+        let state = &handler.state;
+        let addr = handler.addr;
         let peer = self
             .peers
             .entry(addr)
-            .or_insert_with(|| PeerQueue::new(live));
+            .or_insert_with(|| PeerQueue::new(live, handler.incoming));
         let slots = peer.slots(limit, live.seeder);
         if slots == 0 {
             return Ok(Fill::Full);
@@ -448,6 +534,33 @@ impl StreamRequests {
                 continue;
             };
 
+            if piece.exclusive.is_some()
+                && let Some(cost) =
+                    batch.retry_cost(piece, index, tracker, &self.peers[&addr], &handler.counters)
+                && cost <= self.credit
+                && tracker.chunks().get_have_pieces().as_slice()[preceding.clone()].all()
+                && piece
+                    .discard(index, state, tracker, &mut self.peers)
+                    .map_err(Error::Anyhow)?
+            {
+                self.credit -= cost;
+                let admission = state.admit_progressive_piece(tracker, index);
+                if !matches!(admission, Ok(true)) {
+                    self.pieces.remove(&index);
+                    self.retry_alone.insert(index);
+                    if let Err(error) = admission {
+                        tracing::error!(%error, "progressive retry admission failed");
+                    }
+                    return Ok(Fill::Retry);
+                }
+                tracker.reserve_piece(index, addr);
+                *piece = Piece {
+                    exclusive: Some(addr),
+                    retry_moved: true,
+                    ..Default::default()
+                };
+            }
+
             let peer = self.peers.get_mut(&addr).unwrap();
             if let Some(result) = batch.fill_available(piece, index, peer, tracker)? {
                 return Ok(result);
@@ -486,7 +599,11 @@ impl StreamRequests {
             && let Some(block) = piece.pending.get(&chunk.chunk_index)
             && let Some((winner, loser)) = block.response(addr)
         {
-            peer.received(winner);
+            let address = peer.dialable.then_some(addr);
+            let received = peer.received(winner);
+            piece
+                .contributors
+                .add(counters, address, chunk.size, winner.sent, received);
             if let Some(loser) = loser {
                 self.peers
                     .get_mut(&loser.peer)
@@ -494,7 +611,6 @@ impl StreamRequests {
                     .cancel(chunk, loser);
             }
             piece.pending.remove(&chunk.chunk_index);
-            piece.contributors.add(counters, chunk.size);
             self.credit = (self.credit + u64::from(chunk.size)).min(MAX_CREDIT);
             return Ok(true);
         }
@@ -601,7 +717,7 @@ impl super::PeerHandler {
                         ..
                     } = &mut **state;
                     let tracker = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
-                    stream_requests.fill(&self.state, tracker, live, self.addr, limit, allowance)
+                    stream_requests.fill(self, tracker, live, limit, allowance)
                 })
                 .ok_or(Error::PeerTaskDead)??;
 

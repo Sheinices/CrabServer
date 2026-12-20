@@ -1,4 +1,5 @@
 mod cache;
+mod peers;
 mod reader;
 mod trackers;
 mod webtorrent;
@@ -36,6 +37,7 @@ pub struct Engine {
     resolvers: Semaphore,
     readers: Arc<reader::ReaderLimits>,
     lists: trackers::TrackerLists,
+    peer_history: Arc<peers::PeerHistory>,
 }
 
 const QUANTUM: u64 = 16 * 1024;
@@ -74,6 +76,7 @@ impl Engine {
                 (u64::from(args.memory_mib) * MIB / QUANTUM) as usize,
             )),
             lists: trackers::TrackerLists::new(&args),
+            peer_history: Arc::default(),
             args,
             session: Mutex::new(None),
             resolvers: Semaphore::new(4),
@@ -149,19 +152,10 @@ impl Engine {
 
     pub async fn stop(&self) {
         let mut session = self.session.lock().await;
+        self.forget_peers(None);
         if let Some(old) = session.take() {
             old.stop().await;
         }
-    }
-
-    fn peers(&self, extra: &[SocketAddr]) -> Vec<SocketAddr> {
-        self.args
-            .peer
-            .iter()
-            .chain(extra)
-            .copied()
-            .take(128)
-            .collect()
     }
 
     pub async fn resolve(&self, record: &Record, settings: &Settings) -> Result<Metadata> {
@@ -171,7 +165,7 @@ impl Engine {
         let link = magnet(&record.hash, "", &trackers);
         let options = AddTorrentOptions {
             list_only: true,
-            initial_peers: Some(self.peers(&record.peers)),
+            initial_peers: Some(self.initial_peers(record, None, settings)),
             pending_trackers: self.pending_trackers(&trackers, record.private, settings),
             ..Default::default()
         };
@@ -226,10 +220,8 @@ impl Engine {
             cache::Cache::new(capacity, piece_length, total, None, Some(budget))?
         };
         let trackers = self.trackers(&record.trackers, meta.private, settings);
-        let mut peers = self.peers(&record.peers);
-        peers.extend_from_slice(&meta.peers);
         let options = AddTorrentOptions {
-            initial_peers: Some(peers),
+            initial_peers: Some(self.initial_peers(record, Some(meta), settings)),
             disable_pex: self.args.offline || settings.disable_pex,
             progressive_max_inflight_pieces: NonZeroUsize::new(
                 usize::try_from(capacity.div_ceil(meta.piece_length))?.clamp(1, 16),
@@ -249,6 +241,7 @@ impl Engine {
             handle,
             cache,
             self.readers.clone(),
+            self.peer_history.clone(),
             settings,
             cancel,
         ))

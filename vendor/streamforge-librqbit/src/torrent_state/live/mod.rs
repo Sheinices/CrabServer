@@ -40,6 +40,7 @@
 // > so don't lock them both at the same time at all, or at the worst lock them in the
 // > same order (peers one first, then the global one).
 
+mod dial_queue;
 pub mod peer;
 pub mod peers;
 pub mod stats;
@@ -198,7 +199,7 @@ pub struct TorrentStateLive {
     peer_semaphore: Arc<Semaphore>,
 
     // The queue for peer manager to connect to them.
-    peer_queue_tx: UnboundedSender<SocketAddr>,
+    dial_queue: dial_queue::DialQueue,
 
     finished_notify: Notify,
     new_pieces_notify: Notify,
@@ -231,7 +232,6 @@ impl TorrentStateLive {
         fatal_errors_tx: tokio::sync::oneshot::Sender<anyhow::Error>,
         cancellation_token: CancellationToken,
     ) -> anyhow::Result<Arc<Self>> {
-        let (peer_queue_tx, peer_queue_rx) = unbounded_channel();
         let session = paused
             .shared
             .session
@@ -295,7 +295,7 @@ impl TorrentStateLive {
                 paused.shared.options.peer_limit.unwrap_or(128),
             )),
             new_pieces_notify: Notify::new(),
-            peer_queue_tx,
+            dial_queue: Default::default(),
             finished_notify: Notify::new(),
             down_speed_estimator,
             up_speed_estimator,
@@ -344,7 +344,7 @@ impl TorrentStateLive {
         state.spawn(
             debug_span!(parent: state.shared.span.clone(), "peer_adder"),
             format!("[{}]peer_adder", state.shared.id),
-            state.clone().task_peer_adder(peer_queue_rx),
+            state.clone().task_peer_adder(),
         );
 
         state.spawn(
@@ -610,13 +610,10 @@ impl TorrentStateLive {
         Ok(())
     }
 
-    async fn task_peer_adder(
-        self: Arc<Self>,
-        mut peer_queue_rx: UnboundedReceiver<SocketAddr>,
-    ) -> crate::Result<()> {
+    async fn task_peer_adder(self: Arc<Self>) -> crate::Result<()> {
         let state = self;
         loop {
-            let addr = peer_queue_rx.recv().await.ok_or(Error::TorrentIsNotLive)?;
+            let (addr, permit) = state.dial_queue.next(&state.peer_semaphore).await?;
             if state.shared.options.disable_upload() && state.is_finished_and_no_active_streams() {
                 debug!(?addr, "ignoring peer as we are finished");
                 state.peers.mark_peer_not_needed(addr);
@@ -663,7 +660,6 @@ impl TorrentStateLive {
                 continue;
             }
 
-            let permit = state.peer_semaphore.clone().acquire_owned().await?;
             state.spawn(
                 debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
                 format!("[{}][addr={addr}]manage_peer", state.shared.id),
@@ -893,15 +889,15 @@ impl TorrentStateLive {
     }
 
     pub(crate) fn add_peer_if_not_seen(&self, addr: SocketAddr) -> crate::Result<bool> {
+        if self.cancellation_token.is_cancelled() {
+            return Err(Error::TorrentIsNotLive);
+        }
         match self.peers.add_if_not_seen(addr) {
             Some(handle) => handle,
             None => return Ok(false),
         };
 
-        self.peer_queue_tx
-            .send(addr)
-            .ok()
-            .ok_or(Error::TorrentIsNotLive)?;
+        self.dial_queue.push(addr, false);
         Ok(true)
     }
 
@@ -928,6 +924,17 @@ impl TorrentStateLive {
                 .map(|e| (e.key().to_string(), e.value().into()))
                 .collect(),
         }
+    }
+
+    /// Recent outgoing sources, ordered by verified delivery rate.
+    /// Private torrents never export addresses for a future session.
+    pub fn preferred_peers(&self) -> Vec<SocketAddr> {
+        if self.metadata.info.info().private {
+            return Vec::new();
+        }
+        self.lock_read("preferred peers")
+            .stream_requests
+            .preferred_peers()
     }
 
     pub async fn wait_until_completed(&self) {
@@ -1085,13 +1092,11 @@ impl TorrentStateLive {
     }
 
     pub(crate) fn reconnect_all_not_needed_peers(&self) {
-        self.peers
-            .states
-            .iter_mut()
-            .filter_map(|mut p| p.value_mut().reconnect_not_needed_peer(&self.peers))
-            .map(|socket_addr| self.peer_queue_tx.send(socket_addr))
-            .take_while(|r| r.is_ok())
-            .last();
+        for mut peer in self.peers.states.iter_mut() {
+            if let Some(addr) = peer.value_mut().reconnect_not_needed_peer(&self.peers) {
+                self.dial_queue.push(addr, false);
+            }
+        }
     }
 
     async fn task_send_pex_to_peer(
@@ -1479,6 +1484,7 @@ impl PeerHandler {
             }
         };
         let prev = pe.value_mut().take_state(peers);
+        let was_streaming = matches!(&prev, PeerState::Live(_)) && self.state.is_progressive_mode();
 
         match prev {
             PeerState::Connecting(_) => {}
@@ -1611,11 +1617,13 @@ impl PeerHandler {
                         })
                         .unwrap_or(false);
                     if should_requeue {
-                        self.state
-                            .peer_queue_tx
-                            .send(handle)
-                            .ok()
-                            .ok_or(Error::TorrentIsNotLive)?;
+                        let preferred = was_streaming
+                            && self
+                                .state
+                                .lock_write("prioritize productive reconnect")
+                                .stream_requests
+                                .take_retry_priority(handle);
+                        self.state.dial_queue.push(handle, preferred);
                     }
                     Ok::<_, Error>(())
                 },
@@ -2270,6 +2278,7 @@ impl PeerHandler {
                             .fetch_add(piece_len, Ordering::Relaxed);
 
                         if progressive {
+                            g.stream_requests.verified(&contributors);
                             state.streams.wake_streams_on_piece_completed(
                                 chunk_info.piece_index,
                                 state.metadata.lengths(),

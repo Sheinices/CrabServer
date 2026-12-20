@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     BLOCK, PIECE, Seeder, block_message, connect, connect_with_window, data, piece_message,
-    send_block,
+    piece_message_with_length, send_block,
 };
 
 struct Swarm {
@@ -34,6 +34,15 @@ impl Swarm {
 
     async fn with_limit(peers: &[&TcpListener], slots: usize, kib_per_second: u32) -> Result<Self> {
         let seed = Seeder::new(8 * PIECE).await?;
+        Self::with_seed(peers, seed, slots * PIECE, kib_per_second).await
+    }
+
+    async fn with_seed(
+        peers: &[&TcpListener],
+        seed: Seeder,
+        cache_size: usize,
+        kib_per_second: u32,
+    ) -> Result<Self> {
         let meta = Metadata::parse(seed.torrent.clone())?;
         seed.session.stop().await;
 
@@ -46,7 +55,7 @@ impl Swarm {
         let engine = Engine::new(Arc::new(args));
         let record = Record::new(meta.hash.clone());
         let settings = Settings {
-            cache_size: (slots * PIECE) as u64,
+            cache_size: cache_size as u64,
             reader_read_a_head: 100,
             responsive_mode: false,
             download_rate_limit: kib_per_second,
@@ -284,6 +293,39 @@ async fn parked_preload_recovers_stalled_blocks_after_the_first_piece() -> Resul
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn preferred_sources_rank_equal_verified_payloads_by_delivery_speed() -> Result<()> {
+    let slow = TcpListener::bind("127.0.0.1:0").await?;
+    let fast = TcpListener::bind("127.0.0.1:0").await?;
+    let swarm = Swarm::start(&[&slow, &fast], 2).await?;
+    let file = swarm.meta.file(1).unwrap();
+    let mut reader = swarm.live.reader(file, 0, (2 * PIECE) as u64).await?;
+
+    timeout(Duration::from_secs(5), async {
+        // Each peer has a different piece, so there is no duplicate race.
+        let mut first = connect(&slow, 78, 0x80).await?;
+        expect_piece(&mut first, 6, 0).await?;
+        let mut second = connect(&fast, 79, 0x40).await?;
+        expect_piece(&mut second, 6, 1).await?;
+        send_piece(&mut second, 1).await?;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        send_piece(&mut first, 0).await?;
+
+        let mut buf = vec![0; PIECE];
+        for index in 0..2 {
+            assert_eq!(reader.read(&mut buf).await?, PIECE);
+            assert_eq!(buf, data(index * PIECE, PIECE));
+        }
+        let ranked = swarm.live.handle.live().unwrap().preferred_peers();
+        assert_eq!(ranked, [fast.local_addr()?, slow.local_addr()?]);
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    drop(reader);
+    swarm.stop().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_budgeted_duplicate_wins_and_the_late_copy_cannot_overwrite_it() -> Result<()> {
     let slow = TcpListener::bind("127.0.0.1:0").await?;
     let fast = TcpListener::bind("127.0.0.1:0").await?;
@@ -418,6 +460,105 @@ async fn bad_shared_hash_retries_without_blame_on_the_last_sender() -> Result<()
     drop(reader);
     swarm.stop().await;
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn slow_single_source_retry_does_not_block_verified_lookahead() -> Result<()> {
+    let switched = retry_with_fast_peer_after(0).await?;
+    assert!(switched);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn isolated_retry_keeps_progress_beyond_the_duplicate_budget() -> Result<()> {
+    // Two pieces of 64 blocks and this prefix earn credit for only six
+    // duplicate blocks, even when the faster peer is ready to help.
+    let switched = retry_with_fast_peer_after(8).await?;
+    assert!(!switched);
+    Ok(())
+}
+
+async fn retry_with_fast_peer_after(prefix_blocks: usize) -> Result<bool> {
+    const SIZE: usize = 1024 * 1024;
+    let bad = TcpListener::bind("127.0.0.1:0").await?;
+    let slow = TcpListener::bind("127.0.0.1:0").await?;
+    let fast = TcpListener::bind("127.0.0.1:0").await?;
+    let seed =
+        Seeder::with_piece_length(vec![("movie.mp4", data(0, 2 * SIZE))], SIZE as u32).await?;
+    let swarm = Swarm::with_seed(&[&bad, &slow, &fast], seed, 2 * SIZE, 0).await?;
+    let mut reader = swarm
+        .live
+        .reader(swarm.meta.file(1).unwrap(), 0, (2 * SIZE) as u64)
+        .await?;
+
+    let switched = timeout(Duration::from_secs(5), async {
+        // A bad block from one of two peers requires an isolated retry.
+        let mut bad = connect_with_window(&bad, 75, 0x80, Some(2)).await?;
+        assert_eq!(block_message(&mut bad, 6).await?, (0, 0));
+        assert_eq!(block_message(&mut bad, 6).await?, (0, BLOCK));
+        let mut slow = connect_with_window(&slow, 76, 0x80, Some(1)).await?;
+        assert_eq!(block_message(&mut slow, 6).await?, (0, 2 * BLOCK));
+        let mut corrupt = piece_message(0, 0);
+        corrupt[13] ^= 0xff;
+        corrupt.extend_from_slice(&[0, 0, 0, 1, 0]);
+        bad.write_all(&corrupt).await?;
+        send_block(&mut slow, 0, 2 * BLOCK).await?;
+        for _ in 2..SIZE / BLOCK {
+            let (index, offset) = block_message(&mut slow, 6).await?;
+            assert_eq!(index, 0);
+            send_block(&mut slow, index, offset).await?;
+        }
+        assert_eq!(block_message(&mut slow, 6).await?, (0, 0));
+        for block in 0..prefix_blocks {
+            send_block(&mut slow, 0, block * BLOCK).await?;
+            assert_eq!(block_message(&mut slow, 6).await?, (0, (block + 1) * BLOCK));
+        }
+
+        // Every reply beats the block timeout. Keep that pace for long
+        // enough to allow a handoff, then finish the control run quickly.
+        let mut fast = connect(&fast, 77, 0xc0).await?;
+        let trickle = async {
+            for block in prefix_blocks..SIZE / BLOCK {
+                if block < prefix_blocks + 8 {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+                send_block(&mut slow, 0, block * BLOCK).await?;
+                if block + 1 < SIZE / BLOCK {
+                    assert_eq!(block_message(&mut slow, 6).await?, (0, (block + 1) * BLOCK));
+                }
+            }
+            Ok::<_, anyhow::Error>(false)
+        };
+        let recover = async {
+            for offset in (0..SIZE).step_by(BLOCK) {
+                assert_eq!(block_message(&mut fast, 6).await?, (1, offset));
+                fast.write_all(&piece_message_with_length(1, offset, SIZE))
+                    .await?;
+            }
+            // Restart from byte zero so that the retry still has a single source.
+            for offset in (0..SIZE).step_by(BLOCK) {
+                assert_eq!(block_message(&mut fast, 6).await?, (0, offset));
+                send_block(&mut fast, 0, offset).await?;
+            }
+            Ok::<_, anyhow::Error>(true)
+        };
+        let switched = tokio::select! {
+            result = trickle => result,
+            result = recover => result,
+        }?;
+        let mut buf = vec![0; BLOCK];
+        assert_eq!(reader.read(&mut buf).await?, BLOCK);
+        assert_eq!(buf, data(0, BLOCK));
+        assert_eq!(
+            swarm.live.cache.verified_in(0, (2 * SIZE) as u64),
+            (2 * SIZE) as u64
+        );
+        Ok::<_, anyhow::Error>(switched)
+    })
+    .await??;
+    drop(reader);
+    swarm.stop().await;
+    Ok(switched)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

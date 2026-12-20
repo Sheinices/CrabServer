@@ -10,7 +10,7 @@ use peer_binary_protocol::{Message, Request};
 use tokio::sync::Notify;
 
 use super::{LivePeerState, PeerHandle, PeerTx, WriterRequest, window::Window};
-use crate::{Error, peer_connection::RequestTicket};
+use crate::{Error, peer_connection::RequestTicket, stream_connect::ConnectionKind};
 
 // Two full CrabServer windows. Only a matching late reply uses up a slot.
 const LATE_REPLIES: usize = 512;
@@ -26,6 +26,7 @@ pub(super) struct Assignment {
 }
 
 pub(super) struct PeerQueue {
+    pub(super) dialable: bool,
     tx: PeerTx,
     slots: Arc<Notify>,
     negotiated: usize,
@@ -37,8 +38,9 @@ pub(super) struct PeerQueue {
 }
 
 impl PeerQueue {
-    pub(super) fn new(live: &LivePeerState) -> Self {
+    pub(super) fn new(live: &LivePeerState, incoming: bool) -> Self {
         Self {
+            dialable: !incoming && !matches!(live.connection_kind, ConnectionKind::WebRtc),
             tx: live.tx.clone(),
             slots: live.request_slots_changed(),
             negotiated: 0,
@@ -62,6 +64,14 @@ impl PeerQueue {
 
     pub(super) fn estimate(&self) -> Option<Duration> {
         self.window.estimate(self.pending)
+    }
+
+    pub(super) fn estimate_retry(&self, since: Instant, blocks: u32) -> Option<Duration> {
+        if self.last_reply? < since {
+            return None;
+        }
+        // Window::estimate includes the next block as well as the queue.
+        self.window.estimate(self.pending + blocks as usize - 1)
     }
 
     pub(super) fn blocks_before(&self, now: Instant, deadline: Duration) -> usize {
@@ -109,11 +119,12 @@ impl PeerQueue {
         }
     }
 
-    pub(super) fn received(&mut self, assignment: &Assignment) {
+    pub(super) fn received(&mut self, assignment: &Assignment) -> Instant {
         let now = Instant::now();
         self.last_reply = Some(now);
         self.window.observe(assignment.sent, now);
         self.release_slot(false);
+        now
     }
 
     pub(super) fn was_cancelled(&mut self, chunk: ChunkInfo) -> bool {
@@ -155,7 +166,7 @@ mod tests {
     fn only_a_request_committed_by_the_writer_needs_a_wire_cancel() {
         let (tx, mut rx) = unbounded_channel();
         let live = LivePeerState::new(Default::default(), tx, false, ConnectionKind::Tcp);
-        let mut peer = PeerQueue::new(&live);
+        let mut peer = PeerQueue::new(&live, false);
         let addr = "127.0.0.1:8081".parse().unwrap();
         let lengths = Lengths::new(65536, 65536).unwrap();
         let index = lengths.validate_piece_index(0).unwrap();

@@ -668,6 +668,9 @@ impl Library {
             self.store.remove(hash.map(str::to_owned)).await?;
         }
         self.detach(hash, keep_saved).await;
+        if !keep_saved {
+            self.engine.forget_peers(hash);
+        }
         self.changed();
         Ok(())
     }
@@ -728,8 +731,8 @@ impl Library {
             || old.trackers_list_url != next.trackers_list_url
             || old.use_tracker_mirrors != next.use_tracker_mirrors
             || old.retrackers_mode != next.retrackers_mode;
-        let reset_cache = reset_discovery
-            || old.disable_pex != next.disable_pex
+        let reset_peer_history = reset_discovery || old.disable_pex != next.disable_pex;
+        let reset_cache = reset_peer_history
             || old.cache_size != next.cache_size
             || old.use_disk != next.use_disk
             || old.remove_cache_on_drop != next.remove_cache_on_drop
@@ -767,6 +770,8 @@ impl Library {
         }
         if restart {
             self.engine.stop().await;
+        } else if reset_peer_history {
+            self.engine.forget_peers(None);
         }
         Ok(())
     }
@@ -783,6 +788,7 @@ impl Library {
 
     pub async fn expire(&self) {
         let _edit = self.edits.lock().await;
+        self.engine.expire_peers();
         let timeout = self.settings().timeout();
         let mut closing = Vec::new();
         self.entries.write().retain(|_, entry| {
