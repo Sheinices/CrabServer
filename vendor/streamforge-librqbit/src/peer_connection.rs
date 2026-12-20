@@ -1,7 +1,10 @@
 // Modified by CrabServer. See PATCH.md for MSE and bounded upload queues.
 use std::{
     net::SocketAddr,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -15,7 +18,7 @@ use librqbit_core::{
 };
 use parking_lot::RwLock;
 use peer_binary_protocol::{
-    Handshake, MAX_MSG_LEN, Message,
+    Handshake, MAX_MSG_LEN, Message, Request,
     extended::{
         ExtendedMessage, PeerExtendedMessageIds, handshake::ExtendedHandshake,
         ut_metadata::UtMetadata, ut_pex::UtPex,
@@ -58,9 +61,30 @@ pub trait PeerConnectionHandler {
     }
 }
 
+/// The writer and the scheduler race to take a queued request. A cancel
+/// that wins suppresses both wire messages. Otherwise the writer has
+/// committed to the request and a normal Cancel must follow it in FIFO order.
+#[derive(Clone, Debug)]
+pub struct RequestTicket(Arc<AtomicBool>);
+
+impl RequestTicket {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+
+    pub(crate) fn queued(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn take(&self) -> bool {
+        self.0.swap(false, Ordering::Relaxed)
+    }
+}
+
 #[derive(Debug)]
 pub enum WriterRequest {
     Message(Message<'static>),
+    Request(Request, Option<RequestTicket>),
     UtMetadata(UtMetadata<ByteBufOwned>),
     UtPex(UtPex<ByteBufOwned>),
     ReadChunkRequest(ChunkInfo, tokio::sync::OwnedSemaphorePermit),
@@ -405,14 +429,21 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 };
 
                 let len = match req {
-                    WriterRequest::Message(msg @ Message::Request(_)) => {
+                    WriterRequest::Request(request, ticket) => {
                         // Coalesce only requests already available. Never wait
                         // for another block, or pass a queued cancel or choke.
-                        let mut len = msg.serialize(&mut *write_buf, ext_msg_ids)?;
+                        if ticket.is_some_and(|ticket| !ticket.take()) {
+                            continue;
+                        }
+                        let mut len =
+                            Message::Request(request).serialize(&mut *write_buf, ext_msg_ids)?;
                         for _ in 1..64 {
                             match outgoing_chan.try_recv() {
-                                Ok(WriterRequest::Message(next @ Message::Request(_))) => {
-                                    len += next.serialize(&mut write_buf[len..], ext_msg_ids)?;
+                                Ok(WriterRequest::Request(next, ticket)) => {
+                                    if ticket.is_none_or(|ticket| ticket.take()) {
+                                        len += Message::Request(next)
+                                            .serialize(&mut write_buf[len..], ext_msg_ids)?;
+                                    }
                                 }
                                 Ok(other) => {
                                     pending = Some(other);

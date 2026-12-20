@@ -178,9 +178,12 @@ impl Live {
         let server_slot = self.limits.reserve(background)?;
         let mut stream = timeout(
             self.timeout,
-            self.handle
-                .clone()
-                .stream_with_read_ahead_at(file.engine_index, offset, ahead.max(1)),
+            self.handle.clone().stream_with_read_ahead_until(
+                file.engine_index,
+                offset,
+                ahead.max(1),
+                Some(offset + length),
+            ),
         )
         .await??;
         if self.responsive && !background {

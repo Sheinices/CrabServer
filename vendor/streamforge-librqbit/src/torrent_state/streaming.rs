@@ -44,16 +44,22 @@ impl StreamState {
         lengths.compute_current_piece(self.position, self.file_abs_offset)
     }
 
-    fn queue<'a>(&self, lengths: &'a Lengths) -> impl Iterator<Item = ValidPieceIndex> + use<'a> {
+    fn window(&self, lengths: &Lengths) -> std::ops::Range<u32> {
         let start = self.file_abs_offset + self.position.min(self.file_len);
         let end = start
             .saturating_add(self.read_ahead_bytes)
             .min(self.file_abs_offset + self.file_len);
         let dpl = lengths.default_piece_length();
+        if start == end {
+            return 0..0;
+        }
         let start_id = (start / dpl as u64).try_into().unwrap();
         let end_id = end.div_ceil(dpl as u64).try_into().unwrap();
-        (start_id..end_id)
-            .filter(move |_| start < end)
+        start_id..end_id
+    }
+
+    fn queue<'a>(&self, lengths: &'a Lengths) -> impl Iterator<Item = ValidPieceIndex> + use<'a> {
+        self.window(lengths)
             .filter_map(|i| lengths.validate_piece_index(i))
     }
 }
@@ -81,6 +87,10 @@ impl TorrentStreams {
         self.streams
             .iter()
             .any(|stream| stream.queue(lengths).next() == Some(piece))
+    }
+
+    pub(crate) fn windows(&self, lengths: &Lengths) -> Vec<std::ops::Range<u32>> {
+        self.streams.iter().map(|s| s.window(lengths)).collect()
     }
 
     // Visit each stream's current piece before any stream's read-ahead.
@@ -427,6 +437,19 @@ impl ManagedTorrent {
         position: u64,
         read_ahead_bytes: u64,
     ) -> anyhow::Result<FileStream> {
+        self.stream_with_read_ahead_until(file_id, position, read_ahead_bytes, None)
+            .await
+    }
+
+    /// Limit both reads and scheduling to an exclusive file-relative end.
+    /// Keep this bound fixed as the reader advances through a closed HTTP range.
+    pub async fn stream_with_read_ahead_until(
+        self: Arc<Self>,
+        file_id: usize,
+        position: u64,
+        read_ahead_bytes: u64,
+        end: Option<u64>,
+    ) -> anyhow::Result<FileStream> {
         anyhow::ensure!(read_ahead_bytes > 0, "read-ahead window must be positive");
         // Streams need live or paused state, so wait out the initial check
         // of existing data instead of failing while it runs.
@@ -440,7 +463,8 @@ impl ManagedTorrent {
             |files, fi| (fi.len, fi.offset_in_torrent, files.is_memory_backed()),
             &metadata,
         )?;
-        anyhow::ensure!(position <= fd_len, "invalid initial stream position");
+        let end = end.unwrap_or(fd_len);
+        anyhow::ensure!(position <= end && end <= fd_len, "invalid stream range");
         let streams = self.streams()?;
         let blocking_permit = self.shared().spawner.semaphore().acquire_owned().await?;
         let s = FileStream {
@@ -451,7 +475,7 @@ impl ManagedTorrent {
             file_id,
             position,
 
-            file_len: fd_len,
+            file_len: end,
             file_torrent_abs_offset: fd_offset,
             _blocking_permit: blocking_permit,
             torrent: self,
@@ -466,7 +490,7 @@ impl ManagedTorrent {
                 file_id,
                 position,
                 waker: None,
-                file_len: fd_len,
+                file_len: end,
                 file_abs_offset: fd_offset,
             },
         );
@@ -503,19 +527,18 @@ impl FileStream {
     }
 
     fn set_position(&mut self, new_pos: u64) {
-        let changed = self.position != new_pos;
         self.position = new_pos;
-        self.streams
-            .streams
-            .get_mut(&self.stream_id)
-            .unwrap()
-            .value_mut()
-            .position = new_pos;
-
-        if changed {
-            if let Some(live) = self.torrent.live() {
-                live.notify_progressive_reader_changed();
-            }
+        let lengths = self.metadata.lengths();
+        let changed = {
+            let mut stream = self.streams.streams.get_mut(&self.stream_id).unwrap();
+            let old = stream.window(lengths);
+            stream.position = new_pos;
+            old != stream.window(lengths)
+        };
+        // A short read inside the same piece usually changes neither end
+        // of the queue. Avoid waking all connected peers in that case.
+        if changed && let Some(live) = self.torrent.live() {
+            live.notify_progressive_reader_changed();
         }
     }
 

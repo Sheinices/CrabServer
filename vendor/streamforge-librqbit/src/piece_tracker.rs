@@ -30,29 +30,14 @@ use crate::{
 pub struct InflightPiece {
     pub peer: PeerHandle,
     pub started: Instant,
-    last_progress: Instant,
 }
 
 impl InflightPiece {
     fn new(peer: PeerHandle) -> Self {
-        let now = Instant::now();
         Self {
             peer,
-            started: now,
-            last_progress: now,
+            started: Instant::now(),
         }
-    }
-
-    fn can_speed_up(&self, average: Option<Duration>) -> bool {
-        // A proven peer can finish a slow piece, even if a few blocks
-        // are still trickling in. Untested peers only take stalled work.
-        if let Some(average) = average {
-            let threshold = average.saturating_mul(3).max(Duration::from_millis(1500));
-            if self.started.elapsed() >= threshold {
-                return true;
-            }
-        }
-        self.last_progress.elapsed() >= Duration::from_secs(4)
     }
 }
 
@@ -98,7 +83,8 @@ where
 /// Wraps a [`ChunkTracker`] with tracking of which pieces are currently being downloaded
 /// (in-flight) and by which peer. This ensures that:
 ///
-/// - A piece is only assigned to one peer at a time (unless stolen)
+/// - A conventional download has one owner per piece. In progressive mode
+///   the first peer reserves the piece and the stream scheduler owns its blocks.
 /// - Pieces are properly requeued when a peer dies
 /// - State transitions maintain invariants
 pub struct PieceTracker {
@@ -197,37 +183,12 @@ impl PieceTracker {
         S: Fn(ValidPieceIndex) -> bool,
         A: FnMut(&mut Self, ValidPieceIndex) -> anyhow::Result<bool>,
     {
-        if let Some(limit) = self.progressive_limit {
-            let full = self
-                .inflight
-                .len()
-                .saturating_add(self.progressive_verifying.len())
-                >= limit.get();
-
+        if self.progressive_limit.is_some() {
             for piece in &mut req.priority_pieces {
-                if self.chunks.is_piece_have(piece)
-                    || self.progressive_verifying.contains(&piece)
-                    || !(req.peer_has_piece)(piece)
-                {
-                    continue;
+                if !self.has_progressive_capacity() {
+                    break;
                 }
-
-                // Only rescue pieces still requested by a reader. Transfer
-                // the existing reservation, including all written blocks.
-                if let Some(owner) = self.inflight.get_mut(&piece) {
-                    if owner.peer != req.peer
-                        && owner.can_speed_up(req.peer_avg_time)
-                        && (req.can_steal)(piece)
-                    {
-                        let from_peer = owner.peer;
-                        *owner = InflightPiece::new(req.peer);
-                        return Ok(AcquireResult::Stolen { piece, from_peer });
-                    }
-                    continue;
-                }
-
-                if full {
-                    // A later piece may still have a reservation to take over.
+                if !self.needs_reservation(piece) || !(req.peer_has_piece)(piece) {
                     continue;
                 }
                 if !admit(self, piece)? {
@@ -235,7 +196,6 @@ impl PieceTracker {
                 }
                 return Ok(self.reserve_piece(piece, req.peer));
             }
-
             return Ok(AcquireResult::NoneAvailable);
         }
 
@@ -276,8 +236,24 @@ impl PieceTracker {
         Ok(AcquireResult::NoneAvailable)
     }
 
+    pub(crate) fn has_progressive_capacity(&self) -> bool {
+        self.progressive_limit.is_some_and(|limit| {
+            self.inflight.len() + self.progressive_verifying.len() < limit.get()
+        })
+    }
+
+    pub(crate) fn needs_reservation(&self, piece: ValidPieceIndex) -> bool {
+        !self.chunks.is_piece_have(piece)
+            && !self.inflight.contains_key(&piece)
+            && !self.progressive_verifying.contains(&piece)
+    }
+
     /// Reserve a piece: remove from queue, add to inflight.
-    fn reserve_piece(&mut self, piece: ValidPieceIndex, peer: PeerHandle) -> AcquireResult {
+    pub(crate) fn reserve_piece(
+        &mut self,
+        piece: ValidPieceIndex,
+        peer: PeerHandle,
+    ) -> AcquireResult {
         self.chunks.reserve_needed_piece(piece);
         self.inflight.insert(piece, InflightPiece::new(peer));
         AcquireResult::Reserved(piece)
@@ -407,6 +383,13 @@ impl PieceTracker {
             .collect()
     }
 
+    /// Forget unverified blocks after the caller has excluded concurrent writers.
+    pub(crate) fn abandon_piece(&mut self, piece: ValidPieceIndex) {
+        if self.inflight.remove(&piece).is_some() {
+            self.chunks.mark_piece_broken_if_not_have(piece);
+        }
+    }
+
     /// Release all pieces owned by a peer (on peer death).
     ///
     /// Moves all pieces owned by the peer from IN_FLIGHT back to QUEUED.
@@ -417,8 +400,7 @@ impl PieceTracker {
 
         let count = pieces_to_release.len();
         for piece in pieces_to_release {
-            self.inflight.remove(&piece);
-            self.chunks.mark_piece_broken_if_not_have(piece);
+            self.abandon_piece(piece);
         }
         count
     }
@@ -449,14 +431,7 @@ impl PieceTracker {
         &mut self,
         piece: &Piece<ByteBuf<'_>>,
     ) -> Option<ChunkMarkingResult> {
-        let marked = self.chunks.mark_chunk_downloaded(piece)?;
-        if self.progressive_limit.is_some()
-            && let Some(index) = self.chunks.get_lengths().validate_piece_index(piece.index)
-            && let Some(owner) = self.inflight.get_mut(&index)
-        {
-            owner.last_progress = Instant::now();
-        }
-        Some(marked)
+        self.chunks.mark_chunk_downloaded(piece)
     }
 
     /// Update which files are selected for download.

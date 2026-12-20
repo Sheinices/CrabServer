@@ -16,6 +16,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::common::{Seeder, data};
 
+#[path = "scheduling.rs"]
+mod scheduling;
+
 const PIECE: usize = 64 * 1024;
 const BLOCK: usize = 16 * 1024;
 
@@ -112,7 +115,7 @@ async fn batched_requests_preserve_order_and_the_negotiated_window() -> Result<(
     let meta = Metadata::parse(seed.torrent.clone())?;
     seed.session.stop().await;
 
-    for (advertised, expected) in [(None, 48), (Some(3), 3)] {
+    for (advertised, expected) in [(None, 8), (Some(3), 3)] {
         let dir = tempfile::tempdir()?;
         let peer = TcpListener::bind("127.0.0.1:0").await?;
         let args = Args::parse_from([

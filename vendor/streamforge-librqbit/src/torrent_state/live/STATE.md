@@ -37,7 +37,7 @@ Tracks piece/chunk download progress. Wrapped by `PieceTracker`.
 | `queue_pieces` | `BitVec` | Pieces needed but not currently being downloaded |
 | `chunk_status` | `BitVec` | Per-chunk completion status |
 
-### 3. `inflight_requests` (in `LivePeerState`)
+### 3. `inflight_requests` (conventional downloads in `LivePeerState`)
 
 ```rust
 HashSet<ChunkInfo>  // aka InflightRequest
@@ -55,6 +55,34 @@ Per-peer tracking of which chunks have been requested from this peer. Used for:
 - Detecting unexpected data ("peer sent us a piece we did not ask")
 - Cleanup when peer dies
 
+### 4. `StreamRequests` (progressive downloads in `TorrentStateLocked`)
+
+Progressive downloads have one reservation per piece in `PieceTracker`.
+The original reserving peer can disconnect while other peers finish the
+piece. The block assignments in `streaming/mod.rs` determine which replies
+are valid. They share the torrent lock with the reservations and the chunk
+bitmap. Peer queues store their own writer channel and slot notifier, so
+cancelling another request never takes a second peer table lock.
+
+1. A snapshot of the active reader windows is refreshed on registration,
+   removal and a change of either piece boundary. A closed byte range keeps
+   its exclusive end. The scheduler visits all current pieces before lookahead.
+2. The cursor issues each new block once. A disconnect or choke returns
+   outstanding holes to the retry queue. A second copy of a delayed current
+   block requires credit from accepted bytes. A stalled request can also
+   be reassigned, cancelling its previous assignments.
+3. The writer and cancellation path atomically claim each request ticket.
+   If cancellation wins, the writer skips the request. Otherwise a Cancel
+   follows it, and the queue remembers the exact block for a late reply.
+4. The first valid response removes the block from the pending map, cancels
+   the other copy and takes a shared piece guard before releasing the
+   torrent lock. The bitmap is updated only after storage succeeds. An
+   invalid hash with multiple contributors triggers a single-source retry.
+5. A seek or close cancels work outside every reader's window. If necessary
+   an active read can displace an incomplete lookahead, protecting each
+   reader's current piece. Discard requires a nonblocking exclusive piece
+   guard. An active writer rechecks deferred pruning after the write.
+
 ## Piece State Invariant
 
 A piece is in exactly ONE of these states:
@@ -62,6 +90,7 @@ A piece is in exactly ONE of these states:
 ```
 have[piece] = true                    → COMPLETED (verified)
 inflight.contains(piece)              → IN_FLIGHT (being downloaded)
+progressive_verifying.contains(piece) → VERIFYING (still charged to the limit)
 queue_pieces[piece] = true            → QUEUED (needed, waiting)
 none of the above                     → NOT_NEEDED (deprioritized)
 ```
@@ -70,11 +99,11 @@ These are **disjoint** - a piece is never in multiple states simultaneously. Thi
 
 ### Chunk-Piece Consistency
 
-If `inflight_requests` contains chunks for piece P, then:
+For conventional downloads, if `inflight_requests` contains chunks for piece P, then:
 - `inflight[P].peer` should equal this peer's address
 - OR the piece was just stolen (transient state during steal)
 
-## State Transitions
+## Conventional Download State Transitions
 
 ### Normal Download Flow
 
@@ -219,7 +248,7 @@ if let Some((from_peer, piece)) = steal_info {
 
 Care must be taken when modifying state transition logic to maintain this ordering.
 
-### Acquire Strategy
+### Conventional Acquire Strategy
 
 `PieceTracker::acquire_piece()` uses a three-phase strategy:
 
