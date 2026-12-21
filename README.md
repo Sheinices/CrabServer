@@ -1,6 +1,6 @@
 # CrabServer
 
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Sheinices/CrabServer)
+[<img src="https://devin.ai/assets/askdeepwiki.png" alt="Ask DeepWiki" height="20">](https://deepwiki.com/Sheinices/CrabServer)
 
 CrabServer позволяет смотреть видео из торрента, пока оно загружается.
 К серверу можно подключить **PRISMA**, **Lampa**, **VoKino** и другие
