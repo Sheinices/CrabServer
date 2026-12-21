@@ -296,7 +296,7 @@ jobs:
             fi
             echo "Downloading $file bytes $start-$end of $GST_BYTES"
             range=$(curl --http1.1 --fail --location --silent --show-error \
-              --connect-timeout 20 --max-time 180 --retry 4 --retry-all-errors \
+              --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 4 --retry-all-errors \
               --range "$start-$end" --output "$file.part" --write-out '%header{content-range}' "$url")
             bytes=$(wc -c < "$file.part")
             if [[ -z "$range" ]] && (( bytes == GST_BYTES )); then
