@@ -2441,6 +2441,38 @@ CrabPlay в списке приложений Android. В этом режиме 
 <a href="#api--управление"><code>preload=external</code></a>. Если на медленных раздачах видео
 часто останавливается сразу после старта, отключите адаптивную предзагрузку
 и выберите подходящий процент кэша вручную.</p>
+<h2 id="crabplay--фон-и-логотип-из-другого-приложения">Фон и логотип из другого приложения</h2>
+<p>Чтобы CrabPlay показывал фон и логотип во время предзагрузки, добавьте
+передачу изображений в код приложения, которое открывает торрент.
+Одной magnet-ссылки или идентификатора TMDB недостаточно. Менять настройки
+CrabServer для этого не нужно.</p>
+<p>Сформируйте полные ссылки HTTP или HTTPS с учётом прокси, выбранного в клиенте.
+Укажите фон в <code>movie.background_image</code>, логотип в <code>movie.logo</code> и постер в <code>movie.img</code>.
+Передайте JSON строкой через <code>putExtra(&quot;data&quot;, …)</code>. В примере на Kotlin
+приложение уже создало <code>intent</code> с действием <code>Intent.ACTION_VIEW</code> и ссылкой
+на торрент в <code>intent.data</code>.</p>
+<pre><code class="language-kotlin">val movie = org.json.JSONObject()
+    .put(&quot;background_image&quot;, backgroundUrl)
+    .put(&quot;logo&quot;, logoUrl)
+    .put(&quot;img&quot;, posterUrl)
+
+val metadata = org.json.JSONObject().put(&quot;movie&quot;, movie)
+intent.putExtra(&quot;data&quot;, metadata.toString())
+intent.putExtra(&quot;title&quot;, title)
+intent.putExtra(&quot;poster&quot;, posterUrl)
+startActivity(intent)
+</code></pre>
+<p>Если клиент уже передаёт <code>data</code>, дополните существующий объект <code>movie</code>,
+сохранив остальные поля. Для веб-клиента достаточно изменить JavaScript,
+если Android-оболочка уже передаёт <code>data</code> целиком.</p>
+<p>CrabPlay также понимает относительные пути TMDB в <code>movie.backdrop_path</code>
+и <code>movie.logo_path</code>. Для этого передайте в <code>movie.img</code> или <code>poster</code> полную
+ссылку на постер с путём вида <code>/t/p/w500/poster.jpg</code>. CrabPlay возьмёт
+из неё адрес сервера и путь до <code>/t/p/</code>.</p>
+<p>Если фон недоступен, CrabPlay использует постер. При отсутствии логотипа
+на экране останется название. Для проверки включите в CrabPlay
+<strong>Настройки → Оформление → Показывать обложки</strong> и откройте торрент
+из своего приложения.</p>
 <h2 id="crabplay--удалённый-сервер">Удалённый сервер</h2>
 <ol>
 <li><a href="#access">Запустите CrabServer в домашней сети</a> на ПК или сервере.</li>
