@@ -279,11 +279,37 @@ jobs:
         working-directory: ${{ runner.temp }}
         env:
           GST_VERSION: '1.28.10'
+          GST_BYTES: '157284868'
           GST_SHA256: aefcfc170d13fdefc88823bfd0705da5e6cf7d9e99fd4c6f97145777aa3a67b9
         run: |
           file="gstreamer-1.0-$GST_VERSION-universal.pkg"
-          curl --fail --location --retry 4 --retry-all-errors --output "$file" \
-            "https://gstreamer.freedesktop.org/data/pkg/osx/$GST_VERSION/$file"
+          url="https://gstreamer.freedesktop.org/data/pkg/osx/$GST_VERSION/$file"
+          # Full HTTP/2 downloads have repeatedly stopped at 64 MiB on macOS runners.
+          # Retry each range independently and append only complete responses.
+          chunk=$((32 * 1024 * 1024))
+          trap 'rm -f "$file.part"' EXIT
+          : > "$file"
+          for ((start = 0; start < GST_BYTES; start += chunk)); do
+            end=$((start + chunk - 1))
+            if (( end >= GST_BYTES )); then
+              end=$((GST_BYTES - 1))
+            fi
+            echo "Downloading $file bytes $start-$end of $GST_BYTES"
+            range=$(curl --http1.1 --fail --location --silent --show-error \
+              --connect-timeout 20 --max-time 180 --retry 4 --retry-all-errors \
+              --range "$start-$end" --output "$file.part" --write-out '%header{content-range}' "$url")
+            bytes=$(wc -c < "$file.part")
+            if [[ -z "$range" ]] && (( bytes == GST_BYTES )); then
+              # A mirror may ignore Range and return the entire package.
+              mv "$file.part" "$file"
+              break
+            fi
+            if [[ "$range" != "bytes $start-$end/$GST_BYTES" ]] || (( bytes != end - start + 1 )); then
+              echo "::error::Unexpected GStreamer response for bytes $start-$end ($range, $bytes bytes)"
+              exit 1
+            fi
+            cat "$file.part" >> "$file"
+          done
           echo "$GST_SHA256  $file" | shasum -a 256 --check
           sudo installer -pkg "$file" -target /
 
