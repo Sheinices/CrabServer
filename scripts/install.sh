@@ -22,7 +22,7 @@ install_crabserver() {
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     url=https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.py
-    installer_sha256=e6ca302735321633fa301769a1a36622c77d410d02b02885058898419a203f30
+    installer_sha256=9bc8fc42167ddc3163b58b92f8316cb0d49ef3d7f40c0138fa5fda20130d50d2
     curl -fsSL --proto '=https' --proto-redir '=https' "$url?sha256=$installer_sha256" -o "$tmp/install.py"
     if ! (cd "$tmp" && printf '%s  install.py\n' "$installer_sha256" | sha256sum -c --status -); then
         echo 'Сумма установщика не совпадает. Повторите команду. / Installer checksum mismatch. Try again.' >&2

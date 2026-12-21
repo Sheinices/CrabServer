@@ -116,9 +116,9 @@ Gradle и статьи перед выпуском не требуется.
 
 | Цель | Инструменты и команда |
 | --- | --- |
-| macOS | На Mac запустите `./scripts/package-macos.sh`. При наличии GStreamer скрипт добавит модуль. |
-| Linux ARM64 и x86-64 | Установите Zig и `cargo-zigbuild`. Добавьте цели Rust `aarch64-unknown-linux-musl` и `x86_64-unknown-linux-musl`. Выполните `./scripts/package-linux.sh`. |
-| Windows x64 | [LLVM-MinGW и скрипт упаковки](windows.md#кросс-сборка) |
+| macOS | На Mac запустите `./scripts/package-macos.sh`. Можно указать `arm64` или `x86_64` и установить соответствующую цель Rust через `rustup target add`. Для модуля GStreamer нужен runtime с той же архитектурой. |
+| Linux ARM64, ARMv7 и x86-64 | Установите Zig и `cargo-zigbuild`. Выполните `rustup target add aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf x86_64-unknown-linux-musl`, затем `./scripts/package-linux.sh`. |
+| Windows x64 и x86 | [LLVM-MinGW и скрипт упаковки](windows.md#кросс-сборка) |
 | Нативный GStreamer | [Системные библиотеки, сборка модуля и подключение](gstreamer.md#сборка-из-исходников) |
 | iOS и tvOS | [Сборка XCFramework](apple.md#сборка-из-исходников) |
 | Android | [Сборка AAR](android.md#сборка-из-исходников) |

@@ -1,14 +1,14 @@
-# Windows x64
+# Windows x64 и x86
 
-[Все руководства](README.md) · [Скачать через PowerShell](install.md#windows-x64) · [Подключить телевизор](usage.md) · [GStreamer](#gstreamer)
+[Все руководства](README.md) · [Скачать через PowerShell](install.md#windows) · [Подключить телевизор](usage.md) · [GStreamer](#gstreamer)
 
 ## Установка
 
-1. Сохраните `CrabServer-windows-amd64.zip`. Этот архив подходит для
-   64-битных ПК с процессорами Intel или AMD.
+1. Для 64-битной Windows на Intel или AMD скачайте `CrabServer-windows-amd64.zip`.
+   Для 32-битной Windows выберите `CrabServer-windows-386.zip`.
 2. Если в выпуске есть файл `.sha256`, сравните опубликованную сумму
    с результатом команды `Get-FileHash .\CrabServer-windows-amd64.zip -Algorithm SHA256`
-   в PowerShell из папки загрузки.
+   в PowerShell из папки загрузки. Для x86 замените `amd64` на `386`.
 3. Нажмите на архив правой кнопкой и выберите **Извлечь всё**.
    Откройте распакованную папку, где находится `CrabServer.exe`.
    Введите `powershell` в адресной строке Проводника и нажмите **Enter**.
@@ -68,7 +68,11 @@
 
 ## GStreamer
 
-Для этого режима выберите комплект с `crabserver-gst.exe`. Ему нужны
+Модуль `crabserver-gst.exe` входит в сборку x64. На 32-битной Windows
+доступны прямой поток и HLS через внешний FFmpeg. Если после обновления
+из панели модуля нет, распакуйте ZIP той же версии целиком.
+
+Для запуска модуля нужны
 библиотеки и плагины GStreamer x64, совместимые с MinGW, в том числе
 `libgstreamer-1.0-0.dll` и `libgstapp-1.0-0.dll`. DLL и драйвер видеокарты
 устанавливаются отдельно. Путь ниже замените на путь к своему комплекту.
@@ -89,12 +93,14 @@ $env:GST_PLUGIN_SYSTEM_PATH = "$gst\lib\gstreamer-1.0"
 ## Кросс-сборка
 
 Для сборки из исходников откройте корень проекта. Скрипт использует Python 3, Rust и [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw).
-Укажите каталог распакованного компилятора и каталог `bin` с DLL
+Укажите каталог распакованного компилятора и для x64 каталог `bin` с DLL
 GStreamer. Для варианта только с основным сервером опустите `--gst-bin`.
+Для x86 этот параметр недоступен.
 
 ```sh
-rustup target add x86_64-pc-windows-gnullvm
+rustup target add x86_64-pc-windows-gnullvm i686-pc-windows-gnullvm
 python3 scripts/package-windows.py --llvm-mingw /path/to/llvm-mingw --gst-bin /path/to/gstreamer/bin
+python3 scripts/package-windows.py --llvm-mingw /path/to/llvm-mingw --arch 386
 ```
 
 При сборке модуль получает таблицы экспорта из предоставленных DLL, а

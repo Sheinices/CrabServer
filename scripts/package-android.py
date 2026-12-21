@@ -19,9 +19,11 @@ from version import android_code, project_version
 
 
 ABIS = [
-    ("aarch64-linux-android", "arm64-v8a"),
-    ("x86_64-linux-android", "x86_64"),
-    ("armv7-linux-androideabi", "armeabi-v7a"),
+    # Rust target, Android directory, ELF class and e_machine.
+    ("aarch64-linux-android", "arm64-v8a", 2, 183),
+    ("armv7-linux-androideabi", "armeabi-v7a", 1, 40),
+    ("i686-linux-android", "x86", 1, 3),
+    ("x86_64-linux-android", "x86_64", 2, 62),
 ]
 VERIFIER = "0.2.0"
 VERIFIER_URL = (
@@ -87,7 +89,16 @@ def android_env(tools, target):
     return env
 
 
-def verify(tools, library):
+def verify(tools, library, elf_class, machine):
+    with library.open("rb") as source:
+        header = source.read(20)
+    if (
+        len(header) != 20
+        or header[:6] != b"\x7fELF" + bytes([elf_class, 1])
+        or int.from_bytes(header[18:20], "little") != machine
+    ):
+        raise RuntimeError(f"Unexpected Android ELF architecture in {library}")
+
     readelf = tools / "llvm-readelf"
     names = output(readelf, "--dyn-syms", "--wide", library)
     for method in [
@@ -125,10 +136,10 @@ def main():
         aar.mkdir()
         compile_java(platform_jar, work, aar)
         verifier(args.verifier_aar, aar / "libs")
-        for target, abi in ABIS:
+        for target, abi, elf_class, machine in ABIS:
             products = build(target, "cdylib", android_env(tools, target), "android")
             library = products / "libcrabserver_kit.so"
-            verify(tools, library)
+            verify(tools, library, elf_class, machine)
             folder = aar / "jni" / abi
             folder.mkdir(parents=True)
             shutil.copyfile(library, folder / library.name)

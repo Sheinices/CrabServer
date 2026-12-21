@@ -630,16 +630,39 @@ def prepare_accounts(binary, accounts):
     return prepared
 
 
-def asset_name():
+def linux_arch():
     machine = platform.machine().lower()
-    arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}.get(machine)
-    require(
-        arch and sys.maxsize > 2**32,
-        "Нет 64-битной сборки для {machine}.",
-        "There is no 64-bit build for {machine}.",
+    if machine in ("armv7l", "armv8l"):
+        return "arm7"
+    if machine in ("aarch64", "arm64"):
+        # A 32-bit distribution can run on a 64-bit ARM kernel.
+        return "arm64" if sys.maxsize > 2**32 else "arm7"
+    if machine in ("x86_64", "amd64") and sys.maxsize > 2**32:
+        return "amd64"
+    raise InstallError(tr(
+        "Нет сборки для этой системы ({machine}).",
+        "No build is available for this system ({machine}).",
         machine=machine,
-    )
-    return f"CrabServer-linux-{arch}.tar.gz"
+    ))
+
+
+def asset_name():
+    return f"CrabServer-linux-{linux_arch()}.tar.gz"
+
+
+def media_options():
+    options = [
+        ("direct", tr("Прямой поток без перекодирования", "Direct streaming without transcoding")),
+    ]
+    if linux_arch() != "arm7":
+        gst = tr(
+            "GStreamer для HLS, выбора звука и передачи 4K без перекодирования",
+            "GStreamer for HLS, audio track selection and 4K without video transcoding",
+        )
+        options.append(("gst", gst))
+    ffmpeg = tr("FFmpeg для HLS с перекодированием видео", "FFmpeg for HLS transcoding")
+    options.append(("ffmpeg", ffmpeg))
+    return options
 
 
 def open_url(url):
@@ -1114,18 +1137,11 @@ class Settings:
         self.memory = number(
             tr("Максимум памяти для кэша, МиБ", "Maximum cache memory, MiB"), self.memory, 1, 32768,
         )
-        gst = tr(
-            "GStreamer для HLS, выбора звука и передачи 4K без перекодирования",
-            "GStreamer for HLS, audio track selection and 4K without video transcoding",
-        )
+        options = media_options()
         self.media = choose(
             tr("Как передавать видео?", "How should CrabServer stream video?"),
-            [
-                ("direct", tr("Прямой поток без перекодирования", "Direct streaming without transcoding")),
-                ("gst", gst),
-                ("ffmpeg", tr("FFmpeg для HLS с перекодированием видео", "FFmpeg for HLS transcoding")),
-            ],
-            self.media,
+            options,
+            self.media if self.media in dict(options) else "direct",
         )
         if docker and not self.vps_host and not self.proxy:
             say(

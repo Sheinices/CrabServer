@@ -11,7 +11,8 @@
 Распакуйте `CrabServer-android.zip`. Скопируйте `CrabServerKit.aar` в
 `app/libs/` вашего проекта. При наличии отдельной AAR можно взять её
 из того же выпуска. Подключайте одну копию. Минимальный уровень API — 24
-(Android 7.0). Поддерживаются `arm64-v8a`, `armeabi-v7a` и `x86_64`.
+(Android 7.0). Поддерживаются `arm64-v8a`, `armeabi-v7a`, `x86` и `x86_64`.
+Для 32-битного Android x86 проверьте наличие `jni/x86/libcrabserver_kit.so` внутри AAR.
 
 В `app/build.gradle.kts` проекта с Kotlin добавьте [локальную библиотеку](https://developer.android.com/studio/projects/android-library)
 и зависимости для примера. Если в приложении уже есть корутины и Media3,
@@ -233,7 +234,7 @@ JDK 17, Android SDK Platform 36, NDK, Python 3 и Rust с `rustup`.
 исходников CrabServer выполните
 
 ```sh
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
 python3 scripts/package-android.py
 ```
 
@@ -286,9 +287,10 @@ unzip -jo app/libs/CrabServerKit.aar libs/rustls-platform-verifier-0.2.0.jar -d 
 
 Возьмите APK из `build/outputs/apk/release/` каждого проекта. Подпишите все
 одним постоянным ключом предыдущего публичного выпуска клиента. Вместо
-`<abi>` подставьте `arm64-v8a`, `armeabi-v7a` или `x86_64`. Положите
-универсальный APK клиента в `dist/CrabPlay`, а три APK сервера и три APK
-ffprobe — в `dist/CrabServer`. Создайте отдельное описание для каждого выпуска.
+`<abi>` подставьте `arm64-v8a`, `armeabi-v7a`, `x86` или `x86_64`.
+Поместите универсальный APK клиента в `dist/CrabPlay`. В `dist/CrabServer`
+поместите четыре APK сервера и четыре APK ffprobe. Создайте отдельное
+описание для каждого выпуска.
 
 ```sh
 python3 scripts/update_manifest.py --github --dist dist/CrabPlay > dist/CrabPlay/updates.json.tmp &&

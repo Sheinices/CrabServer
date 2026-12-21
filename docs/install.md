@@ -1,10 +1,10 @@
 # Команды установки
 
-[Все руководства](README.md) · [Linux](#linux) · [VPS](#внешний-адрес-vps) · [Обслуживание](#обслуживание-сервера) · [English](#english) · [Windows](#windows-x64) · [Mac](#mac-с-apple-silicon) · [Телефон и ТВ](#телефон-и-телевизор)
+[Все руководства](README.md) · [Linux](#linux) · [VPS](#внешний-адрес-vps) · [Обслуживание](#обслуживание-сервера) · [English](#english) · [Windows](#windows) · [Mac](#macos) · [Телефон и ТВ](#телефон-и-телевизор)
 
 ## Linux
 
-Для x86-64 и ARM64 команда одинакова. Выполните её на машине, где нужен
+Для x86-64, ARM64 и ARMv7 команда одинакова. Выполните её на машине, где нужен
 сервер. На Debian и Ubuntu нужны Python 3.9 или новее, `curl`, сертификаты
 и `sha256sum`. Если пакетов нет, установите их командой
 `sudo apt update && sudo apt install python3 curl ca-certificates coreutils`.
@@ -72,6 +72,7 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 4. **Видео.** Для плеера с поддержкой исходного формата подойдёт прямой поток.
    Для HLS с выбором звука и передачей исходного 4K выберите
    [GStreamer](gstreamer.md). Для HLS с перекодированием доступен FFmpeg.
+   На ARMv7 мастер предложит прямой поток и FFmpeg.
    Для GStreamer нужны glibc 2.36+ и GStreamer 1.22+ (Debian 12+, Ubuntu 24.04+
    или образ мастера). Дополнительные пакеты устанавливаются через apt.
 5. **Вход.** На VPS логин и пароль обязательны. На домашнем сервере
@@ -336,9 +337,8 @@ systemctl show crabserver -p User -p Group -p ActiveState
 
 ### Установка из файлов
 
-Скопируйте на сервер из одного выпуска `CrabServer-install.py`, его файл
-`.sha256`, архив `CrabServer-linux-amd64.tar.gz` для x86-64 или
-`CrabServer-linux-arm64.tar.gz` для ARM64 и файл `.sha256` этого архива.
+Скопируйте на сервер из одного выпуска `CrabServer-install.py`,
+[архив для своей архитектуры](linux.md#распаковка) и оба файла `.sha256`.
 Если в выпуске есть отдельная сборка с окончанием `-gst.tar.gz`, для
 GStreamer возьмите её и соответствующую сумму. В папке с файлами выполните
 
@@ -357,8 +357,8 @@ sha256sum -c CrabServer-install.py.sha256 &&
 
 ### Install CrabServer on Linux
 
-Run this command on the server in an interactive terminal. You need x86-64
-or ARM64 Linux, Python 3.9 or later, `curl`, CA certificates, `sha256sum`
+Run this command on the server in an interactive terminal. You need x86-64,
+ARM64 or ARMv7 Linux, Python 3.9 or later, `curl`, CA certificates, `sha256sum`
 and root or `sudo` access. On Debian or Ubuntu, install any missing tools
 with `sudo apt update && sudo apt install python3 curl ca-certificates coreutils`.
 
@@ -374,7 +374,8 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
    [VPS](#public-vps-address) for direct HTTPS access. Set the port and cache limit.
    Keep plain HTTP off the public internet.
 3. Choose direct streaming, GStreamer for HLS and audio selection, or
-   FFmpeg for video transcoding. The GStreamer worker requires glibc 2.36+
+   FFmpeg for video transcoding. ARMv7 offers direct streaming and FFmpeg.
+   The GStreamer worker requires glibc 2.36+
    and GStreamer 1.22+ on the host or in the container.
 4. Configure sign-in and startup at boot. Enable a password to use admin
    features in Docker. New installations starting with 0.3.0 store Argon2id
@@ -516,7 +517,7 @@ systemctl show crabserver -p User -p Group -p ActiveState
 **Android and Android TV** users can [download CrabPlay](https://github.com/Sheinices/CrabPlay/releases/latest).
 Under **Assets**, choose the file ending in `-universal.apk`.
 
-## Windows x64
+## Windows
 
 Откройте PowerShell от обычного пользователя. Блок создаст отдельную папку
 в вашем профиле, проверит архив и откроет панель. В обычном сеансе Windows
@@ -527,7 +528,8 @@ Under **Assets**, choose the file ending in `-universal.apk`.
 & {
     $ErrorActionPreference = 'Stop'
     $url = 'https://github.com/Sheinices/CrabServer/releases/latest/download'
-    $file = 'CrabServer-windows-amd64.zip'
+    $arch = if ([Environment]::Is64BitOperatingSystem) { 'amd64' } else { '386' }
+    $file = "CrabServer-windows-$arch.zip"
     $dir = Join-Path $HOME ('CrabServer-' + (Get-Date -Format yyyyMMdd-HHmmss))
     New-Item -ItemType Directory -Path $dir | Out-Null
     $zip = Join-Path $dir $file
@@ -546,7 +548,7 @@ Under **Assets**, choose the file ending in `-universal.apk`.
 При обновлении сначала остановите старый процесс. Библиотека сохранится
 в `%LOCALAPPDATA%\CrabServer`.
 
-## Mac с Apple Silicon
+## macOS
 
 Откройте Терминал. Блок сохранит программу в отдельной папке внутри
 вашей домашней папки, проверит архив и откроет панель. По умолчанию
@@ -560,7 +562,11 @@ Under **Assets**, choose the file ending in `-universal.apk`.
   cd "$dir"
   pwd
   url=https://github.com/Sheinices/CrabServer/releases/latest/download
-  file=CrabServer-macos-arm64.zip
+  arch=$(uname -m)
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
+    arch=arm64
+  fi
+  file="CrabServer-macos-$arch.zip"
   curl -fsSLO "$url/$file"
   curl -fsSLO "$url/$file.sha256"
   shasum -a 256 -c "$file.sha256"

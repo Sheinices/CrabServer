@@ -128,7 +128,16 @@ target/release/crabserver --lan --gst --gst-worker target/gst/release/crabserver
 
 Если установить программы рядом, флаг `--gst-worker` можно опустить. Для серверного процесса используется отдельный `Cargo.lock`. Модуль имеет собственный файл `gst/Cargo.lock`. В Docker Compose задайте `CRAB_BUILD_GST=1 CRAB_GST=true` перед `docker compose up --build`.
 
-Скрипт `scripts/package-macos.sh` добавляет модуль, если на компьютере для сборки найден GStreamer. В Linux можно собирать модуль на своей архитектуре, например `python3 scripts/gst_cargo.py build --release --locked --target x86_64-unknown-linux-gnu`. Для создания двух Linux-архивов с модулями скрипт `scripts/package-linux.sh --gst` ожидает предварительно собранные `target/gst/<цель>/release/crabserver-gst` для `x86_64-unknown-linux-gnu` и `aarch64-unknown-linux-gnu`. Сервер собирается для musl, модуль для glibc. В поставляемых архивах для Linux модуль проверен с библиотеками Debian 12.
+На Mac скрипт `scripts/package-macos.sh` добавляет модуль, если нашёл GStreamer.
+Для Intel и Apple Silicon подходит универсальный комплект GStreamer.
+В [Windows x64](windows.md#gstreamer) используйте библиотеки MinGW.
+
+В Linux соберите модуль на своей архитектуре, например
+`python3 scripts/gst_cargo.py build --release --locked --target x86_64-unknown-linux-gnu`.
+Скрипт `scripts/package-linux.sh --gst` ожидает готовые файлы
+`target/gst/<цель>/release/crabserver-gst` для `x86_64-unknown-linux-gnu`
+и `aarch64-unknown-linux-gnu`. Сервер собирается для musl, модуль для glibc.
+Сборки Windows x86 и Linux ARMv7 распространяются без этого модуля.
 
 ## Тесты для разработчиков
 

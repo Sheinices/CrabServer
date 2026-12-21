@@ -1,15 +1,14 @@
-# macOS на Apple Silicon
+# macOS на Apple Silicon и Intel
 
-[Все руководства](README.md) · [Скачать через Терминал](install.md#mac-с-apple-silicon) · [Первый просмотр](usage.md) · [Доступ в сети](access.md)
+[Все руководства](README.md) · [Скачать через Терминал](install.md#macos) · [Первый просмотр](usage.md) · [Доступ в сети](access.md)
 
 ## Запуск из Finder
 
 1. В меню Apple откройте **Об этом Mac**. Для компьютера с чипом Apple M
-   выберите `CrabServer-macos-arm64.zip`. Для другой архитектуры можно
-   [собрать сервер из исходников](rust.md).
+   выберите `CrabServer-macos-arm64.zip`, с процессором Intel — `CrabServer-macos-x86_64.zip`.
 2. Если к архиву приложен `.sha256`, откройте Терминал в папке с обоими
    файлами и выполните `shasum -a 256 -c CrabServer-macos-arm64.zip.sha256`.
-   При совпадении появится `OK`.
+   На Intel замените `arm64` на `x86_64`. При совпадении появится `OK`.
 3. Распакуйте ZIP в отдельную папку. Оставьте файлы `.command` рядом
    с `CrabServer`. Если в архиве есть `crabserver-gst`, оставьте его там же.
 4. В доверенной домашней сети дважды нажмите **Запустить CrabServer.command**.
@@ -55,7 +54,9 @@ CRAB_PORT=8092 "./Запустить CrabServer.command"
 Для прямого просмотра достаточно основного файла `CrabServer`.
 Если нужен [HLS с выбором дорожек](gstreamer.md), установите системный
 [GStreamer для macOS](https://gstreamer.freedesktop.org/download/)
-и используйте комплект с `crabserver-gst`. При обычном запуске из Finder
+и оставьте `crabserver-gst` из ZIP рядом с сервером. Если после обновления
+через панель этого файла нет, распакуйте весь архив вашей версии.
+При обычном запуске из Finder
 скрипт проверяет модуль и включает его, если он готов.
 
 Если в ZIP нет `crabserver-gst`, скачайте `CrabServer-source.tar.gz`

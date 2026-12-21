@@ -71,13 +71,27 @@ class InstallerTests(unittest.TestCase):
         manual = (SCRIPTS.parent / "docs/linux.md").read_text(encoding="utf-8")
         self.assertIn(install.UNIT, manual)
 
-    def test_architectures(self):
-        for machine, arch in (("x86_64", "amd64"), ("aarch64", "arm64"), ("arm64", "arm64")):
+    @patch("sys.maxsize", 2**63 - 1)
+    def test_64_bit_architectures(self):
+        targets = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
+        for machine, arch in targets.items():
             with patch("platform.machine", return_value=machine):
                 self.assertEqual(install.asset_name(), f"CrabServer-linux-{arch}.tar.gz")
-        with patch("platform.machine", return_value="armv7l"):
-            with self.assertRaises(install.InstallError):
-                install.asset_name()
+                self.assertIn("gst", dict(install.media_options()))
+
+    @patch("sys.maxsize", 2**31 - 1)
+    def test_armv7_archive_and_media_on_32_bit_systems(self):
+        name = "CrabServer-linux-arm7.tar.gz"
+        make_archive(self.downloads, [("./CrabServer", b"armhf")], name)
+        for machine in ("armv7l", "armv8l", "aarch64", "arm64"):
+            with self.subTest(machine=machine), patch("platform.machine", return_value=machine):
+                self.assertEqual(install.asset_name(), name)
+                self.assertEqual(install.select_release("direct", None, self.downloads), (None, name))
+                self.assertEqual(set(dict(install.media_options())), {"direct", "ffmpeg"})
+        for machine in ("armv6l", "armv7b", "i686", "x86_64"):
+            with self.subTest(machine=machine), patch("platform.machine", return_value=machine):
+                with self.assertRaises(install.InstallError):
+                    install.asset_name()
 
     @patch("http.client.HTTPConnection")
     def test_server_version_comes_from_header_not_player_specific_body(self, connection):

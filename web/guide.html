@@ -866,12 +866,12 @@ th:first-child {
 </tr>
 <tr>
 <td>Смотреть с ПК или передавать на телевизор</td>
-<td>Архив для Windows x64 или Mac с Apple Silicon</td>
+<td>Windows x64 или x86, Mac с Apple Silicon или Intel</td>
 <td><a href="#windows">Windows</a> · <a href="#macos">macOS</a></td>
 </tr>
 <tr>
 <td>Оставить сервер включённым постоянно</td>
-<td>Linux x86-64 или ARM64</td>
+<td>Linux x86-64, ARM64 или ARMv7</td>
 <td><a href="#install">Мастер</a> · <a href="#linux">Вручную</a></td>
 </tr>
 <tr>
@@ -1759,9 +1759,9 @@ FFmpeg, но параметры нативного GStreamer отсутству�
 </article>
 <article id="install" data-group="Установка" tabindex="-1">
 <h1 id="install--команды-установки">Команды установки</h1>
-<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install--linux">Linux</a> · <a href="#install--внешний-адрес-vps">VPS</a> · <a href="#install--обслуживание-сервера">Обслуживание</a> · <a href="#install--english">English</a> · <a href="#install--windows-x64">Windows</a> · <a href="#install--mac-с-apple-silicon">Mac</a> · <a href="#install--телефон-и-телевизор">Телефон и ТВ</a></p>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install--linux">Linux</a> · <a href="#install--внешний-адрес-vps">VPS</a> · <a href="#install--обслуживание-сервера">Обслуживание</a> · <a href="#install--english">English</a> · <a href="#install--windows">Windows</a> · <a href="#install--macos">Mac</a> · <a href="#install--телефон-и-телевизор">Телефон и ТВ</a></p>
 <h2 id="install--linux">Linux</h2>
-<p>Для x86-64 и ARM64 команда одинакова. Выполните её на машине, где нужен
+<p>Для x86-64, ARM64 и ARMv7 команда одинакова. Выполните её на машине, где нужен
 сервер. На Debian и Ubuntu нужны Python 3.9 или новее, <code>curl</code>, сертификаты
 и <code>sha256sum</code>. Если пакетов нет, установите их командой
 <code>sudo apt update &amp;&amp; sudo apt install python3 curl ca-certificates coreutils</code>.
@@ -1824,6 +1824,7 @@ FFmpeg, но параметры нативного GStreamer отсутству�
 <p><strong>Видео.</strong> Для плеера с поддержкой исходного формата подойдёт прямой поток.
 Для HLS с выбором звука и передачей исходного 4K выберите
 <a href="#gstreamer">GStreamer</a>. Для HLS с перекодированием доступен FFmpeg.
+На ARMv7 мастер предложит прямой поток и FFmpeg.
 Для GStreamer нужны glibc 2.36+ и GStreamer 1.22+ (Debian 12+, Ubuntu 24.04+
 или образ мастера). Дополнительные пакеты устанавливаются через apt.</p>
 </li>
@@ -2046,9 +2047,8 @@ CrabServer хост запускает её через закрытый Unix-с�
 </code></pre>
 <p>Контейнер мастера запускается с UID и GID <code>10001</code>. Для него этот параметр недоступен.</p>
 <h3 id="install--установка-из-файлов">Установка из файлов</h3>
-<p>Скопируйте на сервер из одного выпуска <code>CrabServer-install.py</code>, его файл
-<code>.sha256</code>, архив <code>CrabServer-linux-amd64.tar.gz</code> для x86-64 или
-<code>CrabServer-linux-arm64.tar.gz</code> для ARM64 и файл <code>.sha256</code> этого архива.
+<p>Скопируйте на сервер из одного выпуска <code>CrabServer-install.py</code>,
+<a href="#linux--распаковка">архив для своей архитектуры</a> и оба файла <code>.sha256</code>.
 Если в выпуске есть отдельная сборка с окончанием <code>-gst.tar.gz</code>, для
 GStreamer возьмите её и соответствующую сумму. В папке с файлами выполните</p>
 <pre><code class="language-sh">sha256sum -c CrabServer-install.py.sha256 &amp;&amp;
@@ -2061,8 +2061,8 @@ GStreamer возьмите её и соответствующую сумму. В
 меню контейнера. Вопросы о настройке и подтверждении останутся.</p>
 <h2 id="install--english">English</h2>
 <h3 id="install--install-crabserver-on-linux">Install CrabServer on Linux</h3>
-<p>Run this command on the server in an interactive terminal. You need x86-64
-or ARM64 Linux, Python 3.9 or later, <code>curl</code>, CA certificates, <code>sha256sum</code>
+<p>Run this command on the server in an interactive terminal. You need x86-64,
+ARM64 or ARMv7 Linux, Python 3.9 or later, <code>curl</code>, CA certificates, <code>sha256sum</code>
 and root or <code>sudo</code> access. On Debian or Ubuntu, install any missing tools
 with <code>sudo apt update &amp;&amp; sudo apt install python3 curl ca-certificates coreutils</code>.</p>
 <pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en
@@ -2081,7 +2081,8 @@ Keep plain HTTP off the public internet.</p>
 </li>
 <li>
 <p>Choose direct streaming, GStreamer for HLS and audio selection, or
-FFmpeg for video transcoding. The GStreamer worker requires glibc 2.36+
+FFmpeg for video transcoding. ARMv7 offers direct streaming and FFmpeg.
+The GStreamer worker requires glibc 2.36+
 and GStreamer 1.22+ on the host or in the container.</p>
 </li>
 <li>
@@ -2212,7 +2213,7 @@ systemctl show crabserver -p User -p Group -p ActiveState
 </code></pre>
 <p><strong>Android and Android TV</strong> users can <a href="https://github.com/Sheinices/CrabPlay/releases/latest" target="_blank" rel="noopener noreferrer">download CrabPlay</a>.
 Under <strong>Assets</strong>, choose the file ending in <code>-universal.apk</code>.</p>
-<h2 id="install--windows-x64">Windows x64</h2>
+<h2 id="install--windows">Windows</h2>
 <p>Откройте PowerShell от обычного пользователя. Блок создаст отдельную папку
 в вашем профиле, проверит архив и откроет панель. В обычном сеансе Windows
 домашняя сеть включена. Для доступа только с ПК добавьте <code>--ip 127.0.0.1</code>
@@ -2220,7 +2221,8 @@ Under <strong>Assets</strong>, choose the file ending in <code>-universal.apk</c
 <pre><code class="language-powershell">&amp; {
     $ErrorActionPreference = 'Stop'
     $url = 'https://github.com/Sheinices/CrabServer/releases/latest/download'
-    $file = 'CrabServer-windows-amd64.zip'
+    $arch = if ([Environment]::Is64BitOperatingSystem) { 'amd64' } else { '386' }
+    $file = &quot;CrabServer-windows-$arch.zip&quot;
     $dir = Join-Path $HOME ('CrabServer-' + (Get-Date -Format yyyyMMdd-HHmmss))
     New-Item -ItemType Directory -Path $dir | Out-Null
     $zip = Join-Path $dir $file
@@ -2237,7 +2239,7 @@ Under <strong>Assets</strong>, choose the file ending in <code>-universal.apk</c
 <p>Для сети и повторного запуска смотрите <a href="#windows">Windows</a>.
 При обновлении сначала остановите старый процесс. Библиотека сохранится
 в <code>%LOCALAPPDATA%\CrabServer</code>.</p>
-<h2 id="install--mac-с-apple-silicon">Mac с Apple Silicon</h2>
+<h2 id="install--macos">macOS</h2>
 <p>Откройте Терминал. Блок сохранит программу в отдельной папке внутри
 вашей домашней папки, проверит архив и откроет панель. По умолчанию
 домашняя сеть включена. Для доступа только с Mac добавьте <code>--ip 127.0.0.1</code>
@@ -2248,7 +2250,11 @@ Under <strong>Assets</strong>, choose the file ending in <code>-universal.apk</c
   cd &quot;$dir&quot;
   pwd
   url=https://github.com/Sheinices/CrabServer/releases/latest/download
-  file=CrabServer-macos-arm64.zip
+  arch=$(uname -m)
+  if [ &quot;$(sysctl -n hw.optional.arm64 2&gt;/dev/null || true)&quot; = 1 ]; then
+    arch=arm64
+  fi
+  file=&quot;CrabServer-macos-$arch.zip&quot;
   curl -fsSLO &quot;$url/$file&quot;
   curl -fsSLO &quot;$url/$file.sha256&quot;
   shasum -a 256 -c &quot;$file.sha256&quot;
@@ -2328,11 +2334,17 @@ Under <strong>Assets</strong>, choose the file ending in <code>-universal.apk</c
 <td>Приставка с 32-битным Android на ARM, включая SberBox SBDV-00006</td>
 </tr>
 <tr>
+<td><code>x86</code></td>
+<td>32-битный Android на процессоре x86</td>
+</tr>
+<tr>
 <td><code>x86_64</code></td>
 <td>Android x86-64, например в эмуляторе</td>
 </tr>
 </tbody>
 </table>
+<p>На x86 обновите также сам CrabPlay. В версии 1.1.13 клиент ещё не распознаёт
+32-битную библиотеку x86. На ARM выбор модуля остаётся прежним.</p>
 <h2 id="crabplay--первый-фильм">Первый фильм</h2>
 <ol>
 <li>Нажмите <strong>Добавить ссылку</strong> и вставьте magnet, хеш, <code>torrs://</code> или URL
@@ -2515,15 +2527,15 @@ CrabPlay сверит пакет, версию, SHA-256 и подпись. По�
 <p><a href="#troubleshooting">Другие причины ошибок воспроизведения</a></p>
 </article>
 <article id="windows" data-group="Установка" tabindex="-1">
-<h1 id="windows--windows-x64">Windows x64</h1>
-<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install--windows-x64">Скачать через PowerShell</a> · <a href="#usage">Подключить телевизор</a> · <a href="#windows--gstreamer">GStreamer</a></p>
+<h1 id="windows--windows-x64-и-x86">Windows x64 и x86</h1>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install--windows">Скачать через PowerShell</a> · <a href="#usage">Подключить телевизор</a> · <a href="#windows--gstreamer">GStreamer</a></p>
 <h2 id="windows--установка">Установка</h2>
 <ol>
-<li>Сохраните <code>CrabServer-windows-amd64.zip</code>. Этот архив подходит для
-64-битных ПК с процессорами Intel или AMD.</li>
+<li>Для 64-битной Windows на Intel или AMD скачайте <code>CrabServer-windows-amd64.zip</code>.
+Для 32-битной Windows выберите <code>CrabServer-windows-386.zip</code>.</li>
 <li>Если в выпуске есть файл <code>.sha256</code>, сравните опубликованную сумму
 с результатом команды <code>Get-FileHash .\CrabServer-windows-amd64.zip -Algorithm SHA256</code>
-в PowerShell из папки загрузки.</li>
+в PowerShell из папки загрузки. Для x86 замените <code>amd64</code> на <code>386</code>.</li>
 <li>Нажмите на архив правой кнопкой и выберите <strong>Извлечь всё</strong>.
 Откройте распакованную папку, где находится <code>CrabServer.exe</code>.
 Введите <code>powershell</code> в адресной строке Проводника и нажмите <strong>Enter</strong>.</li>
@@ -2566,7 +2578,10 @@ CrabPlay сверит пакет, версию, SHA-256 и подпись. По�
 дождётся окончания просмотра и перезапустится. Если кнопки нет, остановите
 программу, сохраните копию каталога данных и <a href="#administration--обновление">обновитесь вручную</a>.</p>
 <h2 id="windows--gstreamer">GStreamer</h2>
-<p>Для этого режима выберите комплект с <code>crabserver-gst.exe</code>. Ему нужны
+<p>Модуль <code>crabserver-gst.exe</code> входит в сборку x64. На 32-битной Windows
+доступны прямой поток и HLS через внешний FFmpeg. Если после обновления
+из панели модуля нет, распакуйте ZIP той же версии целиком.</p>
+<p>Для запуска модуля нужны
 библиотеки и плагины GStreamer x64, совместимые с MinGW, в том числе
 <code>libgstreamer-1.0-0.dll</code> и <code>libgstapp-1.0-0.dll</code>. DLL и драйвер видеокарты
 устанавливаются отдельно. Путь ниже замените на путь к своему комплекту.</p>
@@ -2582,26 +2597,27 @@ $env:GST_PLUGIN_SYSTEM_PATH = &quot;$gst\lib\gstreamer-1.0&quot;
 Подробности находятся в <a href="#gstreamer">руководстве по GStreamer</a>.</p>
 <h2 id="windows--кросс-сборка">Кросс-сборка</h2>
 <p>Для сборки из исходников откройте корень проекта. Скрипт использует Python 3, Rust и <a href="https://github.com/mstorsjo/llvm-mingw" target="_blank" rel="noopener noreferrer">LLVM-MinGW</a>.
-Укажите каталог распакованного компилятора и каталог <code>bin</code> с DLL
-GStreamer. Для варианта только с основным сервером опустите <code>--gst-bin</code>.</p>
-<pre><code class="language-sh">rustup target add x86_64-pc-windows-gnullvm
+Укажите каталог распакованного компилятора и для x64 каталог <code>bin</code> с DLL
+GStreamer. Для варианта только с основным сервером опустите <code>--gst-bin</code>.
+Для x86 этот параметр недоступен.</p>
+<pre><code class="language-sh">rustup target add x86_64-pc-windows-gnullvm i686-pc-windows-gnullvm
 python3 scripts/package-windows.py --llvm-mingw /path/to/llvm-mingw --gst-bin /path/to/gstreamer/bin
+python3 scripts/package-windows.py --llvm-mingw /path/to/llvm-mingw --arch 386
 </code></pre>
 <p>При сборке модуль получает таблицы экспорта из предоставленных DLL, а
 <code>libunwind</code> линкуется статически. Проверка отклоняет исполняемые файлы,
 если для запуска им нужна отдельная <code>libunwind.dll</code>.</p>
 </article>
 <article id="macos" data-group="Установка" tabindex="-1">
-<h1 id="macos--macos-на-apple-silicon">macOS на Apple Silicon</h1>
-<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install--mac-с-apple-silicon">Скачать через Терминал</a> · <a href="#usage">Первый просмотр</a> · <a href="#access">Доступ в сети</a></p>
+<h1 id="macos--macos-на-apple-silicon-и-intel">macOS на Apple Silicon и Intel</h1>
+<p class="shortcuts"><a href="#guide">Все руководства</a> · <a href="#install--macos">Скачать через Терминал</a> · <a href="#usage">Первый просмотр</a> · <a href="#access">Доступ в сети</a></p>
 <h2 id="macos--запуск-из-finder">Запуск из Finder</h2>
 <ol>
 <li>В меню Apple откройте <strong>Об этом Mac</strong>. Для компьютера с чипом Apple M
-выберите <code>CrabServer-macos-arm64.zip</code>. Для другой архитектуры можно
-<a href="#rust">собрать сервер из исходников</a>.</li>
+выберите <code>CrabServer-macos-arm64.zip</code>, с процессором Intel — <code>CrabServer-macos-x86_64.zip</code>.</li>
 <li>Если к архиву приложен <code>.sha256</code>, откройте Терминал в папке с обоими
 файлами и выполните <code>shasum -a 256 -c CrabServer-macos-arm64.zip.sha256</code>.
-При совпадении появится <code>OK</code>.</li>
+На Intel замените <code>arm64</code> на <code>x86_64</code>. При совпадении появится <code>OK</code>.</li>
 <li>Распакуйте ZIP в отдельную папку. Оставьте файлы <code>.command</code> рядом
 с <code>CrabServer</code>. Если в архиве есть <code>crabserver-gst</code>, оставьте его там же.</li>
 <li>В доверенной домашней сети дважды нажмите <strong>Запустить CrabServer.command</strong>.
@@ -2635,7 +2651,9 @@ python3 scripts/package-windows.py --llvm-mingw /path/to/llvm-mingw --gst-bin /p
 <p>Для прямого просмотра достаточно основного файла <code>CrabServer</code>.
 Если нужен <a href="#gstreamer">HLS с выбором дорожек</a>, установите системный
 <a href="https://gstreamer.freedesktop.org/download/" target="_blank" rel="noopener noreferrer">GStreamer для macOS</a>
-и используйте комплект с <code>crabserver-gst</code>. При обычном запуске из Finder
+и оставьте <code>crabserver-gst</code> из ZIP рядом с сервером. Если после обновления
+через панель этого файла нет, распакуйте весь архив вашей версии.
+При обычном запуске из Finder
 скрипт проверяет модуль и включает его, если он готов.</p>
 <p>Если в ZIP нет <code>crabserver-gst</code>, скачайте <code>CrabServer-source.tar.gz</code>
 из <a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">того же выпуска</a>.
@@ -2694,14 +2712,19 @@ target/gst/release/crabserver-gst --check
 <td><code>aarch64</code> или <code>arm64</code></td>
 <td><code>CrabServer-linux-arm64.tar.gz</code></td>
 </tr>
+<tr>
+<td><code>armv7l</code> или <code>armv8l</code></td>
+<td><code>CrabServer-linux-arm7.tar.gz</code> (ARMv7, armhf)</td>
+</tr>
 </tbody>
 </table>
-<p>Для 32-битной системы <code>armv7l</code> эти сборки не подходят.
+<p>Если на ARM64 установлена 32-битная система (<code>getconf LONG_BIT</code> выводит <code>32</code>),
+выберите <code>arm7</code>. Для ARMv5 и ARMv6 эта сборка не подходит.
 Установите сертификаты для исходящих HTTPS-соединений и утилиту <code>curl</code>.</p>
 <pre><code class="language-sh">sudo apt update
 sudo apt install ca-certificates curl
 </code></pre>
-<p>В папке с архивом задайте его имя. Для ARM64 замените <code>amd64</code> на <code>arm64</code>.
+<p>В папке с архивом задайте его имя. Для ARM замените <code>amd64</code> на <code>arm64</code> или <code>arm7</code>.
 Если рядом лежит опубликованный файл <code>.sha256</code>, сначала выполните проверку
 и продолжайте только при совпадении суммы.</p>
 <pre><code class="language-sh">archive=CrabServer-linux-amd64.tar.gz
@@ -2803,7 +2826,8 @@ IP сервера. Для плеера уберите <code>/echo</code>. При
 явно задать <code>CRAB_IP=127.0.0.1,192.168.1.25</code>. Разрешайте входящие подключения
 к порту TCP только из нужной сети. <a href="#access">Настройка пароля и HTTPS</a>.</p>
 <h2 id="linux--gstreamer-на-linux">GStreamer на Linux</h2>
-<p>Если для вашего процессора есть архив <code>-gst.tar.gz</code>, выберите его для HLS.
+<p>В архивах для x86-64 и ARM64 рядом с сервером лежит <code>crabserver-gst</code>.
+На ARMv7 доступны прямой поток и HLS через внешний FFmpeg.
 Для <code>crabserver-gst</code> нужны glibc 2.36+ и GStreamer 1.22+.
 В Debian 12 из папки с модулем выполните</p>
 <pre><code class="language-sh">sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
@@ -3388,7 +3412,15 @@ target/gst/release/crabserver-gst --check
 target/release/crabserver --lan --gst --gst-worker target/gst/release/crabserver-gst
 </code></pre>
 <p>Если установить программы рядом, флаг <code>--gst-worker</code> можно опустить. Для серверного процесса используется отдельный <code>Cargo.lock</code>. Модуль имеет собственный файл <code>gst/Cargo.lock</code>. В Docker Compose задайте <code>CRAB_BUILD_GST=1 CRAB_GST=true</code> перед <code>docker compose up --build</code>.</p>
-<p>Скрипт <code>scripts/package-macos.sh</code> добавляет модуль, если на компьютере для сборки найден GStreamer. В Linux можно собирать модуль на своей архитектуре, например <code>python3 scripts/gst_cargo.py build --release --locked --target x86_64-unknown-linux-gnu</code>. Для создания двух Linux-архивов с модулями скрипт <code>scripts/package-linux.sh --gst</code> ожидает предварительно собранные <code>target/gst/&lt;цель&gt;/release/crabserver-gst</code> для <code>x86_64-unknown-linux-gnu</code> и <code>aarch64-unknown-linux-gnu</code>. Сервер собирается для musl, модуль для glibc. В поставляемых архивах для Linux модуль проверен с библиотеками Debian 12.</p>
+<p>На Mac скрипт <code>scripts/package-macos.sh</code> добавляет модуль, если нашёл GStreamer.
+Для Intel и Apple Silicon подходит универсальный комплект GStreamer.
+В <a href="#windows--gstreamer">Windows x64</a> используйте библиотеки MinGW.</p>
+<p>В Linux соберите модуль на своей архитектуре, например
+<code>python3 scripts/gst_cargo.py build --release --locked --target x86_64-unknown-linux-gnu</code>.
+Скрипт <code>scripts/package-linux.sh --gst</code> ожидает готовые файлы
+<code>target/gst/&lt;цель&gt;/release/crabserver-gst</code> для <code>x86_64-unknown-linux-gnu</code>
+и <code>aarch64-unknown-linux-gnu</code>. Сервер собирается для musl, модуль для glibc.
+Сборки Windows x86 и Linux ARMv7 распространяются без этого модуля.</p>
 <h2 id="gstreamer--тесты-для-разработчиков">Тесты для разработчиков</h2>
 <p>Для создания видео и сверки кадров в тестах используются FFmpeg и ffprobe. Для проверки H.265 нужен libx265. Выполняйте команды из корня исходного проекта.</p>
 <pre><code class="language-sh">cargo fmt --manifest-path gst/Cargo.toml -- --check
@@ -4605,7 +4637,8 @@ PATH=&quot;$rust_bin:$PATH&quot; python3 scripts/package-apple.py
 <p>Распакуйте <code>CrabServer-android.zip</code>. Скопируйте <code>CrabServerKit.aar</code> в
 <code>app/libs/</code> вашего проекта. При наличии отдельной AAR можно взять её
 из того же выпуска. Подключайте одну копию. Минимальный уровень API — 24
-(Android 7.0). Поддерживаются <code>arm64-v8a</code>, <code>armeabi-v7a</code> и <code>x86_64</code>.</p>
+(Android 7.0). Поддерживаются <code>arm64-v8a</code>, <code>armeabi-v7a</code>, <code>x86</code> и <code>x86_64</code>.
+Для 32-битного Android x86 проверьте наличие <code>jni/x86/libcrabserver_kit.so</code> внутри AAR.</p>
 <p>В <code>app/build.gradle.kts</code> проекта с Kotlin добавьте <a href="https://developer.android.com/studio/projects/android-library" target="_blank" rel="noopener noreferrer">локальную библиотеку</a>
 и зависимости для примера. Если в приложении уже есть корутины и Media3,
 используйте согласованные версии из проекта. Для другого плеера зависимость
@@ -4817,7 +4850,7 @@ fun updateHomeNetwork(address: Inet4Address?): String? {
 JDK 17, Android SDK Platform 36, NDK, Python 3 и Rust с <code>rustup</code>.
 Задайте <code>JAVA_HOME</code>, <code>ANDROID_HOME</code> и <code>ANDROID_NDK_HOME</code>. В каталоге
 исходников CrabServer выполните</p>
-<pre><code class="language-sh">rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+<pre><code class="language-sh">rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
 python3 scripts/package-android.py
 </code></pre>
 <p>Результаты — <code>dist/CrabServerKit.aar</code> и <code>dist/CrabServer-android.zip</code>.
@@ -4882,9 +4915,10 @@ JDK 17, Android SDK Platform 36 и Build Tools 36.0.0. Укажите путь �
 </code></pre>
 <p>Возьмите APK из <code>build/outputs/apk/release/</code> каждого проекта. Подпишите все
 одним постоянным ключом предыдущего публичного выпуска клиента. Вместо
-<code>&lt;abi&gt;</code> подставьте <code>arm64-v8a</code>, <code>armeabi-v7a</code> или <code>x86_64</code>. Положите
-универсальный APK клиента в <code>dist/CrabPlay</code>, а три APK сервера и три APK
-ffprobe — в <code>dist/CrabServer</code>. Создайте отдельное описание для каждого выпуска.</p>
+<code>&lt;abi&gt;</code> подставьте <code>arm64-v8a</code>, <code>armeabi-v7a</code>, <code>x86</code> или <code>x86_64</code>.
+Поместите универсальный APK клиента в <code>dist/CrabPlay</code>. В <code>dist/CrabServer</code>
+поместите четыре APK сервера и четыре APK ffprobe. Создайте отдельное
+описание для каждого выпуска.</p>
 <pre><code class="language-sh">python3 scripts/update_manifest.py --github --dist dist/CrabPlay &gt; dist/CrabPlay/updates.json.tmp &amp;&amp;
     mv dist/CrabPlay/updates.json.tmp dist/CrabPlay/updates.json
 
@@ -5027,14 +5061,14 @@ Gradle и статьи перед выпуском не требуется.</p>
 <tbody>
 <tr>
 <td>macOS</td>
-<td>На Mac запустите <code>./scripts/package-macos.sh</code>. При наличии GStreamer скрипт добавит модуль.</td>
+<td>На Mac запустите <code>./scripts/package-macos.sh</code>. Можно указать <code>arm64</code> или <code>x86_64</code> и установить соответствующую цель Rust через <code>rustup target add</code>. Для модуля GStreamer нужен runtime с той же архитектурой.</td>
 </tr>
 <tr>
-<td>Linux ARM64 и x86-64</td>
-<td>Установите Zig и <code>cargo-zigbuild</code>. Добавьте цели Rust <code>aarch64-unknown-linux-musl</code> и <code>x86_64-unknown-linux-musl</code>. Выполните <code>./scripts/package-linux.sh</code>.</td>
+<td>Linux ARM64, ARMv7 и x86-64</td>
+<td>Установите Zig и <code>cargo-zigbuild</code>. Выполните <code>rustup target add aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf x86_64-unknown-linux-musl</code>, затем <code>./scripts/package-linux.sh</code>.</td>
 </tr>
 <tr>
-<td>Windows x64</td>
+<td>Windows x64 и x86</td>
 <td><a href="#windows--кросс-сборка">LLVM-MinGW и скрипт упаковки</a></td>
 </tr>
 <tr>
@@ -6103,18 +6137,18 @@ For English prompts, add <code>--lang en</code> after <code>sh -s --</code>.</p>
 <td>В <strong>Assets</strong> выберите файл с окончанием <code>-universal.apk</code>. <a href="#crabplay">Установка и автообновление</a></td>
 </tr>
 <tr>
-<td>Windows x64</td>
-<td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-windows-amd64.zip" target="_blank" rel="noopener noreferrer">ZIP для Windows</a></td>
-<td><a href="#install--windows-x64">Команды PowerShell</a> · <a href="#windows">Запуск из папки</a></td>
+<td>Windows</td>
+<td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-windows-amd64.zip" target="_blank" rel="noopener noreferrer">x64</a> · x86 — <code>CrabServer-windows-386.zip</code></td>
+<td><a href="#install--windows">Команды PowerShell</a> · <a href="#windows">Запуск из папки</a></td>
 </tr>
 <tr>
-<td>Mac с Apple Silicon</td>
-<td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-macos-arm64.zip" target="_blank" rel="noopener noreferrer">ZIP для macOS</a></td>
-<td><a href="#install--mac-с-apple-silicon">Команды Терминала</a> · <a href="#macos">Запуск из Finder</a></td>
+<td>Mac</td>
+<td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-macos-arm64.zip" target="_blank" rel="noopener noreferrer">Apple Silicon</a> · Intel — <code>CrabServer-macos-x86_64.zip</code></td>
+<td><a href="#install--macos">Команды Терминала</a> · <a href="#macos">Запуск из Finder</a></td>
 </tr>
 <tr>
 <td>Linux и NAS</td>
-<td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-amd64.tar.gz" target="_blank" rel="noopener noreferrer">x86-64</a> · <a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-arm64.tar.gz" target="_blank" rel="noopener noreferrer">ARM64</a></td>
+<td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-amd64.tar.gz" target="_blank" rel="noopener noreferrer">x86-64</a> · <a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-arm64.tar.gz" target="_blank" rel="noopener noreferrer">ARM64</a> · ARMv7 — <code>CrabServer-linux-arm7.tar.gz</code></td>
 <td><a href="#install">Мастер</a> · <a href="#linux">Вручную</a> · <a href="#docker">Docker из исходников</a></td>
 </tr>
 <tr>
@@ -6125,6 +6159,12 @@ For English prompts, add <code>--lang en</code> after <code>sh -s --</code>.</p>
 </tbody>
 </table>
 <p><a href="https://github.com/Sheinices/CrabServer/releases" target="_blank" rel="noopener noreferrer">Все версии, модули Android и контрольные суммы</a>.</p>
+<p>В версии 0.3.6 и более ранних выпусках нет архивов для Windows x86, Mac Intel,
+Linux ARMv7 и модулей Android x86. Для этих устройств проверьте список <strong>Assets</strong>
+выбранного выпуска. На Android нужен также клиент CrabPlay с поддержкой x86.</p>
+<p>Для прямого просмотра достаточно самого сервера. Модуль <a href="#gstreamer">GStreamer</a>
+собирается для Windows x64, обоих вариантов macOS, Linux x86-64 и ARM64.
+Библиотеки GStreamer устанавливаются отдельно.</p>
 <p>На компьютере панель сообщит о новом стабильном выпуске.
 Нажмите <strong>Обновить сервер</strong> в <a href="#administration--через-веб-панель">локальной панели</a>.
 Если раздела обновлений ещё нет, <a href="#administration--обновление">один раз обновите программу вручную</a>.</p>

@@ -1,4 +1,7 @@
 name: CrabServer release
+run-name: >-
+  ${{ inputs.verify_packages && 'Verify packages' || inputs.preview && 'Preview sources' || 'Release' }}
+  ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
 
 on:
   push:
@@ -15,17 +18,21 @@ on:
         description: Check version and prepare sources only, without creating a tag or publishing
         type: boolean
         default: false
+      verify_packages:
+        description: Build all packages from the selected branch without tagging, signing or publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.preview && 'preview' || 'release' }}-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+  group: ${{ (inputs.preview || inputs.verify_packages) && 'preview' || 'release' }}-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
   cancel-in-progress: false
 
 env:
   # Pin the source used to build and sign the Android modules independently of client downloads.
-  CRABPLAY_COMMIT: 20375eaaa3ce8801fcb3399bab1e2e7f21f90eca
+  CRABPLAY_COMMIT: 64f5cd6a1cd867123a5711a9385c12c0db6dc615
 
 jobs:
   version:
@@ -49,7 +56,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
-          PREVIEW: ${{ inputs.preview }}
+          PREVIEW: ${{ inputs.preview || inputs.verify_packages }}
         run: |
           set -euo pipefail
           code=$(python3 scripts/version.py --android-code -- "$TAG")
@@ -84,11 +91,25 @@ jobs:
     if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      legacy: ${{ steps.targets.outputs.legacy }}
+      client: ${{ steps.targets.outputs.client }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.version.outputs.commit }}
           persist-credentials: false
+      - name: Match the packaging and signing tools to the source ABI list
+        id: targets
+        run: |
+          if grep -Fq 'i686-linux-android' scripts/package-android.py; then
+            echo "legacy=false" >> "$GITHUB_OUTPUT"
+            echo "client=$CRABPLAY_COMMIT" >> "$GITHUB_OUTPUT"
+          else
+            # A manual rebuild of an older tag still produces only three ABIs.
+            echo "legacy=true" >> "$GITHUB_OUTPUT"
+            echo "client=20375eaaa3ce8801fcb3399bab1e2e7f21f90eca" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -151,13 +172,15 @@ jobs:
 
   packages:
     needs: sources
-    if: ${{ !inputs.preview }}
+    if: ${{ !inputs.preview || inputs.verify_packages }}
     uses: ./.github/workflows/packages.yml
+    with:
+      legacy: ${{ needs.sources.outputs.legacy == 'true' }}
 
   android:
     name: Android AAR and unsigned modules
     needs: [version, sources]
-    if: ${{ !inputs.preview }}
+    if: ${{ !inputs.preview || inputs.verify_packages }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -181,9 +204,9 @@ jobs:
             "platforms;android-36" "build-tools;36.0.0" "ndk;$NDK_VERSION"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
-            --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+            --target aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
           cargo fetch --locked --manifest-path mobile/Cargo.toml
-      - name: Compile JNI for all three ABIs and verify alignment
+      - name: Compile JNI for all supported ABIs and verify alignment
         run: |
           python3 scripts/package-android.py
           cd dist
@@ -200,7 +223,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Sheinices/CrabPlay
-          ref: ${{ env.CRABPLAY_COMMIT }}
+          ref: ${{ needs.sources.outputs.client }}
           path: client
           persist-credentials: false
       - name: Package the new server and ffprobe for each ABI
@@ -212,28 +235,40 @@ jobs:
           # Use the JNI bridge from the same revision as the native libraries.
           cp mobile/android/org/crabserver/CrabServerKit.java client/serverkit/src/main/java/org/crabserver/
           cd client
+          python3 scripts/build-ffprobe.py --verify-only
           ./gradlew --no-daemon --max-workers=3 \
             "-PserverVersion=$SERVER_VERSION" "-PserverVersionCode=$SERVER_CODE" \
             :serverkit:assembleRelease :probe:assembleRelease
+          mkdir unsigned
+          cp {serverkit,probe}/build/outputs/apk/release/*-unsigned.apk unsigned/
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts import sign_release, update_manifest
+
+          plan = sign_release.signing_plan(
+              "modules", Path("unsigned"), os.environ["SERVER_VERSION"], update_manifest.build_tools()
+          )
+          print("Verified unsigned modules:", *sorted(plan.values()), sep="\n")
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-modules
-          path: |
-            client/serverkit/build/outputs/apk/release/*-unsigned.apk
-            client/probe/build/outputs/apk/release/*-unsigned.apk
+          path: client/unsigned/*.apk
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
 
   sign:
-    needs: [version, android]
+    needs: [version, sources, android]
+    if: ${{ !inputs.preview && !inputs.verify_packages }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Sheinices/CrabPlay
-          ref: ${{ env.CRABPLAY_COMMIT }}
+          ref: ${{ needs.sources.outputs.client }}
           persist-credentials: false
           sparse-checkout: |
             .github/actions/sign-android
@@ -257,8 +292,8 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [version, packages, sign]
-    if: ${{ !inputs.preview }}
+    needs: [version, sources, packages, sign]
+    if: ${{ !inputs.preview && !inputs.verify_packages }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -271,17 +306,27 @@ jobs:
           path: release
       - name: Check the release set and create installer checksums
         working-directory: release
+        env:
+          LEGACY: ${{ needs.sources.outputs.legacy }}
         run: |
           set -euo pipefail
-          for file in CrabServer-linux-{amd64,arm64}.tar.gz CrabServer-windows-amd64.zip \
-              CrabServer-macos-arm64.zip CrabServer-{CrabServerKit,TSBridge}.xcframework.zip \
-              CrabServer-Guide.html CrabServer-Documentation.zip CrabServer-source.tar.gz \
-              CrabServer-android.zip CrabServerKit.aar; do
+          files=(
+            CrabServer-linux-{amd64,arm64}.tar.gz CrabServer-windows-amd64.zip
+            CrabServer-macos-arm64.zip CrabServer-{CrabServerKit,TSBridge}.xcframework.zip
+            CrabServer-Guide.html CrabServer-Documentation.zip CrabServer-source.tar.gz
+            CrabServer-android.zip CrabServerKit.aar
+          )
+          expected_modules=6
+          if [[ "$LEGACY" != true ]]; then
+            files+=(CrabServer-linux-arm7.tar.gz CrabServer-windows-386.zip CrabServer-macos-x86_64.zip)
+            expected_modules=8
+          fi
+          for file in "${files[@]}"; do
             test -s "$file"
             sha256sum "$file" > "$file.sha256"
           done
           modules=(*.apk)
-          [[ "${#modules[@]}" == 6 ]]
+          [[ "${#modules[@]}" == "$expected_modules" ]]
       - name: Publish files to the matching release
         env:
           GH_TOKEN: ${{ github.token }}

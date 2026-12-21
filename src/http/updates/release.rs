@@ -55,12 +55,22 @@ fn stable_version(tag: &str) -> Option<Version> {
 }
 
 pub(super) fn package() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
+    let arch = match std::env::consts::ARCH {
+        "arm" if cfg!(all(target_endian = "little", target_abi = "eabihf")) => "armhf",
+        other => other,
+    };
+    package_for(std::env::consts::OS, arch)
+}
+
+fn package_for(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
         ("macos", "aarch64") => Some("CrabServer-macos-arm64.zip"),
         ("macos", "x86_64") => Some("CrabServer-macos-x86_64.zip"),
         ("windows", "x86_64") => Some("CrabServer-windows-amd64.zip"),
+        ("windows", "x86") => Some("CrabServer-windows-386.zip"),
         ("linux", "x86_64") => Some("CrabServer-linux-amd64.tar.gz"),
         ("linux", "aarch64") => Some("CrabServer-linux-arm64.tar.gz"),
+        ("linux", "armhf") => Some("CrabServer-linux-arm7.tar.gz"),
         _ => None,
     }
 }
@@ -220,6 +230,24 @@ mod tests {
     use serde_json::{Value, json};
 
     const NAME: &str = "CrabServer-macos-arm64.zip";
+
+    #[test]
+    fn release_archives_match_the_running_binary() {
+        for (os, arch, file) in [
+            ("windows", "x86", "CrabServer-windows-386.zip"),
+            ("windows", "x86_64", "CrabServer-windows-amd64.zip"),
+            ("linux", "armhf", "CrabServer-linux-arm7.tar.gz"),
+            ("linux", "aarch64", "CrabServer-linux-arm64.tar.gz"),
+            ("linux", "x86_64", "CrabServer-linux-amd64.tar.gz"),
+            ("macos", "aarch64", NAME),
+            ("macos", "x86_64", "CrabServer-macos-x86_64.zip"),
+        ] {
+            assert_eq!(package_for(os, arch), Some(file));
+        }
+        assert_eq!(package_for("linux", "arm"), None);
+        assert_eq!(package_for("linux", "x86"), None);
+        assert_eq!(package_for("android", "x86"), None);
+    }
 
     fn asset(name: &str, data: &[u8]) -> Value {
         json!({

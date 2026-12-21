@@ -46,7 +46,9 @@ def main():
     os.chdir(ROOT)
     target = Path(os.environ.get("CARGO_TARGET_DIR") or "target")
     os.environ["CARGO_TARGET_DIR"] = str(target.resolve() / "gst")
-    if platform.system() == "Darwin" and FRAMEWORK.exists() and "--target" not in sys.argv:
+    explicit_target = any(arg == "--target" or arg.startswith("--target=") for arg in sys.argv)
+    mac_target = any(arg.endswith("-apple-darwin") for arg in sys.argv)
+    if platform.system() == "Darwin" and FRAMEWORK.exists() and (not explicit_target or mac_target):
         mac_framework()
     if len(sys.argv) < 2:
         sys.exit("Usage: gst_cargo.py build|test|clippy [Cargo options]")

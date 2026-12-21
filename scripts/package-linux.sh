@@ -10,29 +10,38 @@ case "${1:-}" in
 esac
 
 # Zig compiles the C dependencies, but its linker can reject the Cortex-A53
-# workaround requested by rustc. Prefer Rust's bundled ELF linker for ARM64.
-if [ -z "${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-}" ]; then
-    host_libdir="$(rustc --print target-libdir)"
-    rust_lld="$(dirname "$host_libdir")/bin/rust-lld"
-    if [ -x "$rust_lld" ]; then
+# workaround requested by rustc. Prefer Rust's bundled ELF linker for ARM.
+host_libdir="$(rustc --print target-libdir)"
+rust_lld="$(dirname "$host_libdir")/bin/rust-lld"
+if [ -x "$rust_lld" ]; then
+    if [ -z "${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-}" ]; then
         export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$rust_lld"
+    fi
+    if [ -z "${CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER:-}" ]; then
+        export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER="$rust_lld"
     fi
 fi
 
 python3 scripts/build_release.py zigbuild --locked --release --bin crabserver \
     --target aarch64-unknown-linux-musl \
+    --target armv7-unknown-linux-musleabihf \
     --target x86_64-unknown-linux-musl
 
 staging="$(mktemp -d dist/.package-XXXXXXXX)"
 trap 'rm -rf "$staging"' EXIT
-for arch in aarch64 x86_64; do
+for arch in aarch64 armv7 x86_64; do
     target="$arch-unknown-linux-musl"
     case "$arch" in
         aarch64) name=arm64 ;;
+        armv7)
+            name=arm7
+            target=armv7-unknown-linux-musleabihf
+            ;;
         x86_64) name=amd64 ;;
     esac
     binary="${CARGO_TARGET_DIR:-target}/$target/release/crabserver"
-    if [ "${1:-}" = --gst ]; then
+    # Only the two 64-bit packages have a companion glibc worker.
+    if [ "${1:-}" = --gst ] && [ "$arch" != armv7 ]; then
         worker_target="$arch-unknown-linux-gnu"
         worker="${CARGO_TARGET_DIR:-target}/gst/$worker_target/release/crabserver-gst"
         if [ ! -x "$worker" ]; then

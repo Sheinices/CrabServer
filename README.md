@@ -96,12 +96,20 @@ For English prompts, add `--lang en` after `sh -s --`.
 | Устройство | Скачать | Как запустить |
 | --- | --- | --- |
 | Android и Android TV | [Скачать CrabPlay](https://github.com/Sheinices/CrabPlay/releases/latest) | В **Assets** выберите файл с окончанием `-universal.apk`. [Установка и автообновление](docs/crabplay.md) |
-| Windows x64 | [ZIP для Windows](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-windows-amd64.zip) | [Команды PowerShell](docs/install.md#windows-x64) · [Запуск из папки](docs/windows.md) |
-| Mac с Apple Silicon | [ZIP для macOS](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-macos-arm64.zip) | [Команды Терминала](docs/install.md#mac-с-apple-silicon) · [Запуск из Finder](docs/macos.md) |
-| Linux и NAS | [x86-64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-amd64.tar.gz) · [ARM64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-arm64.tar.gz) | [Мастер](docs/install.md) · [Вручную](docs/linux.md) · [Docker из исходников](docs/docker.md) |
+| Windows | [x64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-windows-amd64.zip) · x86 — `CrabServer-windows-386.zip` | [Команды PowerShell](docs/install.md#windows) · [Запуск из папки](docs/windows.md) |
+| Mac | [Apple Silicon](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-macos-arm64.zip) · Intel — `CrabServer-macos-x86_64.zip` | [Команды Терминала](docs/install.md#macos) · [Запуск из Finder](docs/macos.md) |
+| Linux и NAS | [x86-64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-amd64.tar.gz) · [ARM64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-arm64.tar.gz) · ARMv7 — `CrabServer-linux-arm7.tar.gz` | [Мастер](docs/install.md) · [Вручную](docs/linux.md) · [Docker из исходников](docs/docker.md) |
 | iOS, iPadOS и Apple TV | [CrabServerKit](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-CrabServerKit.xcframework.zip) | [Встраивание в приложение через Xcode](docs/apple.md) |
 
 [Все версии, модули Android и контрольные суммы](https://github.com/Sheinices/CrabServer/releases).
+
+В версии 0.3.6 и более ранних выпусках нет архивов для Windows x86, Mac Intel,
+Linux ARMv7 и модулей Android x86. Для этих устройств проверьте список **Assets**
+выбранного выпуска. Для Android x86 нужен также клиент CrabPlay с поддержкой этой архитектуры.
+
+Для прямого просмотра достаточно самого сервера. Модуль [GStreamer](docs/gstreamer.md)
+собирается для Windows x64, обоих вариантов macOS, Linux x86-64 и ARM64.
+Библиотеки GStreamer устанавливаются отдельно.
 
 На компьютере панель сообщит о новом стабильном выпуске.
 Нажмите **Обновить сервер** в [локальной панели](docs/administration.md#через-веб-панель).

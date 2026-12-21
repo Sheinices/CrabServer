@@ -15,8 +15,8 @@ CrabServer разрабатывается в первую очередь для 
 | Хочу | Что понадобится | Руководство |
 | --- | --- | --- |
 | Смотреть на Android без компьютера | [Скачать CrabPlay](https://github.com/Sheinices/CrabPlay/releases/latest) для телефона, планшета или Android TV | [Установка и автообновление](crabplay.md) |
-| Смотреть с ПК или передавать на телевизор | Архив для Windows x64 или Mac с Apple Silicon | [Windows](windows.md) · [macOS](macos.md) |
-| Оставить сервер включённым постоянно | Linux x86-64 или ARM64 | [Мастер](install.md) · [Вручную](linux.md) |
+| Смотреть с ПК или передавать на телевизор | Windows x64 или x86, Mac с Apple Silicon или Intel | [Windows](windows.md) · [macOS](macos.md) |
+| Оставить сервер включённым постоянно | Linux x86-64, ARM64 или ARMv7 | [Мастер](install.md) · [Вручную](linux.md) |
 | Запустить в контейнере | Docker с Compose | [Готовая сборка](install.md) · [Из исходников](docker.md) |
 | Использовать своё приложение | Сетевой API или библиотека в процессе приложения | [Выбор способа подключения](mobile.md) |
 
