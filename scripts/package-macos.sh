@@ -27,7 +27,7 @@ launcher='Запустить CrabServer.command'
 stopper='Остановить CrabServer.command'
 archive="CrabServer-macos-$arch.zip"
 binary="${CARGO_TARGET_DIR:-target}/$target/release/crabserver"
-lipo -verify_arch "$arch" "$binary"
+lipo "$binary" -verify_arch "$arch"
 staging="$(mktemp -d dist/.package-XXXXXXXX)"
 trap 'rm -rf "$staging"' EXIT
 
@@ -35,7 +35,7 @@ if [ -d /Library/Frameworks/GStreamer.framework/Versions/Current ] \
     || pkg-config --atleast-version=1.22 gstreamer-app-1.0 2>/dev/null; then
     python3 scripts/gst_cargo.py build --release --locked --target "$target"
     worker="${CARGO_TARGET_DIR:-target}/gst/$target/release/crabserver-gst"
-    lipo -verify_arch "$arch" "$worker"
+    lipo "$worker" -verify_arch "$arch"
     python3 scripts/stage.py "$binary" "$target" "$staging" "$worker" "$target"
 else
     python3 scripts/stage.py "$binary" "$target" "$staging"
