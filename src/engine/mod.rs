@@ -118,6 +118,7 @@ impl Engine {
             webtorrent: webtorrent::adapter(&self.args, settings),
             disable_local_service_discovery: self.args.offline || !settings.enable_lpd,
             local_discovery_ipv4_only: !settings.lpd_ipv6,
+            prefer_encryption: !self.args.offline,
             force_encryption: settings.force_encrypt,
             ipv4_only: !settings.enable_ipv6,
             disable_upload: settings.disable_upload,
@@ -165,6 +166,13 @@ impl Engine {
         let link = magnet(&record.hash, "", &trackers);
         let options = AddTorrentOptions {
             list_only: true,
+            private_magnet: record.private,
+            disable_pex: self.args.offline || settings.disable_pex,
+            metadata_pex_filter: Some(if self.args.allow_local_sources {
+                |_| true
+            } else {
+                crate::links::is_public
+            }),
             initial_peers: Some(self.initial_peers(record, None, settings)),
             pending_trackers: self.pending_trackers(&trackers, record.private, settings),
             ..Default::default()
@@ -177,7 +185,9 @@ impl Engine {
         };
         let mut meta = Metadata::parse(result.torrent_bytes)?;
         ensure!(meta.hash == record.hash, "magnet metadata hash mismatch");
-        meta.peers = result.seen_peers.into_iter().take(128).collect();
+        if !record.private && !meta.private {
+            meta.peers = result.seen_peers.into_iter().take(128).collect();
+        }
         meta.trackers.clone_from(&record.trackers);
         Ok(meta)
     }

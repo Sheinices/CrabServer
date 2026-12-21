@@ -72,12 +72,13 @@ module.exports = async function checkServerSettings(page, base) {
   assert(trackers.includes('http://bt4.t-ru.org/ann?magnet'))
   assert(trackers.includes('udp://opentor.org:2710'))
   assert(trackers.includes('wss://tracker.openwebtorrent.com'))
-  assert.equal(defaults.UseTrackerMirrors, false)
-  await field('UseTrackerMirrors').check()
+  assert.equal(defaults.UseTrackerMirrors, true)
+  assert(await field('UseTrackerMirrors').isChecked())
+  await field('UseTrackerMirrors').uncheck()
   await field('RetrackersMode').selectOption('2')
   assert(await field('UseTrackerMirrors').isDisabled())
   await field('RetrackersMode').selectOption('1')
-  assert(await field('UseTrackerMirrors').isChecked())
+  assert.equal(await field('UseTrackerMirrors').isChecked(), false)
   assert(await field('TrackersListURL').isEnabled())
   assert(await field('WebTorrentSTUN').isHidden())
   await field('EnableWebTorrent').check()
@@ -130,7 +131,7 @@ module.exports = async function checkServerSettings(page, base) {
     ForceEncrypt: true,
     LPDIPv6: true,
     UploadRateLimit: 512,
-    UseTrackerMirrors: true,
+    UseTrackerMirrors: false,
     EnableWebTorrent: true,
     WebTorrentSTUN: 'stun.example.org:3478',
   }
@@ -161,10 +162,12 @@ module.exports = async function checkServerSettings(page, base) {
   await page.reload()
   await field('DisableUpload').waitFor()
   assert.equal(await field('DisableUpload').isChecked(), false)
+  assert.equal(await field('UseTrackerMirrors').isChecked(), false)
   assert(await field('UploadRateLimit').isDisabled())
   assert.equal((await settings()).DisableUpload, true)
   await reset('advanced')
   assert.deepEqual(await settings(), defaults)
+  assert(await field('UseTrackerMirrors').isChecked())
   assert(await field('DisableUpload').isChecked())
   assert(await field('UploadRateLimit').isEnabled())
 

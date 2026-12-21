@@ -493,9 +493,7 @@ impl Library {
     async fn resolve(&self, active: Arc<Active>, record: Record) {
         let _pending = PendingResolution(&active);
         let settings = self.settings();
-        let timeout = settings
-            .timeout()
-            .clamp(Duration::from_secs(5), Duration::from_secs(120));
+        let timeout = settings.metadata_timeout();
         let result = tokio::select! {
             _ = active.cancel.cancelled() => return,
             result = tokio::time::timeout(timeout, self.engine.resolve(&record, &settings)) => {
@@ -726,13 +724,13 @@ impl Library {
             || old.connections_limit != next.connections_limit
             || old.download_rate_limit != next.download_rate_limit;
         let reset_discovery = restart
+            || old.disable_pex != next.disable_pex
             || old.torrent_disconnect_timeout != next.torrent_disconnect_timeout
             || old.default_trackers != next.default_trackers
             || old.trackers_list_url != next.trackers_list_url
             || old.use_tracker_mirrors != next.use_tracker_mirrors
             || old.retrackers_mode != next.retrackers_mode;
-        let reset_peer_history = reset_discovery || old.disable_pex != next.disable_pex;
-        let reset_cache = reset_peer_history
+        let reset_cache = reset_discovery
             || old.cache_size != next.cache_size
             || old.use_disk != next.use_disk
             || old.remove_cache_on_drop != next.remove_cache_on_drop
@@ -770,7 +768,7 @@ impl Library {
         }
         if restart {
             self.engine.stop().await;
-        } else if reset_peer_history {
+        } else if reset_discovery {
             self.engine.forget_peers(None);
         }
         Ok(())

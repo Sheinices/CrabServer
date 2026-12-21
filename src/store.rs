@@ -316,7 +316,7 @@ mod tests {
                 let saved = Settings {
                     default_trackers: list.to_owned(),
                     trackers_list_url: "https://example.org/list".into(),
-                    use_tracker_mirrors: true,
+                    use_tracker_mirrors: false,
                     retrackers_mode: 3,
                     ..Default::default()
                 };

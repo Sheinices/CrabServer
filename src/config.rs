@@ -546,7 +546,7 @@ impl Default for Settings {
             retrackers_mode: 1,
             default_trackers: DEFAULT_TRACKERS.join("\n"),
             trackers_list_url: String::new(),
-            use_tracker_mirrors: false,
+            use_tracker_mirrors: true,
             enable_webtorrent: false,
             webtorrent_stun: "stun.cloudflare.com:3478".into(),
             torrent_disconnect_timeout: 30,
@@ -724,6 +724,13 @@ impl Settings {
         Duration::from_secs(self.torrent_disconnect_timeout)
     }
 
+    /// A magnet can need an additional round of peer discovery before playback.
+    pub(crate) fn metadata_timeout(&self) -> Duration {
+        self.timeout()
+            .saturating_add(Duration::from_secs(60))
+            .min(Duration::from_secs(120))
+    }
+
     pub fn capacity(&self, args: &Args) -> u64 {
         if self.use_disk {
             self.cache_size
@@ -771,12 +778,24 @@ mod tests {
     }
 
     #[test]
+    fn metadata_gets_an_extra_minute_without_extending_idle_or_stream_timeouts() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.timeout(), Duration::from_secs(30));
+        assert_eq!(settings.metadata_timeout(), Duration::from_secs(90));
+        settings.torrent_disconnect_timeout = 5;
+        assert_eq!(settings.metadata_timeout(), Duration::from_secs(65));
+        settings.torrent_disconnect_timeout = 86400;
+        assert_eq!(settings.metadata_timeout(), Duration::from_secs(120));
+    }
+
+    #[test]
     fn wire_names_and_partial_updates() {
         let value = serde_json::to_value(Settings::default()).unwrap();
         assert_eq!(value["ReaderReadAHead"], 95);
         assert_eq!(value["CacheSize"], 64 * MIB);
         assert_eq!(value["DisableDHT"], false);
         assert_eq!(value["DisableUpload"], false);
+        assert_eq!(value["UseTrackerMirrors"], true);
         let settings = Settings::default()
             .update(serde_json::json!({
                 "TrackTimecode": true,

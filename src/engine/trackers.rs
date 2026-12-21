@@ -433,15 +433,28 @@ mod tests {
     }
 
     #[test]
-    fn mirrors_are_opt_in_ordered_and_deduplicated() {
+    fn mirrors_are_enabled_by_default_and_respect_the_selected_mode() {
         let mut settings = Settings::default();
-        assert!(!Sources::from_settings(&settings).enabled());
-        settings.use_tracker_mirrors = true;
         let sources = Sources::from_settings(&settings);
         assert!(sources.enabled());
         assert_eq!(sources.candidates(true), MIRRORS.map(|url| (url, false)));
 
-        settings.trackers_list_url = format!(" {} ", MIRRORS[1]);
+        for mode in [0, 2] {
+            settings.retrackers_mode = mode;
+            assert!(!Sources::from_settings(&settings).enabled());
+        }
+        settings.retrackers_mode = 3;
+        assert!(Sources::from_settings(&settings).enabled());
+        settings.use_tracker_mirrors = false;
+        assert!(!Sources::from_settings(&settings).enabled());
+    }
+
+    #[test]
+    fn custom_tracker_list_has_priority_and_deduplicates_mirrors() {
+        let mut settings = Settings {
+            trackers_list_url: format!(" {} ", MIRRORS[1]),
+            ..Default::default()
+        };
         let sources = Sources::from_settings(&settings);
         assert_eq!(
             sources.candidates(true),
@@ -511,10 +524,7 @@ mod tests {
     async fn pending_trackers_respect_the_original_limits_and_source() -> Result<()> {
         let root = tempfile::tempdir()?;
         let engine = Engine::new(Arc::new(Args::local(0, root.path())?));
-        let settings = Settings {
-            use_tracker_mirrors: true,
-            ..Default::default()
-        };
+        let settings = Settings::default();
         let initial: Vec<_> = (0..MAX_TRACKERS - 1)
             .map(|i| format!("https://tracker.example.org/{i}"))
             .collect();
@@ -609,6 +619,7 @@ mod tests {
         let engine = Arc::new(Engine::new(Arc::new(args)));
         let mut settings = Settings {
             default_trackers: "https://fallback.example.com/announce".into(),
+            use_tracker_mirrors: false,
             ..Default::default()
         };
         assert!(

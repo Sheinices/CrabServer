@@ -5,7 +5,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crate::{Error, Result, session::CheckedIncomingConnection, stream_connect::ConnectionKind};
@@ -16,7 +16,7 @@ use librqbit_core::{
     lengths::{ChunkInfo, ValidPieceIndex},
     peer_id::try_decode_peer_id,
 };
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use peer_binary_protocol::{
     Handshake, MAX_MSG_LEN, Message, Request,
     extended::{
@@ -27,13 +27,13 @@ use peer_binary_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep_until, timeout};
 use tracing::{Instrument, debug, trace, trace_span};
 
 use crate::{
     read_buf::ReadBuf,
     spawn_utils::BlockingSpawner,
-    stream_connect::{PeerSocket, StreamConnector},
+    stream_connect::{PeerRoute, PeerSocket, StreamConnector},
     type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
     vectored_traits::AsyncReadVectoredIntoCompat,
 };
@@ -155,24 +155,55 @@ struct OutgoingHandshake {
     connect_time: Duration,
 }
 
-// Give the ordinary handshake a head start. With 16 shared slots, a single
-// magnet lookup can try 128 silent candidates within its default 30 s budget.
-const MSE_RETRY_DELAY: Duration = Duration::from_secs(2);
-const MSE_RETRY_TIMEOUT: Duration = Duration::from_secs(3);
+// An unanswered handshake may be retried once on a fresh socket. Keep
+// the first attempt alive in case a slow peer is about to respond.
+const HANDSHAKE_RETRY_DELAY: Duration = Duration::from_secs(2);
+const HANDSHAKE_RETRY_TIMEOUT: Duration = Duration::from_secs(3);
+
+// Some seeds temporarily refuse our IP if a second handshake is abandoned.
+// Measure silence between steps, not the sum of several network round trips.
+const UTP_FALLBACK_DELAY: Duration = Duration::from_millis(750);
+
+struct HandshakeAttempt {
+    started: Instant,
+    last_progress: Mutex<Instant>,
+}
+
+impl HandshakeAttempt {
+    fn new() -> Self {
+        let started = Instant::now();
+        Self {
+            started,
+            last_progress: Mutex::new(started),
+        }
+    }
+
+    fn advance(&self) {
+        *self.last_progress.lock() = Instant::now();
+    }
+
+    async fn wait_for_silence(&self, delay: Duration) {
+        loop {
+            let deadline = *self.last_progress.lock() + delay;
+            if deadline <= Instant::now() {
+                return;
+            }
+            sleep_until(deadline).await;
+        }
+    }
+}
 
 // Peers that require MSE can start negotiating as soon as TCP connects.
 // Sending the ordinary header first to such a peer spoils the exchange and
 // the peer may reject further connections. Keep any early bytes for the
 // selected handshake. Idle sockets retain their native vectored reader.
-async fn peer_greeting(
+pub(crate) async fn peer_greeting(
     mut read: BoxAsyncReadVectored,
-    connect_time: Duration,
-) -> Result<(BoxAsyncReadVectored, bool)> {
+    wait: Duration,
+) -> Result<(BoxAsyncReadVectored, Option<bool>)> {
     use tokio::io::AsyncReadExt;
 
     const PREFIX: &[u8] = b"\x13BitTorrent protocol";
-    // Allow roughly one round trip for an eager peer, capped for slow links.
-    let grace = (connect_time + Duration::from_millis(10)).min(Duration::from_millis(120));
     let mut bytes = [0; PREFIX.len()];
     let mut len = 0;
     let inspect = async {
@@ -188,16 +219,16 @@ async fn peer_greeting(
         }
         Ok(())
     };
-    if let Ok(result) = timeout(grace, inspect).await {
+    if let Ok(result) = timeout(wait, inspect).await {
         result?;
     }
     if len == 0 {
-        return Ok((read, false));
+        return Ok((read, None));
     }
 
     let expects_mse = !PREFIX.starts_with(&bytes[..len]);
     let replay = std::io::Cursor::new(bytes).take(len as u64).chain(read);
-    Ok((Box::new(replay.into_vectored_compat()), expects_mse))
+    Ok((Box::new(replay.into_vectored_compat()), Some(expects_mse)))
 }
 
 struct ManagePeerArgs {
@@ -291,7 +322,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         .await
     }
 
-    async fn connect(&self) -> Result<PeerSocket> {
+    async fn connect(&self, kind: ConnectionKind) -> Result<PeerSocket> {
         let timeout = self
             .options
             .connect_timeout
@@ -299,7 +330,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         with_timeout(
             "connecting",
             timeout,
-            self.connector.connect(self.info_hash.0, self.addr),
+            self.connector.connect(kind, self.addr),
         )
         .await
     }
@@ -309,7 +340,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         (kind, mut read, mut write): PeerSocket,
         encrypted: bool,
         timeout: Duration,
-        started: Instant,
+        attempt: &HandshakeAttempt,
     ) -> Result<OutgoingHandshake> {
         use tokio::io::AsyncWriteExt;
 
@@ -317,11 +348,13 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             (read, write) = with_timeout(
                 "negotiating peer encryption",
                 timeout,
-                crate::mse::initiate(read, write, self.info_hash).map_err(Error::Anyhow),
+                crate::mse::initiate(read, write, self.info_hash, || attempt.advance())
+                    .map_err(Error::Anyhow),
             )
             .await?;
+            attempt.advance();
         }
-        let connect_time = started.elapsed();
+        let connect_time = attempt.started.elapsed();
         let mut bytes = [0; 68];
         let request = Handshake::new(self.info_hash, self.peer_id);
         let len = request.serialize_unchecked_len(&mut bytes);
@@ -353,74 +386,121 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         })
     }
 
-    async fn retry_encrypted(&self, started: Instant) -> Result<OutgoingHandshake> {
-        let _slot = self.connector.mse_retries.acquire().await?;
-        // Time spent waiting for a slot counts towards the overall deadline,
-        // but does not reduce the time available to this individual probe.
-        with_timeout("MSE retry", MSE_RETRY_TIMEOUT, async {
-            let socket = self.connect().await?;
-            let peer = self
-                .outgoing_handshake(socket, true, MSE_RETRY_TIMEOUT, started)
-                .await?;
-            debug!("peer accepted MSE after an unanswered BitTorrent handshake");
-            Ok(peer)
+    async fn retry_handshake(
+        &self,
+        kind: ConnectionKind,
+        encrypted: bool,
+        attempt: &HandshakeAttempt,
+    ) -> Result<OutgoingHandshake> {
+        let _slot = self.connector.handshake_retries.acquire().await?;
+        // Waiting for a slot counts towards the overall deadline, but does
+        // not reduce the time available to this individual attempt.
+        with_timeout("handshake retry", HANDSHAKE_RETRY_TIMEOUT, async {
+            let socket = self.connect(kind).await?;
+            self.outgoing_handshake(socket, encrypted, HANDSHAKE_RETRY_TIMEOUT, attempt)
+                .await
         })
         .await
     }
 
-    async fn open_peer(&self) -> Result<OutgoingHandshake> {
-        let started = Instant::now();
-        let socket = self.connect().await?;
-        let timeout = self
-            .options
-            .read_write_timeout
-            .unwrap_or(Duration::from_secs(10));
-        let required = self.connector.force_encryption;
-        // A WebRTC address represents a single, already open data channel.
-        if required || matches!(socket.0, ConnectionKind::WebRtc) {
+    async fn open_transport(
+        &self,
+        kind: ConnectionKind,
+        timeout: Duration,
+        attempt: &HandshakeAttempt,
+    ) -> Result<OutgoingHandshake> {
+        let socket = self.connect(kind).await?;
+        attempt.advance();
+        if self.connector.force_encryption {
             return self
-                .outgoing_handshake(socket, required, timeout, started)
+                .outgoing_handshake(socket, true, timeout, attempt)
                 .await;
         }
 
+        // Honor an eager peer's greeting on the existing socket, including
+        // fragmented ordinary headers. Otherwise use the session preference.
         let (kind, read, write) = socket;
-        let (read, expects_mse) = peer_greeting(read, started.elapsed()).await?;
+        let grace =
+            (attempt.started.elapsed() + Duration::from_millis(10)).min(Duration::from_millis(120));
+        let (read, greeting) = peer_greeting(read, grace).await?;
         let socket = (kind, read, write);
-        if expects_mse {
-            debug!("peer started MSE on the initial connection");
+        if let Some(encrypted) = greeting {
+            attempt.advance();
             return self
-                .outgoing_handshake(socket, true, timeout, started)
+                .outgoing_handshake(socket, encrypted, timeout, attempt)
                 .await;
         }
 
-        // Other peers may close or ignore a plain handshake. Retry once on a
-        // fresh socket through the same connector, without discarding a slow reply.
-        let plain = self.outgoing_handshake(socket, false, timeout, started);
-        let retry = self.retry_encrypted(started);
-        tokio::pin!(plain, retry);
-
+        let encrypted = self.connector.prefer_encryption;
+        let first = self.outgoing_handshake(socket, encrypted, timeout, attempt);
+        let retry = self.retry_handshake(kind, !encrypted, attempt);
+        tokio::pin!(first, retry);
         with_timeout("peer handshake", timeout, async {
             // Both branches share one pinned retry. If the first socket closes
             // mid-probe, continue that probe instead of opening a third socket.
             tokio::select! {
                 biased;
-                result = &mut plain => match result {
+                result = &mut first => match result {
                     Err(Error::PeerDisconnectedReadingHandshake
                         | Error::DeserializeHandshake(_)
                         | Error::ReadHandshake(_)
-                        | Error::WriteHandshake(_)) => retry.await,
+                        | Error::WriteHandshake(_)
+                        | Error::Anyhow(_)) => retry.await,
                     other => other,
                 },
                 result = async {
-                    tokio::time::sleep(MSE_RETRY_DELAY).await;
+                    attempt.wait_for_silence(HANDSHAKE_RETRY_DELAY).await;
                     (&mut retry).await
                 } => match result {
                     Ok(peer) => Ok(peer),
-                    Err(_) => plain.await,
+                    Err(_) => first.await,
                 },
             }
         })
         .await
+    }
+
+    async fn open_peer(&self) -> Result<OutgoingHandshake> {
+        let primary = HandshakeAttempt::new();
+        let timeout = self
+            .options
+            .read_write_timeout
+            .unwrap_or(Duration::from_secs(10));
+        match self.connector.route(self.info_hash.0, self.addr)? {
+            PeerRoute::WebRtc(socket) => {
+                // A WebRTC address represents one already open data channel.
+                self.outgoing_handshake(socket, self.connector.force_encryption, timeout, &primary)
+                    .await
+            }
+            PeerRoute::Single(kind) => self.open_transport(kind, timeout, &primary).await,
+            PeerRoute::TcpAndUtp => {
+                // A successful connect() can still lead to a silent socket.
+                // Keep both attempts eligible until a BitTorrent handshake succeeds.
+                let tcp = self.open_transport(ConnectionKind::Tcp, timeout, &primary);
+                let utp = async {
+                    self.open_transport(ConnectionKind::Utp, timeout, &HandshakeAttempt::new())
+                        .await
+                };
+                tokio::pin!(tcp, utp);
+                tokio::select! {
+                    biased;
+                    result = &mut tcp => match result {
+                        Ok(peer) => Ok(peer),
+                        Err(error) => {
+                            debug!(?error, "TCP handshake failed, trying uTP");
+                            utp.await
+                        }
+                    },
+                    result = async {
+                        primary.wait_for_silence(UTP_FALLBACK_DELAY).await;
+                        (&mut utp).await
+                    } => match result {
+                        Ok(peer) => Ok(peer),
+                        Err(_) => tcp.await,
+                    },
+                }
+            }
+        }
     }
 
     pub async fn manage_peer_outgoing(

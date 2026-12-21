@@ -3,7 +3,7 @@ use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
     io::Read,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     panic::AssertUnwindSafe,
     path::{Component, Path, PathBuf},
     sync::{
@@ -25,7 +25,7 @@ use crate::{
     limits::{Limits, LimitsConfig},
     listen::{Accept, ListenerOptions},
     merge_streams::merge_streams,
-    peer_connection::PeerConnectionOptions,
+    peer_connection::{PeerConnectionOptions, peer_greeting},
     read_buf::ReadBuf,
     session_persistence::{SessionPersistenceStore, json::JsonSessionPersistenceStore},
     session_stats::SessionStats,
@@ -276,6 +276,14 @@ pub struct AddTorrentOptions {
     #[serde(default)]
     pub disable_pex: bool,
 
+    /// Restrict discovery if a saved magnet is already known to be private.
+    #[serde(skip)]
+    pub private_magnet: bool,
+
+    /// Opt in to receiving addresses during metadata lookup, never sharing them.
+    #[serde(skip)]
+    pub metadata_pex_filter: Option<fn(IpAddr) -> bool>,
+
     /// Restrict piece acquisition to active streaming priorities.
     ///
     /// None preserves conventional scheduling.
@@ -524,6 +532,9 @@ pub struct SessionOptions {
     /// Keep multicast IPv4-only even if IPv6 peers are allowed.
     pub local_discovery_ipv4_only: bool,
 
+    /// Try MSE first when an outgoing peer does not send a greeting.
+    pub prefer_encryption: bool,
+
     /// Require BitTorrent MSE/PE on incoming and outgoing peer connections.
     pub force_encryption: bool,
 
@@ -561,6 +572,7 @@ impl Default for SessionOptions {
             disable_upload: false,
             disable_local_service_discovery: false,
             local_discovery_ipv4_only: false,
+            prefer_encryption: false,
             force_encryption: false,
             ipv4_only: false,
             client_name_and_version: None,
@@ -784,6 +796,7 @@ impl Session {
             let stream_connector = Arc::new(
                 StreamConnector::new(StreamConnectorArgs {
                     webtorrent: opts.webtorrent,
+                    prefer_encryption: opts.prefer_encryption,
                     force_encryption: opts.force_encryption,
                     enable_tcp: opts.connect.as_ref().map(|c| c.enable_tcp).unwrap_or(true),
                     socks_proxy_config: proxy_config,
@@ -989,7 +1002,16 @@ impl Session {
             bail!("Incoming ip {incoming_ip} is not in allowlist");
         }
 
-        let (mut reader, writer, negotiated_hash) = if self.connector.force_encryption {
+        let (reader, encrypted) = if self.connector.force_encryption {
+            (reader, true)
+        } else {
+            let (reader, greeting) = peer_greeting(reader, rwtimeout).await?;
+            (
+                reader,
+                greeting.context("incoming peer did not send a handshake")?,
+            )
+        };
+        let (mut reader, writer, negotiated_hash) = if encrypted {
             let hashes = self
                 .db
                 .read()
@@ -1313,7 +1335,9 @@ impl Session {
             name,
         } = add_res;
 
-        let private = metadata.as_ref().is_some_and(|m| m.info.info().private);
+        let private = metadata
+            .as_ref()
+            .map_or(opts.private_magnet, |m| m.info.info().private);
 
         let make_peer_rx = || {
             self.make_peer_rx(
@@ -1340,6 +1364,7 @@ impl Session {
                 None => {
                     let mut peer_rx = make_peer_rx();
                     if opts.list_only
+                        && !private
                         && !self.disable_trackers
                         && !opts.disable_trackers
                         && let Some(pending) = opts.pending_trackers.take()
@@ -1360,8 +1385,11 @@ impl Session {
                     let peer_rx = peer_rx.context(
                         "no known way to resolve peers (no DHT, no trackers, no initial_peers)",
                     )?;
+                    let pex_filter = opts
+                        .metadata_pex_filter
+                        .filter(|_| !private && !opts.disable_pex);
                     let resolved_magnet = self
-                        .resolve_magnet(info_hash, peer_rx, &trackers, opts.peer_opts)
+                        .resolve_magnet(info_hash, peer_rx, &trackers, opts.peer_opts, pex_filter)
                         .await?;
 
                     // Add back seen_peers into the peer stream, as we consumed some peers
@@ -1714,7 +1742,16 @@ impl Session {
                 Arc::new(tracker_rx_stats()),
             ))
         });
-        let monitors = trackers.into_iter().unique().filter_map(|tracker| {
+        let monitors = trackers.into_iter().unique().filter_map(|mut tracker| {
+            // Only change the announce request. Keep the original URL (and
+            // any passkey) intact in the magnet, saved metadata and API.
+            if matches!(tracker.scheme(), "http" | "https")
+                && !tracker
+                    .query_pairs()
+                    .any(|(name, _)| name == "supportcrypto")
+            {
+                tracker.query_pairs_mut().append_pair("supportcrypto", "1");
+            }
             TrackerComms::start(
                 info_hash,
                 self.peer_id,
@@ -1776,6 +1813,7 @@ impl Session {
         peer_rx: PeerStream,
         trackers: &[url::Url],
         peer_opts: Option<PeerConnectionOptions>,
+        pex_filter: Option<fn(IpAddr) -> bool>,
     ) -> anyhow::Result<ResolveMagnetResult> {
         match read_metainfo_from_peer_receiver(
             self.peer_id,
@@ -1785,6 +1823,7 @@ impl Session {
             Some(self.merge_peer_opts(peer_opts)),
             self.connector.clone(),
             self.client_name_and_version.clone(),
+            pex_filter,
         )
         .await
         {

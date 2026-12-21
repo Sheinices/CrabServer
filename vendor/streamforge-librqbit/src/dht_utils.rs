@@ -1,4 +1,9 @@
-use std::{collections::HashSet, net::SocketAddr, sync::Arc};
+// Modified by CrabServer. See PATCH.md for bounded metadata peer discovery.
+use std::{
+    collections::HashSet,
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+};
 
 use anyhow::Context;
 use buffers::ByteBufOwned;
@@ -36,17 +41,33 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
     peer_connection_options: Option<PeerConnectionOptions>,
     connector: Arc<StreamConnector>,
     client_name_and_version: String,
+    pex_filter: Option<fn(IpAddr) -> bool>,
 ) -> ReadMetainfoResult<A> {
+    const MAX_PEX_PEERS: usize = 128;
     let mut seen = HashSet::<SocketAddr>::new();
     let mut addrs = addrs_stream;
 
     let semaphore = tokio::sync::Semaphore::new(128);
+    // Keep room for the original sources even when a peer sends a full list.
+    let pex_slots = tokio::sync::Semaphore::new(16);
+    let (pex_tx, mut pex_rx) = tokio::sync::mpsc::channel(MAX_PEX_PEERS);
+    let mut pex_count = 0;
 
-    let read_info_guarded = |addr| {
+    let read_info_guarded = |addr, from_pex| {
         let semaphore = &semaphore;
+        let pex_slots = &pex_slots;
         let connector = connector.clone();
         let client_name_and_version = client_name_and_version.clone();
+        let pex = pex_filter.map(|allow| peer_info_reader::MetadataPex {
+            tx: pex_tx.clone(),
+            allow,
+        });
         async move {
+            let _pex_slot = if from_pex {
+                Some(pex_slots.acquire().await?)
+            } else {
+                None
+            };
             let token = semaphore.acquire().await?;
             let ret = peer_info_reader::read_metainfo_from_peer(
                 addr,
@@ -58,6 +79,7 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
                 BlockingSpawner::new(1),
                 connector,
                 client_name_and_version,
+                pex,
             )
             .instrument(debug_span!("read_metainfo_from_peer", ?addr))
             .await
@@ -70,14 +92,17 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
     let mut unordered = FuturesUnordered::new();
 
     for a in initial_addrs {
-        seen.insert(a);
-        unordered.push(read_info_guarded(a));
+        if seen.insert(a) {
+            unordered.push(read_info_guarded(a, false));
+        }
     }
 
     let mut addrs_completed = false;
 
     loop {
-        if addrs_completed && unordered.is_empty() {
+        // The last peer may have queued a PEX batch and closed in the same poll.
+        let pex_pending = pex_count < MAX_PEX_PEERS && !pex_rx.is_empty();
+        if addrs_completed && unordered.is_empty() && !pex_pending {
             return ReadMetainfoResult::ChannelClosed { seen };
         }
 
@@ -104,13 +129,23 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
                 match next_addr {
                     Some(addr) => {
                         if seen.insert(addr) {
-                            unordered.push(read_info_guarded(addr));
+                            unordered.push(read_info_guarded(addr, false));
                         }
                         continue;
                     },
                     None => {
                         addrs_completed = true;
                     },
+                }
+            }
+
+            Some(addr) = pex_rx.recv(), if pex_filter.is_some() && pex_count < MAX_PEX_PEERS => {
+                if seen.insert(addr) {
+                    unordered.push(read_info_guarded(addr, true));
+                    pex_count += 1;
+                    if pex_count == MAX_PEX_PEERS {
+                        pex_rx.close();
+                    }
                 }
             }
         };
@@ -155,6 +190,7 @@ mod tests {
             None,
             Arc::new(StreamConnector::new(Default::default()).await.unwrap()),
             crate::client_name_and_version().to_owned(),
+            None,
         )
         .await
         {

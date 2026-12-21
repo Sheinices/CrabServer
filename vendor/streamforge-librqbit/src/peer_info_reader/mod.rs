@@ -1,5 +1,12 @@
 // Modified by CrabServer. See PATCH.md for the metadata handshake.
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use bencode::from_bytes;
 use buffers::{ByteBuf, ByteBufOwned};
@@ -20,7 +27,10 @@ use peer_binary_protocol::{
     },
 };
 use sha1w::{ISha1, Sha1};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{
+    Notify,
+    mpsc::{Sender, UnboundedSender},
+};
 use tracing::trace;
 
 use crate::{
@@ -31,6 +41,11 @@ use crate::{
     stream_connect::{ConnectionKind, StreamConnector},
 };
 
+pub(crate) struct MetadataPex {
+    pub tx: Sender<SocketAddr>,
+    pub allow: fn(IpAddr) -> bool,
+}
+
 pub(crate) async fn read_metainfo_from_peer(
     addr: SocketAddr,
     peer_id: Id20,
@@ -39,18 +54,24 @@ pub(crate) async fn read_metainfo_from_peer(
     spawner: BlockingSpawner,
     connector: Arc<StreamConnector>,
     client_name_and_version: String,
+    pex: Option<MetadataPex>,
 ) -> anyhow::Result<TorrentAndInfoBytes> {
     let (result_tx, result_rx) = tokio::sync::oneshot::channel::<
         Result<(TorrentMetaV1Info<ByteBufOwned>, ByteBufOwned), bencode::DeserializeError>,
     >();
     let (writer_tx, writer_rx) = tokio::sync::mpsc::unbounded_channel::<WriterRequest>();
+    let pex_only = Notify::new();
+    let locked = RwLock::new(None);
     let handler = Handler {
         addr,
         info_hash,
         writer_tx,
         result_tx: Mutex::new(Some(result_tx)),
-        locked: RwLock::new(None),
+        locked: &locked,
         client_name_and_version,
+        pex,
+        awaiting_pex: AtomicBool::new(false),
+        pex_only: &pex_only,
     };
     let connection = PeerConnection::new(
         addr,
@@ -62,12 +83,24 @@ pub(crate) async fn read_metainfo_from_peer(
         connector,
     );
 
-    let result_reader = result_rx;
     let (_, brx) = tokio::sync::broadcast::channel(1);
     let connection_runner = async move { connection.manage_peer_outgoing(writer_rx, brx).await };
+    let pex_timeout = async {
+        loop {
+            pex_only.notified().await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            // A second extended handshake may have supplied metadata_size.
+            // The normal read timeout applies once we have requested pieces.
+            if locked.read().is_none() {
+                break;
+            }
+        }
+    };
 
     tokio::select! {
-        result = result_reader => Ok(result??),
+        biased;
+        result = result_rx => Ok(result??),
+        _ = pex_timeout => anyhow::bail!("timed out waiting for a peer list"),
         whatever = connection_runner => match whatever {
             Ok(_) => anyhow::bail!("connection runner completed first"),
             Err(e) => Err(e.into())
@@ -150,7 +183,7 @@ impl HandlerLocked {
 
 pub type TorrentAndInfoBytes = (TorrentMetaV1Info<ByteBufOwned>, ByteBufOwned);
 
-struct Handler {
+struct Handler<'a> {
     addr: SocketAddr,
     info_hash: Id20,
     writer_tx: UnboundedSender<WriterRequest>,
@@ -159,18 +192,23 @@ struct Handler {
             tokio::sync::oneshot::Sender<Result<TorrentAndInfoBytes, bencode::DeserializeError>>,
         >,
     >,
-    locked: RwLock<Option<HandlerLocked>>,
+    locked: &'a RwLock<Option<HandlerLocked>>,
     client_name_and_version: String,
+    pex: Option<MetadataPex>,
+    awaiting_pex: AtomicBool,
+    pex_only: &'a Notify,
 }
 
-impl PeerConnectionHandler for Handler {
+impl PeerConnectionHandler for Handler<'_> {
     fn update_my_extended_handshake(
         &self,
         handshake: &mut ExtendedHandshake<ByteBuf>,
     ) -> anyhow::Result<()> {
-        // This temporary connection only fetches metadata. It cannot
-        // know whether the torrent is private until metadata arrives.
-        handshake.m.ut_pex = Some(0);
+        // Only receive hints during lookup. Never publish our own peer list
+        // while the private flag is unknown.
+        if self.pex.is_none() {
+            handshake.m.ut_pex = Some(0);
+        }
         Ok(())
     }
 
@@ -193,6 +231,30 @@ impl PeerConnectionHandler for Handler {
 
     async fn on_received_message(&self, msg: Message<'_>) -> anyhow::Result<()> {
         trace!("{}: received message: {:?}", self.addr, msg);
+
+        if let Message::Extended(ExtendedMessage::UtPex(list)) = &msg
+            && let Some(pex) = &self.pex
+            && self.awaiting_pex.swap(false, Ordering::Relaxed)
+        {
+            for peer in list.added_peers().take(50) {
+                let addr = peer.addr;
+                let ip = addr.ip().to_canonical();
+                if addr == self.addr
+                    || addr.port() == 0
+                    || ip.is_multicast()
+                    || ip.is_unspecified()
+                    || !(pex.allow)(ip)
+                {
+                    continue;
+                }
+                if pex.tx.try_send(addr).is_err() {
+                    break;
+                }
+            }
+            if self.locked.read().is_none() {
+                anyhow::bail!("peer supplied addresses but has no metadata");
+            }
+        }
 
         if let Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Data(utdata))) = msg {
             let piece_ready = self
@@ -237,14 +299,24 @@ impl PeerConnectionHandler for Handler {
         &self,
         extended_handshake: &ExtendedHandshake<ByteBuf>,
     ) -> anyhow::Result<()> {
-        let metadata_size = match extended_handshake.metadata_size {
-            Some(metadata_size) => metadata_size,
-            None => anyhow::bail!("peer does not have metadata_size"),
-        };
-
-        if extended_handshake.m.ut_metadata.is_none() {
-            anyhow::bail!("peer does not support ut_metadata");
+        let accepts_pex =
+            self.pex.is_some() && extended_handshake.m.ut_pex.is_some_and(|id| id != 0);
+        self.awaiting_pex.store(accepts_pex, Ordering::Relaxed);
+        // An extension update must not reset partially received metadata.
+        if self.locked.read().is_some() {
+            return Ok(());
         }
+        let Some(metadata_size) = extended_handshake.metadata_size.filter(|&size| {
+            size != 0 && extended_handshake.m.ut_metadata.is_some_and(|id| id != 0)
+        }) else {
+            if accepts_pex {
+                // Another magnet client can already know a seed even though
+                // it has no metadata of its own. Give it a short window.
+                self.pex_only.notify_one();
+                return Ok(());
+            }
+            anyhow::bail!("peer does not offer metadata");
+        };
 
         self.writer_tx
             .send(WriterRequest::Message(Message::Unchoke))?;

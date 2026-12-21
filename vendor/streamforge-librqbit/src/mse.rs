@@ -127,9 +127,11 @@ pub(crate) async fn initiate(
     read: BoxAsyncReadVectored,
     mut write: BoxAsyncWrite,
     hash: Id20,
+    on_peer_response: impl FnOnce(),
 ) -> Result<(BoxAsyncReadVectored, BoxAsyncWrite)> {
     let mut input = BufReader::new(read);
     let secret = exchange(&mut input, &mut write, true).await?;
+    on_peer_response();
     let mut request = padding();
     request.extend(digest(&[b"req1", &secret]));
     let mut masked = digest(&[b"req2", &hash.0]);
@@ -296,7 +298,7 @@ mod tests {
         let hash = Id20::new([2; 20]);
         let payload = vec![0x71; WINDOW * 5 + 13];
         let client = async {
-            let (mut read, mut write) = initiate(client_read, client_write, hash).await?;
+            let (mut read, mut write) = initiate(client_read, client_write, hash, || {}).await?;
             write.write_all(&payload).await?;
             let mut answer = vec![0; payload.len()];
             read.read_exact(&mut answer).await?;
@@ -327,7 +329,7 @@ mod tests {
         let (server_read, server_write) = halves(server);
         let hashes = [Id20::new([2; 20])];
         let (client, server) = tokio::join!(
-            initiate(client_read, client_write, Id20::new([1; 20])),
+            initiate(client_read, client_write, Id20::new([1; 20]), || {}),
             accept(server_read, server_write, &hashes)
         );
         assert!(client.is_err());

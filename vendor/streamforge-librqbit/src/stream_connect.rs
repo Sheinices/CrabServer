@@ -1,5 +1,5 @@
 // Modified by CrabServer. See PATCH.md for MSE and WebTorrent.
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc};
 
 use anyhow::{Context, bail};
 use librqbit_dualstack_sockets::ConnectOpts;
@@ -42,6 +42,12 @@ pub enum ConnectionKind {
 
 pub(crate) type PeerSocket = (ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite);
 
+pub(crate) enum PeerRoute {
+    WebRtc(PeerSocket),
+    Single(ConnectionKind),
+    TcpAndUtp,
+}
+
 impl std::fmt::Display for ConnectionKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -83,6 +89,7 @@ pub(crate) struct SocksProxyConfig {
 pub(crate) struct StreamConnectorArgs {
     pub webtorrent: Option<Arc<dyn WebTorrent>>,
     pub enable_tcp: bool,
+    pub prefer_encryption: bool,
     pub force_encryption: bool,
     pub socks_proxy_config: Option<SocksProxyConfig>,
     pub utp_socket: Option<Arc<UtpSocketUdp>>,
@@ -154,10 +161,11 @@ gen_stats!(ConnectStatsAtomic ConnectStatsSnapshot, [], [
 #[derive(Debug)]
 pub(crate) struct StreamConnector {
     pub(crate) webtorrent: Option<Arc<dyn WebTorrent>>,
+    pub(crate) prefer_encryption: bool,
     pub(crate) force_encryption: bool,
     // Shared by magnet lookups and live torrents. A queue of silent peers
     // must not double the number of open sockets on a mobile device.
-    pub(crate) mse_retries: tokio::sync::Semaphore,
+    pub(crate) handshake_retries: tokio::sync::Semaphore,
     proxy_config: Option<SocksProxyConfig>,
     enable_tcp: bool,
     bind_device: Option<BindDevice>,
@@ -184,8 +192,9 @@ impl StreamConnector {
 
         Ok(Self {
             webtorrent: config.webtorrent,
+            prefer_encryption: config.prefer_encryption,
             force_encryption: config.force_encryption,
-            mse_retries: tokio::sync::Semaphore::new(16),
+            handshake_retries: tokio::sync::Semaphore::new(16),
             proxy_config: config.socks_proxy_config,
             enable_tcp: config.enable_tcp,
             utp_socket: config.utp_socket,
@@ -242,7 +251,7 @@ impl StreamConnector {
         &self.stats
     }
 
-    pub async fn connect(&self, info_hash: [u8; 20], addr: SocketAddr) -> Result<PeerSocket> {
+    pub fn route(&self, info_hash: [u8; 20], addr: SocketAddr) -> Result<PeerRoute> {
         if addr.port() == 0 {
             return Err(Error::Anyhow(anyhow::anyhow!(
                 "invalid peer address (port 0): {}",
@@ -257,7 +266,35 @@ impl StreamConnector {
             )));
         }
 
-        if let Some(proxy) = self.proxy_config.as_ref() {
+        // A proxy is exclusive. No direct attempt may race it or retry around it.
+        if self.proxy_config.is_some() {
+            return Ok(PeerRoute::Single(ConnectionKind::Socks));
+        }
+
+        if let Some(adapter) = &self.webtorrent
+            && let Some(stream) = adapter.take(info_hash, addr)
+        {
+            let stats = self.get_stat(ConnectionKind::WebRtc, addr.is_ipv6());
+            stats.attempts(1);
+            stats.successes(1);
+            let (read, write) = tokio::io::split(stream);
+            return Ok(PeerRoute::WebRtc((
+                ConnectionKind::WebRtc,
+                Box::new(read.into_vectored_compat()),
+                Box::new(write),
+            )));
+        }
+
+        match (self.enable_tcp, self.utp_socket.is_some()) {
+            (true, true) => Ok(PeerRoute::TcpAndUtp),
+            (true, false) => Ok(PeerRoute::Single(ConnectionKind::Tcp)),
+            (false, true) => Ok(PeerRoute::Single(ConnectionKind::Utp)),
+            (false, false) => Err(Error::ConnectDisabled),
+        }
+    }
+
+    pub async fn connect(&self, kind: ConnectionKind, addr: SocketAddr) -> Result<PeerSocket> {
+        if let Some(proxy) = &self.proxy_config {
             let (r, w) = self
                 .with_stat(ConnectionKind::Socks, addr.is_ipv6(), proxy.connect(addr))
                 .await?;
@@ -269,106 +306,24 @@ impl StreamConnector {
             ));
         }
 
-        // Try to connect over TCP first. If in 1 second we haven't connected, try uTP also (if configured).
-        // Whoever connects first wins.
-        if let Some(adapter) = &self.webtorrent
-            && let Some(stream) = adapter.take(info_hash, addr)
-        {
-            let stats = self.get_stat(ConnectionKind::WebRtc, addr.is_ipv6());
-            stats.attempts(1);
-            stats.successes(1);
-            let (read, write) = tokio::io::split(stream);
-            return Ok((
-                ConnectionKind::WebRtc,
-                Box::new(read.into_vectored_compat()),
-                Box::new(write),
-            ));
-        }
-
-        let tcp_connect = async {
-            if !self.enable_tcp {
-                return Ok(None);
+        match kind {
+            ConnectionKind::Tcp if self.enable_tcp => {
+                let stream = self.tcp_connect(addr).await.map_err(Error::TcpConnect)?;
+                // Handshakes and block requests are short, latency-sensitive writes.
+                let _ = stream.set_nodelay(true);
+                let (read, write) = stream.into_split();
+                Ok((kind, Box::new(read), Box::new(write)))
             }
-            let conn = self.tcp_connect(addr).await?;
-            // Handshakes and block requests are short, latency-sensitive writes.
-            let _ = conn.set_nodelay(true);
-            debug!(?addr, "connected over TCP");
-            Ok::<_, librqbit_dualstack_sockets::Error>(Some(conn))
-        };
-
-        let tcp_failed_notify = tokio::sync::Notify::new();
-
-        let utp_connect = async {
-            let sock = match self.utp_socket.as_ref() {
-                Some(sock) => sock,
-                None => return Ok(None),
-            };
-
-            // Give TCP priority as it's more mature and simpler.
-            if self.enable_tcp {
-                // wait until either 1 second has passed or TCP failed.
-                tokio::select! {
-                    _ = tcp_failed_notify.notified() => {},
-                    _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-                }
+            ConnectionKind::Utp => {
+                let socket = self.utp_socket.as_ref().ok_or(Error::UtpDisabled)?;
+                let stream = self
+                    .with_stat(kind, addr.is_ipv6(), socket.connect(addr))
+                    .await
+                    .map_err(Error::UtpConnect)?;
+                let (read, write) = stream.split();
+                Ok((kind, Box::new(read), Box::new(write)))
             }
-
-            let conn = self
-                .with_stat(ConnectionKind::Utp, addr.is_ipv6(), sock.connect(addr))
-                .await?;
-
-            debug!(?addr, "connected over uTP");
-            Ok(Some(conn))
-        };
-
-        tokio::pin!(tcp_connect);
-        tokio::pin!(utp_connect);
-
-        let mut tcp_err: Option<Option<librqbit_dualstack_sockets::Error>> = None;
-        let mut utp_err: Option<Option<librqbit_utp::Error>> = None;
-
-        // wait until all fail, or one succeeds.
-        loop {
-            if let (Some(tcp), Some(utp)) = (tcp_err.as_mut(), utp_err.as_mut()) {
-                match (tcp.take(), utp.take()) {
-                    (Some(tcp), Some(utp)) => return Err(Error::Connect { tcp, utp }),
-                    (Some(tcp), None) => return Err(Error::TcpConnect(tcp)),
-                    (None, Some(utp)) => return Err(Error::UtpConnect(utp)),
-                    (None, None) => return Err(Error::ConnectDisabled),
-                }
-            }
-            tokio::select! {
-                tcp_res = &mut tcp_connect, if tcp_err.is_none() => {
-                    match tcp_res {
-                        Ok(Some(stream)) => {
-                            let (r, w) = stream.into_split();
-                            return Ok((ConnectionKind::Tcp, Box::new(r), Box::new(w)));
-                        },
-                        Ok(None) => {
-                            tcp_err = Some(None);
-                            tcp_failed_notify.notify_waiters();
-                        }
-                        Err(e) => {
-                            tcp_err = Some(Some(e));
-                            tcp_failed_notify.notify_waiters();
-                        }
-                    }
-                },
-                utp_res = &mut utp_connect, if utp_err.is_none() => {
-                    match utp_res {
-                        Ok(Some(stream)) => {
-                            let (r, w) = stream.split();
-                            return Ok((ConnectionKind::Utp, Box::new(r), Box::new(w)));
-                        },
-                        Ok(None) => {
-                            utp_err = Some(None);
-                        }
-                        Err(e) => {
-                            utp_err = Some(Some(e));
-                        }
-                    }
-                },
-            };
+            _ => Err(Error::ConnectDisabled),
         }
     }
 }

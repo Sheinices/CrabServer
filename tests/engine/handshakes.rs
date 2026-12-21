@@ -9,7 +9,7 @@ use crabserver::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpStream, UdpSocket},
     task::JoinSet,
     time::timeout,
 };
@@ -221,4 +221,173 @@ async fn partial_greeting_is_preserved_when_the_peer_waits_for_our_header() -> R
         Ok(())
     })
     .await
+}
+
+fn network_engine(dir: &tempfile::TempDir) -> Result<Engine> {
+    let mut args = Args::local(0, dir.path())?;
+    args.torrentaddr = Some("127.0.0.1:0".parse()?);
+    Ok(Engine::new(Arc::new(args)))
+}
+
+fn direct_only() -> Settings {
+    Settings {
+        disable_dht: true,
+        retrackers_mode: 2,
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn online_peer_starts_with_mse_and_falls_back_to_plain_on_rejection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let engine = network_engine(&dir)?;
+    let seed = Seeder::new(256 * 1024).await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let mut record = Record::new(Metadata::parse(seed.torrent.clone())?.hash);
+    record.peers.push(listener.local_addr()?);
+    let forward = async {
+        let (mut encrypted, _) = listener.accept().await?;
+        let mut prefix = [0; 20];
+        encrypted.read_exact(&mut prefix).await?;
+        assert_ne!(prefix, HEADER);
+        drop(encrypted);
+
+        let (mut plain, _) = listener.accept().await?;
+        plain.read_exact(&mut prefix).await?;
+        assert_eq!(prefix, HEADER);
+        let mut backend = TcpStream::connect(seed.addr).await?;
+        backend.write_all(&prefix).await?;
+        copy_bidirectional(&mut plain, &mut backend).await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let settings = Settings {
+        disable_utp: true,
+        ..direct_only()
+    };
+    let (meta, _) = timeout(Duration::from_secs(5), async {
+        tokio::try_join!(engine.resolve(&record, &settings), forward)
+    })
+    .await??;
+    assert_eq!(meta.hash, record.hash);
+    engine.stop().await;
+    seed.session.stop().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn quick_tcp_handshake_does_not_open_a_second_transport() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let engine = network_engine(&dir)?;
+    let seed = Seeder::new(256 * 1024).await?;
+    // Some dual-protocol seeds reject subsequent connections from a client
+    // that abandoned a second handshake before it finished.
+    let udp = UdpSocket::bind(seed.addr).await?;
+    let mut record = Record::new(Metadata::parse(seed.torrent.clone())?.hash);
+    record.peers.push(seed.addr);
+    let settings = direct_only();
+    timeout(Duration::from_secs(5), async {
+        let meta = engine.resolve(&record, &settings).await?;
+        super::read_first_piece(&engine, &meta, &record, &settings).await
+    })
+    .await??;
+    let mut packet = [0; 64];
+    assert!(
+        timeout(Duration::from_millis(100), udp.recv(&mut packet))
+            .await
+            .is_err()
+    );
+    engine.stop().await;
+    seed.session.stop().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn progressing_mse_handshake_does_not_race_a_second_transport() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let engine = network_engine(&dir)?;
+    let seed = Seeder::new(256 * 1024).await?;
+    let tcp = TcpListener::bind("127.0.0.1:0").await?;
+    let udp = UdpSocket::bind(tcp.local_addr()?).await?;
+    let mut record = Record::new(Metadata::parse(seed.torrent.clone())?.hash);
+    record.peers.push(tcp.local_addr()?);
+
+    // Each reply arrives in time, but the complete handshake spans several
+    // round trips and exceeds the fallback delay. No uTP probe is needed.
+    let forward = async {
+        let (mut client, _) = tcp.accept().await?;
+        let mut backend = TcpStream::connect(seed.addr).await?;
+        let (mut incoming, mut to_client) = client.split();
+        let (mut replies, mut to_seed) = backend.split();
+        let delayed_replies = async {
+            let mut buf = [0; 4096];
+            loop {
+                let n = replies.read(&mut buf).await?;
+                if n == 0 {
+                    return Ok::<(), std::io::Error>(());
+                }
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                to_client.write_all(&buf[..n]).await?;
+            }
+        };
+        tokio::select! {
+            result = tokio::io::copy(&mut incoming, &mut to_seed) => {
+                result?;
+            }
+            result = delayed_replies => result?,
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let settings = direct_only();
+    let (meta, _) = timeout(Duration::from_secs(8), async {
+        tokio::try_join!(engine.resolve(&record, &settings), forward)
+    })
+    .await??;
+    assert_eq!(meta.hash, record.hash);
+    let mut packet = [0; 64];
+    assert!(
+        timeout(Duration::from_millis(100), udp.recv(&mut packet))
+            .await
+            .is_err()
+    );
+    engine.stop().await;
+    seed.session.stop().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn responsive_utp_peer_beats_an_established_but_silent_tcp_socket() -> Result<()> {
+    let seed = Seeder::with_transport(
+        vec![("Demo.mp4", data(0, 256 * 1024))],
+        65536,
+        false,
+        librqbit::ListenerMode::UtpOnly,
+    )
+    .await?;
+    // A TCP proxy accepts connections to the same endpoint but never responds.
+    let tcp = TcpListener::bind(seed.addr).await?;
+    let mut record = Record::new(Metadata::parse(seed.torrent.clone())?.hash);
+    record.peers.push(seed.addr);
+    for force_encrypt in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let engine = network_engine(&dir)?;
+        let settings = Settings {
+            force_encrypt,
+            ..direct_only()
+        };
+        let (meta, _) = timeout(Duration::from_secs(5), async {
+            tokio::try_join!(engine.resolve(&record, &settings), async {
+                Ok::<_, anyhow::Error>(tcp.accept().await?)
+            })
+        })
+        .await??;
+        assert_eq!(meta.hash, record.hash);
+        timeout(
+            Duration::from_secs(5),
+            super::read_first_piece(&engine, &meta, &record, &settings),
+        )
+        .await??;
+        engine.stop().await;
+    }
+    seed.session.stop().await;
+    Ok(())
 }

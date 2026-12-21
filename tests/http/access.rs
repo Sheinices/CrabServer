@@ -1,5 +1,32 @@
 use super::*;
 
+#[tokio::test]
+async fn tracker_mirrors_default_on_and_preserve_an_opt_out_until_reset() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(dir.path(), &[]).await?;
+    let current = server.query("/settings", json!({"action": "get"})).await?;
+    assert_eq!(current["UseTrackerMirrors"], true);
+    server
+        .post(
+            "/settings",
+            json!({"action": "set", "sets": {"UseTrackerMirrors": false}}),
+        )
+        .await?
+        .error_for_status()?;
+    server.stop().await?;
+
+    let server = Server::start(dir.path(), &[]).await?;
+    let current = server.query("/settings", json!({"action": "get"})).await?;
+    assert_eq!(current["UseTrackerMirrors"], false);
+    server
+        .post("/settings", json!({"action": "def"}))
+        .await?
+        .error_for_status()?;
+    let reset = server.query("/settings", json!({"action": "get"})).await?;
+    assert_eq!(reset["UseTrackerMirrors"], true);
+    server.stop().await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auth_origin_and_read_only() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -122,6 +149,7 @@ async fn restricts_administration_and_persists_filters() -> Result<()> {
                 "action": "set",
                 "sets": {
                     "DisableUpload": true,
+                    "UseTrackerMirrors": false,
                     "TorrentsSavePath": "/private/example",
                     "TMDBSettings": {"APIKey": "hidden"}
                 }
@@ -194,9 +222,11 @@ async fn restricts_administration_and_persists_filters() -> Result<()> {
         .await?;
     assert_eq!(defaults["ForceEncrypt"], false);
     assert_eq!(defaults["DisableUpload"], false);
+    assert_eq!(defaults["UseTrackerMirrors"], true);
     let saved = server.query("/settings", json!({"action": "get"})).await?;
     assert_eq!(saved["ForceEncrypt"], true);
     assert_eq!(saved["DisableUpload"], true);
+    assert_eq!(saved["UseTrackerMirrors"], false);
     let response = server
         .client
         .post(server.url("/torrents"))

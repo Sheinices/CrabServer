@@ -43,6 +43,15 @@ impl Seeder {
         piece_length: u32,
         force_encryption: bool,
     ) -> Result<Self> {
+        Self::with_transport(files, piece_length, force_encryption, ListenerMode::TcpOnly).await
+    }
+
+    pub async fn with_transport(
+        files: Vec<(&str, Vec<u8>)>,
+        piece_length: u32,
+        force_encryption: bool,
+        mode: ListenerMode,
+    ) -> Result<Self> {
         let bytes: usize = files.iter().map(|(_, data)| data.len()).sum();
         let dir = tempfile::tempdir()?;
         let root = if files.len() > 1 {
@@ -78,7 +87,7 @@ impl Seeder {
                 disable_trackers: true,
                 disable_local_service_discovery: true,
                 listen: Some(ListenerOptions {
-                    mode: ListenerMode::TcpOnly,
+                    mode,
                     listen_addr: ([127, 0, 0, 1], 0).into(),
                     ipv4_only: true,
                     ..Default::default()

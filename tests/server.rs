@@ -5,7 +5,9 @@ use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 use anyhow::Result;
 use axum::{Router, routing::get};
 use common::Seeder;
-use crabserver::{CrabServer, VERSION, config::Args, library::Library, links::Source};
+use crabserver::{
+    CrabServer, VERSION, config::Args, library::Library, links::Source, store::Store,
+};
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::Notify, time::timeout};
@@ -90,7 +92,7 @@ async fn embedded_first_magnet_uses_list_loaded_after_discovery_started() -> Res
                 async move {
                     // The first tracker must run before the list can finish.
                     release.notified().await;
-                    format!("http://{address}/empty\nhttp://{address}/announce")
+                    format!("http://{address}/empty\nhttp://{address}/announce?token=a%2Bb")
                 }
             }),
         )
@@ -103,7 +105,13 @@ async fn embedded_first_magnet_uses_list_loaded_after_discovery_started() -> Res
         )
         .route(
             "/announce",
-            get(move || async move {
+            get(move |uri: axum::http::Uri| async move {
+                let query = uri.query().unwrap();
+                assert!(query.contains("token=a%2Bb"));
+                assert_eq!(
+                    query.split('&').filter(|p| *p == "supportcrypto=1").count(),
+                    1
+                );
                 let mut reply = b"d8:intervali120e5:peers6:".to_vec();
                 reply.extend([127, 0, 0, 1]);
                 reply.extend(port.to_be_bytes());
@@ -119,6 +127,10 @@ async fn embedded_first_magnet_uses_list_loaded_after_discovery_started() -> Res
     let mut args = Args::local(0, dir.path())?;
     args.embedded = Some(Default::default());
     args.allow_local_sources = true;
+    // Keep this test on loopback from startup, before the first settings POST.
+    Store::open(dir.path(), false)?
+        .save("settings", &json!({"UseTrackerMirrors": false}))
+        .await?;
     let server = CrabServer::start(args).await?;
     let client = Client::builder()
         .no_proxy()
@@ -127,7 +139,7 @@ async fn embedded_first_magnet_uses_list_loaded_after_discovery_started() -> Res
     let base = Url::parse(server.url())?;
     let settings = base.join("settings")?;
     let torrents = base.join("torrents")?;
-    let defaults = client
+    let current = client
         .post(settings.clone())
         .json(&json!({"action": "get"}))
         .send()
@@ -135,12 +147,9 @@ async fn embedded_first_magnet_uses_list_loaded_after_discovery_started() -> Res
         .error_for_status()?
         .json::<Value>()
         .await?;
+    assert_eq!(current["UseTrackerMirrors"], false);
     assert_eq!(
-        defaults["DefaultTrackers"]
-            .as_str()
-            .unwrap()
-            .lines()
-            .count(),
+        current["DefaultTrackers"].as_str().unwrap().lines().count(),
         15
     );
     client

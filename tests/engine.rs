@@ -1,6 +1,8 @@
 mod common;
 #[path = "engine/handshakes.rs"]
 mod handshakes;
+#[path = "engine/magnet_pex.rs"]
+mod magnet_pex;
 #[path = "engine/preferred_peers.rs"]
 mod preferred_peers;
 #[path = "engine/slow_peer.rs"]
@@ -10,13 +12,43 @@ use anyhow::Result;
 use clap::Parser;
 use crabserver::{
     config::{Args, MIB, Settings},
-    engine::Engine,
+    engine::{Engine, Live},
     metainfo::{Labels, Metadata, Record},
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use common::{Seeder, data};
+
+async fn read_first_piece(
+    engine: &Engine,
+    meta: &Metadata,
+    record: &Record,
+    settings: &Settings,
+) -> Result<()> {
+    let live = engine
+        .start(meta, record, settings, CancellationToken::new())
+        .await?;
+    verify_first_piece(&live, meta).await?;
+    live.close().await;
+    assert_eq!(engine.reserved_bytes(), 0);
+    Ok(())
+}
+
+async fn verify_first_piece(live: &Arc<Live>, meta: &Metadata) -> Result<()> {
+    let mut buf = vec![0; meta.piece_length as usize];
+    let mut reader = live
+        .reader(meta.file(1).unwrap(), 0, meta.piece_length)
+        .await?;
+    let mut read = 0;
+    while read < buf.len() {
+        let count = reader.read(&mut buf[read..]).await?;
+        assert!(count > 0);
+        read += count;
+    }
+    assert_eq!(buf, data(0, buf.len()));
+    Ok(())
+}
 
 #[tokio::test]
 async fn download_limit_accepts_one_full_block_even_below_16_kib_per_second() -> Result<()> {
@@ -41,30 +73,6 @@ async fn download_limit_accepts_one_full_block_even_below_16_kib_per_second() ->
     limits.set_download_bps(NonZeroU32::new(u32::MAX - 1023));
     timeout(Duration::from_secs(1), limits.prepare_for_download(block)).await??;
     Ok(())
-}
-
-/// Read a real BEP 10 handshake on a private TCP connection. The peer
-/// advertises the same capabilities as the client but has a distinct ID.
-async fn peer_exchange_advertised(peer: &tokio::net::TcpListener) -> Result<bool> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let (mut socket, _) = peer.accept().await?;
-    let mut handshake = [0; 68];
-    socket.read_exact(&mut handshake).await?;
-    assert_eq!(&handshake[1..20], b"BitTorrent protocol");
-    handshake[48..].fill(42);
-    socket.write_all(&handshake).await?;
-    let length = socket.read_u32().await? as usize;
-    assert!((3..=4096).contains(&length));
-    let mut message = vec![0; length];
-    socket.read_exact(&mut message).await?;
-    assert_eq!(&message[..2], &[20, 0]);
-    let prefix = b"6:ut_pexi";
-    let index = message
-        .windows(prefix.len())
-        .position(|field| field == prefix)
-        .expect("PEX declaration");
-    Ok(message[index + prefix.len()] != b'0')
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
@@ -104,9 +112,9 @@ async fn peer_exchange_respects_settings_and_offline_mode() -> Result<()> {
             .start(&meta, &record, &settings, CancellationToken::new())
             .await?;
         let reader = live.reader(meta.file(1).unwrap(), 0, 4096).await?;
-        let actual =
-            tokio::time::timeout(Duration::from_secs(5), peer_exchange_advertised(&peer)).await??;
-        assert_eq!(actual, advertised);
+        let (_, extension) =
+            tokio::time::timeout(Duration::from_secs(5), magnet_pex::handshake(&peer)).await??;
+        assert_eq!(extension != 0, advertised);
         drop(reader);
         live.close().await;
         engine.stop().await;
@@ -386,6 +394,11 @@ async fn encrypted_peer_resolves_magnet_and_streams_past_cache_end() -> Result<(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn default_client_resolves_and_streams_from_an_encrypted_only_peer() -> Result<()> {
     stream_past_cache_end(true, false).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn default_listener_accepts_a_peer_requiring_mse() -> Result<()> {
+    stream_past_cache_end(false, true).await
 }
 
 async fn stream_past_cache_end(seed_requires_mse: bool, force_encrypt: bool) -> Result<()> {

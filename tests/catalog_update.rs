@@ -2,7 +2,7 @@ use std::{io::Write, path::Path, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use axum::{Router, routing::get};
-use crabserver::{CrabServer, config::Args};
+use crabserver::{CrabServer, config::Args, store::Store};
 use flate2::{Compression, write::DeflateEncoder};
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
@@ -81,6 +81,10 @@ async fn only_complete_current_snapshots_replace_the_searchable_catalog() -> Res
         ));
     let mut args = Args::local(0, dir.path())?;
     args.allow_local_sources = true;
+    // Only the test catalog should be fetched, never external tracker lists.
+    Store::open(dir.path(), false)?
+        .save("settings", &json!({"UseTrackerMirrors": false}))
+        .await?;
     let server = CrabServer::start(args.clone()).await?;
     let url = Url::parse(server.url())?;
     let client = Client::builder().no_proxy().build()?;

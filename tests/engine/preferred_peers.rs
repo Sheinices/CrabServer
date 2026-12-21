@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Parser;
 use crabserver::{
     config::{Args, Settings},
-    engine::{Engine, Live},
+    engine::Engine,
     library::Library,
     links::Source,
     metainfo::{Metadata, Record},
@@ -14,9 +14,8 @@ use tokio::{
     net::{TcpListener, TcpStream},
     time::timeout,
 };
-use tokio_util::sync::CancellationToken;
 
-use super::common::{Seeder, data};
+use super::{common::Seeder, verify_first_piece};
 
 fn local_engine(dir: &tempfile::TempDir) -> Engine {
     let args = Args::parse_from([
@@ -43,28 +42,7 @@ fn local_settings() -> Settings {
 }
 
 async fn read_first_piece(engine: &Engine, meta: &Metadata, record: &Record) -> Result<()> {
-    let live = engine
-        .start(meta, record, &local_settings(), CancellationToken::new())
-        .await?;
-    verify_first_piece(&live, meta).await?;
-    live.close().await;
-    assert_eq!(engine.reserved_bytes(), 0);
-    Ok(())
-}
-
-async fn verify_first_piece(live: &Arc<Live>, meta: &Metadata) -> Result<()> {
-    let mut buf = vec![0; meta.piece_length as usize];
-    let mut reader = live
-        .reader(meta.file(1).unwrap(), 0, meta.piece_length)
-        .await?;
-    let mut read = 0;
-    while read < buf.len() {
-        let count = reader.read(&mut buf[read..]).await?;
-        assert!(count > 0);
-        read += count;
-    }
-    assert_eq!(buf, data(0, buf.len()));
-    Ok(())
+    super::read_first_piece(engine, meta, record, &local_settings()).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
