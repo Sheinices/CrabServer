@@ -237,6 +237,72 @@ fn direct_only() -> Settings {
     }
 }
 
+// Keep the start of each direction to distinguish a direct handshake from
+// a plaintext BitTorrent greeting sent after a successful MSE exchange.
+async fn forward_greeting(
+    mut reader: tokio::net::tcp::ReadHalf<'_>,
+    mut writer: tokio::net::tcp::WriteHalf<'_>,
+) -> std::io::Result<Vec<u8>> {
+    let mut prefix = Vec::new();
+    let mut buf = [0; 4096];
+    loop {
+        let n = reader.read(&mut buf).await?;
+        if n == 0 {
+            writer.shutdown().await?;
+            return Ok(prefix);
+        }
+        let keep = n.min(buf.len() - prefix.len());
+        prefix.extend_from_slice(&buf[..keep]);
+        writer.write_all(&buf[..n]).await?;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn mse_allows_plaintext_payload_only_when_both_peers_allow_it() -> Result<()> {
+    for (force_encrypt, seed_forced) in [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let dir = tempfile::tempdir()?;
+        let engine = network_engine(&dir)?;
+        let settings = Settings {
+            force_encrypt,
+            disable_utp: true,
+            ..direct_only()
+        };
+        let seed =
+            Seeder::with_protocol(vec![("Demo.mp4", data(0, 256 * 1024))], 65536, seed_forced)
+                .await?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let mut record = Record::new(Metadata::parse(seed.torrent.clone())?.hash);
+        record.peers.push(listener.local_addr()?);
+
+        let forward = async {
+            let (mut client, _) = listener.accept().await?;
+            let mut backend = TcpStream::connect(seed.addr).await?;
+            let (from_client, to_client) = client.split();
+            let (from_seed, to_seed) = backend.split();
+            Ok::<_, anyhow::Error>(tokio::try_join!(
+                forward_greeting(from_client, to_seed),
+                forward_greeting(from_seed, to_client)
+            )?)
+        };
+        let (meta, (request, response)) = timeout(Duration::from_secs(5), async {
+            tokio::try_join!(engine.resolve(&record, &settings), forward)
+        })
+        .await??;
+        assert_eq!(meta.hash, record.hash);
+        for prefix in [request, response] {
+            assert!(!prefix.starts_with(HEADER), "expected MSE first");
+            assert_eq!(
+                prefix.windows(HEADER.len()).any(|bytes| bytes == HEADER),
+                !force_encrypt && !seed_forced,
+                "client forced={force_encrypt}, seed forced={seed_forced}"
+            );
+        }
+        tokio::join!(engine.stop(), seed.session.stop());
+    }
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn online_peer_starts_with_mse_and_falls_back_to_plain_on_rejection() -> Result<()> {
     let dir = tempfile::tempdir()?;

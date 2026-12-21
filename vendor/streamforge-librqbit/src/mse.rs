@@ -1,6 +1,6 @@
-//! BitTorrent MSE/PE for mandatory encryption and outgoing compatibility retries.
-//! The wire format mandates legacy DH, SHA-1 and RC4. It does not authenticate
-//! peers. Never offer or accept plaintext in an MSE exchange.
+//! BitTorrent MSE/PE negotiates the peer stream separately from the handshake.
+//! Only optional encryption allows a plaintext stream. The legacy DH, SHA-1
+//! and RC4 handshake does not authenticate peers.
 
 use std::{
     io,
@@ -9,7 +9,7 @@ use std::{
     task::{Context, Poll, ready},
 };
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use librqbit_core::hash_id::Id20;
 use num_bigint::BigUint;
 use rc4::{KeyInit, Rc4, StreamCipher, consts::U20};
@@ -23,6 +23,7 @@ use crate::{
 
 const WIDTH: usize = 96;
 const MAX_PAD: usize = 512;
+const PLAINTEXT: u32 = 1;
 const RC4: u32 = 2;
 const VC: [u8; 8] = [0; 8];
 type Secret = [u8; WIDTH];
@@ -123,10 +124,75 @@ async fn read_method(reader: &mut Decrypt) -> Result<u32> {
     Ok(method)
 }
 
+fn supported_methods(force_encryption: bool) -> u32 {
+    if force_encryption {
+        RC4
+    } else {
+        PLAINTEXT | RC4
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+enum Payload {
+    Plaintext = PLAINTEXT,
+    Rc4 = RC4,
+}
+
+impl Payload {
+    fn select(offered: u32, force_encryption: bool) -> Result<Self> {
+        let common = offered & supported_methods(force_encryption);
+        // Match TorrServer's preference when both peers allow plaintext.
+        if common & PLAINTEXT != 0 {
+            Ok(Self::Plaintext)
+        } else if common & RC4 != 0 {
+            Ok(Self::Rc4)
+        } else {
+            bail!("no common MSE method")
+        }
+    }
+
+    fn from_answer(selected: u32, offered: u32) -> Result<Self> {
+        // crypto_select must name exactly one of the methods we offered.
+        match selected {
+            PLAINTEXT if offered & PLAINTEXT != 0 => Ok(Self::Plaintext),
+            RC4 if offered & RC4 != 0 => Ok(Self::Rc4),
+            _ => bail!("peer selected an unsupported MSE method"),
+        }
+    }
+
+    async fn reader(self, mut read: Decrypt, initial_len: u16) -> io::Result<BoxAsyncReadVectored> {
+        if self == Self::Rc4 {
+            return Ok(Box::new(read.into_vectored_compat()));
+        }
+
+        // IA belongs to the encrypted offer. Bytes buffered beyond it are
+        // already plaintext. Replay both before reading from the socket again.
+        let mut prefix = vec![0; usize::from(initial_len)];
+        read.read_exact(&mut prefix).await?;
+        prefix.extend_from_slice(read.input.buffer());
+        let input = read.input.into_inner();
+        if prefix.is_empty() {
+            return Ok(input);
+        }
+        Ok(Box::new(
+            io::Cursor::new(prefix).chain(input).into_vectored_compat(),
+        ))
+    }
+
+    fn writer(self, write: BoxAsyncWrite, outgoing: Cipher) -> BoxAsyncWrite {
+        match self {
+            Self::Plaintext => write,
+            Self::Rc4 => Box::new(Encrypt::new(write, outgoing)),
+        }
+    }
+}
+
 pub(crate) async fn initiate(
     read: BoxAsyncReadVectored,
     mut write: BoxAsyncWrite,
     hash: Id20,
+    force_encryption: bool,
     on_peer_response: impl FnOnce(),
 ) -> Result<(BoxAsyncReadVectored, BoxAsyncWrite)> {
     let mut input = BufReader::new(read);
@@ -139,8 +205,9 @@ pub(crate) async fn initiate(
     request.extend(masked);
 
     // VC, crypto_provide, zero length PadC and zero length initial payload.
+    let offered = supported_methods(force_encryption);
     let mut offer = [0; 16];
-    offer[8..12].copy_from_slice(&RC4.to_be_bytes());
+    offer[8..12].copy_from_slice(&offered.to_be_bytes());
     let mut outgoing = cipher(b"keyA", &secret, hash);
     outgoing.apply_keystream(&mut offer);
     request.extend(offer);
@@ -151,10 +218,10 @@ pub(crate) async fn initiate(
     incoming.apply_keystream(&mut marker);
     synchronize(&mut input, marker).await?;
     let mut read = Decrypt { input, incoming };
-    ensure!(read_method(&mut read).await? == RC4, "peer declined MSE");
+    let selected = Payload::from_answer(read_method(&mut read).await?, offered)?;
     Ok((
-        Box::new(read.into_vectored_compat()),
-        Box::new(Encrypt::new(write, outgoing)),
+        selected.reader(read, 0).await?,
+        selected.writer(write, outgoing),
     ))
 }
 
@@ -162,6 +229,7 @@ pub(crate) async fn accept(
     read: BoxAsyncReadVectored,
     mut write: BoxAsyncWrite,
     hashes: &[Id20],
+    force_encryption: bool,
 ) -> Result<(BoxAsyncReadVectored, BoxAsyncWrite, Id20)> {
     ensure!(!hashes.is_empty(), "no active torrents");
     let mut input = BufReader::new(read);
@@ -184,26 +252,18 @@ pub(crate) async fn accept(
     let mut verification = [0; 8];
     read.read_exact(&mut verification).await?;
     ensure!(verification == VC, "invalid MSE verification constant");
-    ensure!(
-        read_method(&mut read).await? & RC4 != 0,
-        "peer declined MSE"
-    );
-    // IA is the start of the peer stream, encrypted with the same cipher.
-    // Leave it for read_handshake, even if it arrived alongside the offer.
-    let _initial_payload_length = read.read_u16().await?;
+    let selected = Payload::select(read_method(&mut read).await?, force_encryption)?;
+    let initial_len = read.read_u16().await?;
+    let read = selected.reader(read, initial_len).await?;
 
     let mut response = padding();
     let mut answer = [0; 14];
-    answer[8..12].copy_from_slice(&RC4.to_be_bytes());
+    answer[8..12].copy_from_slice(&(selected as u32).to_be_bytes());
     let mut outgoing = cipher(b"keyB", &secret, hash);
     outgoing.apply_keystream(&mut answer);
     response.extend(answer);
     write.write_all(&response).await?;
-    Ok((
-        Box::new(read.into_vectored_compat()),
-        Box::new(Encrypt::new(write, outgoing)),
-        hash,
-    ))
+    Ok((read, selected.writer(write, outgoing), hash))
 }
 
 struct Decrypt {
@@ -290,6 +350,57 @@ mod tests {
         (Box::new(reader.into_vectored_compat()), Box::new(writer))
     }
 
+    #[test]
+    fn optional_and_required_methods_are_distinct() -> Result<()> {
+        let both = supported_methods(false);
+        assert_eq!(both, PLAINTEXT | RC4);
+        assert_eq!(supported_methods(true), RC4);
+        assert_eq!(Payload::select(both, false)?, Payload::Plaintext);
+        assert_eq!(Payload::select(PLAINTEXT, false)?, Payload::Plaintext);
+        assert_eq!(Payload::select(RC4, false)?, Payload::Rc4);
+        assert_eq!(Payload::select(both, true)?, Payload::Rc4);
+        assert!(Payload::select(PLAINTEXT, true).is_err());
+        assert!(Payload::select(0, false).is_err());
+        assert!(Payload::select(4, false).is_err());
+
+        assert_eq!(Payload::from_answer(PLAINTEXT, both)?, Payload::Plaintext);
+        assert_eq!(Payload::from_answer(RC4, both)?, Payload::Rc4);
+        assert!(Payload::from_answer(PLAINTEXT, RC4).is_err());
+        for invalid in [0, both, 4, RC4 | 4] {
+            assert!(Payload::from_answer(invalid, both).is_err());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn plaintext_preserves_encrypted_initial_payload_and_buffered_tail() -> Result<()> {
+        let hash = Id20::new([2; 20]);
+        let secret = [1; WIDTH];
+        for initial_len in [0u16, 7, 20] {
+            let (mut peer, stream) = tokio::io::duplex(128);
+            let (input, _write) = halves(stream);
+            let mut bytes = initial_len.to_be_bytes().to_vec();
+            let greeting = b"\x13BitTorrent protocol";
+            bytes.extend(greeting);
+            cipher(b"keyA", &secret, hash)
+                .apply_keystream(&mut bytes[..2 + usize::from(initial_len)]);
+            peer.write_all(&bytes).await?;
+            let mut read = Decrypt {
+                input: BufReader::new(input),
+                incoming: cipher(b"keyA", &secret, hash),
+            };
+            assert_eq!(read.read_u16().await?, initial_len);
+            assert_eq!(read.input.buffer().len(), greeting.len());
+            let mut reader = Payload::Plaintext.reader(read, initial_len).await?;
+            peer.write_all(b"more").await?;
+            peer.shutdown().await?;
+            let mut received = Vec::new();
+            reader.read_to_end(&mut received).await?;
+            assert_eq!(received, [greeting.as_slice(), b"more"].concat());
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn encrypted_transfer_survives_backpressure_and_partial_writes() -> Result<()> {
         let (client, server) = tokio::io::duplex(113);
@@ -298,7 +409,8 @@ mod tests {
         let hash = Id20::new([2; 20]);
         let payload = vec![0x71; WINDOW * 5 + 13];
         let client = async {
-            let (mut read, mut write) = initiate(client_read, client_write, hash, || {}).await?;
+            let (mut read, mut write) =
+                initiate(client_read, client_write, hash, true, || {}).await?;
             write.write_all(&payload).await?;
             let mut answer = vec![0; payload.len()];
             read.read_exact(&mut answer).await?;
@@ -307,7 +419,7 @@ mod tests {
         };
         let server = async {
             let (mut read, mut write, verified) =
-                accept(server_read, server_write, &[Id20::new([1; 20]), hash]).await?;
+                accept(server_read, server_write, &[Id20::new([1; 20]), hash], true).await?;
             assert_eq!(verified, hash);
             let mut received = vec![0; payload.len()];
             read.read_exact(&mut received).await?;
@@ -329,8 +441,8 @@ mod tests {
         let (server_read, server_write) = halves(server);
         let hashes = [Id20::new([2; 20])];
         let (client, server) = tokio::join!(
-            initiate(client_read, client_write, Id20::new([1; 20]), || {}),
-            accept(server_read, server_write, &hashes)
+            initiate(client_read, client_write, Id20::new([1; 20]), false, || {}),
+            accept(server_read, server_write, &hashes, false)
         );
         assert!(client.is_err());
         assert_eq!(server.err().unwrap().to_string(), "unknown MSE torrent");

@@ -207,9 +207,9 @@ const englishStrings = Object.freeze({
   'Подключения через UDP.': 'Connections over UDP.',
   'Обмен адресами пиров в раздаче.': 'Exchange peer addresses within a swarm.',
   'Поиск пиров без трекера.': 'Find peers without a tracker.',
-  'Шифрование заголовков': 'Header encryption',
-  'Только пиры с MSE/PE. Доступных пиров может стать меньше.':
-    'Only connect to MSE/PE peers. This can reduce the number of available peers.',
+  'Требовать шифрование MSE/PE': 'Require MSE/PE encryption',
+  'По умолчанию шифрование согласуется с пиром. Обязательное шифрование может сократить число пиров.':
+    'Encryption is negotiated with each peer by default. Requiring it may reduce the number of peers.',
   'Поиск пиров в локальной сети.': 'Find peers on the local network.',
   'Доступно, когда включены IPv6 и локальный поиск пиров.': 'Requires IPv6 and local peer discovery.',
   'Лимиты и подключения': 'Limits and connections',

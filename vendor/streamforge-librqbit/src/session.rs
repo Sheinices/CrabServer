@@ -535,7 +535,7 @@ pub struct SessionOptions {
     /// Try MSE first when an outgoing peer does not send a greeting.
     pub prefer_encryption: bool,
 
-    /// Require BitTorrent MSE/PE on incoming and outgoing peer connections.
+    /// Require MSE/PE with RC4 for both incoming and outgoing peer streams.
     pub force_encryption: bool,
 
     /// Force IPv4 only.
@@ -1002,7 +1002,8 @@ impl Session {
             bail!("Incoming ip {incoming_ip} is not in allowlist");
         }
 
-        let (reader, encrypted) = if self.connector.force_encryption {
+        let force_encryption = self.connector.force_encryption;
+        let (reader, use_mse) = if force_encryption {
             (reader, true)
         } else {
             let (reader, greeting) = peer_greeting(reader, rwtimeout).await?;
@@ -1011,7 +1012,7 @@ impl Session {
                 greeting.context("incoming peer did not send a handshake")?,
             )
         };
-        let (mut reader, writer, negotiated_hash) = if encrypted {
+        let (mut reader, writer, negotiated_hash) = if use_mse {
             let hashes = self
                 .db
                 .read()
@@ -1019,10 +1020,12 @@ impl Session {
                 .values()
                 .map(|torrent| torrent.info_hash())
                 .collect::<Vec<_>>();
-            let (read, write, hash) =
-                tokio::time::timeout(rwtimeout, crate::mse::accept(reader, writer, &hashes))
-                    .await
-                    .context("peer encryption timed out")??;
+            let (read, write, hash) = tokio::time::timeout(
+                rwtimeout,
+                crate::mse::accept(reader, writer, &hashes, force_encryption),
+            )
+            .await
+            .context("peer encryption timed out")??;
             (read, write, Some(hash))
         } else {
             (reader, writer, None)

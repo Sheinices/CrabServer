@@ -338,18 +338,24 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
     async fn outgoing_handshake(
         &self,
         (kind, mut read, mut write): PeerSocket,
-        encrypted: bool,
+        use_mse: bool,
         timeout: Duration,
         attempt: &HandshakeAttempt,
     ) -> Result<OutgoingHandshake> {
         use tokio::io::AsyncWriteExt;
 
-        if encrypted {
+        if use_mse {
             (read, write) = with_timeout(
                 "negotiating peer encryption",
                 timeout,
-                crate::mse::initiate(read, write, self.info_hash, || attempt.advance())
-                    .map_err(Error::Anyhow),
+                crate::mse::initiate(
+                    read,
+                    write,
+                    self.info_hash,
+                    self.connector.force_encryption,
+                    || attempt.advance(),
+                )
+                .map_err(Error::Anyhow),
             )
             .await?;
             attempt.advance();
@@ -389,7 +395,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
     async fn retry_handshake(
         &self,
         kind: ConnectionKind,
-        encrypted: bool,
+        use_mse: bool,
         attempt: &HandshakeAttempt,
     ) -> Result<OutgoingHandshake> {
         let _slot = self.connector.handshake_retries.acquire().await?;
@@ -397,7 +403,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         // not reduce the time available to this individual attempt.
         with_timeout("handshake retry", HANDSHAKE_RETRY_TIMEOUT, async {
             let socket = self.connect(kind).await?;
-            self.outgoing_handshake(socket, encrypted, HANDSHAKE_RETRY_TIMEOUT, attempt)
+            self.outgoing_handshake(socket, use_mse, HANDSHAKE_RETRY_TIMEOUT, attempt)
                 .await
         })
         .await
@@ -424,16 +430,16 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             (attempt.started.elapsed() + Duration::from_millis(10)).min(Duration::from_millis(120));
         let (read, greeting) = peer_greeting(read, grace).await?;
         let socket = (kind, read, write);
-        if let Some(encrypted) = greeting {
+        if let Some(use_mse) = greeting {
             attempt.advance();
             return self
-                .outgoing_handshake(socket, encrypted, timeout, attempt)
+                .outgoing_handshake(socket, use_mse, timeout, attempt)
                 .await;
         }
 
-        let encrypted = self.connector.prefer_encryption;
-        let first = self.outgoing_handshake(socket, encrypted, timeout, attempt);
-        let retry = self.retry_handshake(kind, !encrypted, attempt);
+        let use_mse = self.connector.prefer_encryption;
+        let first = self.outgoing_handshake(socket, use_mse, timeout, attempt);
+        let retry = self.retry_handshake(kind, !use_mse, attempt);
         tokio::pin!(first, retry);
         with_timeout("peer handshake", timeout, async {
             // Both branches share one pinned retry. If the first socket closes
