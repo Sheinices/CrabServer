@@ -1,6 +1,6 @@
-//! BitTorrent MSE/PE interoperability, enabled only by ForceEncrypt.
+//! BitTorrent MSE/PE for mandatory encryption and outgoing compatibility retries.
 //! The wire format mandates legacy DH, SHA-1 and RC4. It does not authenticate
-//! peers. Never offer or accept plaintext when this option is enabled.
+//! peers. Never offer or accept plaintext in an MSE exchange.
 
 use std::{
     io,

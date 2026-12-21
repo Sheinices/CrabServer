@@ -33,8 +33,9 @@ use tracing::{Instrument, debug, trace, trace_span};
 use crate::{
     read_buf::ReadBuf,
     spawn_utils::BlockingSpawner,
-    stream_connect::StreamConnector,
+    stream_connect::{PeerSocket, StreamConnector},
     type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
+    vectored_traits::AsyncReadVectoredIntoCompat,
 };
 
 pub trait PeerConnectionHandler {
@@ -145,6 +146,60 @@ pub(crate) async fn with_timeout<T>(
     fut.await
 }
 
+struct OutgoingHandshake {
+    kind: ConnectionKind,
+    read: BoxAsyncReadVectored,
+    write: BoxAsyncWrite,
+    read_buf: ReadBuf,
+    handshake: Handshake,
+    connect_time: Duration,
+}
+
+// Give the ordinary handshake a head start. With 16 shared slots, a single
+// magnet lookup can try 128 silent candidates within its default 30 s budget.
+const MSE_RETRY_DELAY: Duration = Duration::from_secs(2);
+const MSE_RETRY_TIMEOUT: Duration = Duration::from_secs(3);
+
+// Peers that require MSE can start negotiating as soon as TCP connects.
+// Sending the ordinary header first to such a peer spoils the exchange and
+// the peer may reject further connections. Keep any early bytes for the
+// selected handshake. Idle sockets retain their native vectored reader.
+async fn peer_greeting(
+    mut read: BoxAsyncReadVectored,
+    connect_time: Duration,
+) -> Result<(BoxAsyncReadVectored, bool)> {
+    use tokio::io::AsyncReadExt;
+
+    const PREFIX: &[u8] = b"\x13BitTorrent protocol";
+    // Allow roughly one round trip for an eager peer, capped for slow links.
+    let grace = (connect_time + Duration::from_millis(10)).min(Duration::from_millis(120));
+    let mut bytes = [0; PREFIX.len()];
+    let mut len = 0;
+    let inspect = async {
+        while len < bytes.len() && PREFIX.starts_with(&bytes[..len]) {
+            let n = read
+                .read(&mut bytes[len..])
+                .await
+                .map_err(Error::ReadHandshake)?;
+            if n == 0 {
+                return Err(Error::PeerDisconnectedReadingHandshake);
+            }
+            len += n;
+        }
+        Ok(())
+    };
+    if let Ok(result) = timeout(grace, inspect).await {
+        result?;
+    }
+    if len == 0 {
+        return Ok((read, false));
+    }
+
+    let expects_mse = !PREFIX.starts_with(&bytes[..len]);
+    let replay = std::io::Cursor::new(bytes).take(len as u64).chain(read);
+    Ok((Box::new(replay.into_vectored_compat()), expects_mse))
+}
+
 struct ManagePeerArgs {
     handshake_supports_extended: bool,
     read_buf: ReadBuf,
@@ -236,83 +291,169 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         .await
     }
 
+    async fn connect(&self) -> Result<PeerSocket> {
+        let timeout = self
+            .options
+            .connect_timeout
+            .unwrap_or(Duration::from_secs(10));
+        with_timeout(
+            "connecting",
+            timeout,
+            self.connector.connect(self.info_hash.0, self.addr),
+        )
+        .await
+    }
+
+    async fn outgoing_handshake(
+        &self,
+        (kind, mut read, mut write): PeerSocket,
+        encrypted: bool,
+        timeout: Duration,
+        started: Instant,
+    ) -> Result<OutgoingHandshake> {
+        use tokio::io::AsyncWriteExt;
+
+        if encrypted {
+            (read, write) = with_timeout(
+                "negotiating peer encryption",
+                timeout,
+                crate::mse::initiate(read, write, self.info_hash).map_err(Error::Anyhow),
+            )
+            .await?;
+        }
+        let connect_time = started.elapsed();
+        let mut bytes = [0; 68];
+        let request = Handshake::new(self.info_hash, self.peer_id);
+        let len = request.serialize_unchecked_len(&mut bytes);
+        with_timeout(
+            "writing handshake",
+            timeout,
+            write
+                .write_all(&bytes[..len])
+                .map_err(Error::WriteHandshake),
+        )
+        .await?;
+
+        let mut read_buf = ReadBuf::new();
+        let handshake = read_buf.read_handshake(&mut read, timeout).await?;
+        if handshake.info_hash != self.info_hash {
+            return Err(Error::WrongInfoHash);
+        }
+        if handshake.peer_id == self.peer_id {
+            return Err(Error::ConnectingToOurselves);
+        }
+
+        Ok(OutgoingHandshake {
+            kind,
+            read,
+            write,
+            read_buf,
+            handshake,
+            connect_time,
+        })
+    }
+
+    async fn retry_encrypted(&self, started: Instant) -> Result<OutgoingHandshake> {
+        let _slot = self.connector.mse_retries.acquire().await?;
+        // Time spent waiting for a slot counts towards the overall deadline,
+        // but does not reduce the time available to this individual probe.
+        with_timeout("MSE retry", MSE_RETRY_TIMEOUT, async {
+            let socket = self.connect().await?;
+            let peer = self
+                .outgoing_handshake(socket, true, MSE_RETRY_TIMEOUT, started)
+                .await?;
+            debug!("peer accepted MSE after an unanswered BitTorrent handshake");
+            Ok(peer)
+        })
+        .await
+    }
+
+    async fn open_peer(&self) -> Result<OutgoingHandshake> {
+        let started = Instant::now();
+        let socket = self.connect().await?;
+        let timeout = self
+            .options
+            .read_write_timeout
+            .unwrap_or(Duration::from_secs(10));
+        let required = self.connector.force_encryption;
+        // A WebRTC address represents a single, already open data channel.
+        if required || matches!(socket.0, ConnectionKind::WebRtc) {
+            return self
+                .outgoing_handshake(socket, required, timeout, started)
+                .await;
+        }
+
+        let (kind, read, write) = socket;
+        let (read, expects_mse) = peer_greeting(read, started.elapsed()).await?;
+        let socket = (kind, read, write);
+        if expects_mse {
+            debug!("peer started MSE on the initial connection");
+            return self
+                .outgoing_handshake(socket, true, timeout, started)
+                .await;
+        }
+
+        // Other peers may close or ignore a plain handshake. Retry once on a
+        // fresh socket through the same connector, without discarding a slow reply.
+        let plain = self.outgoing_handshake(socket, false, timeout, started);
+        let retry = self.retry_encrypted(started);
+        tokio::pin!(plain, retry);
+
+        with_timeout("peer handshake", timeout, async {
+            // Both branches share one pinned retry. If the first socket closes
+            // mid-probe, continue that probe instead of opening a third socket.
+            tokio::select! {
+                biased;
+                result = &mut plain => match result {
+                    Err(Error::PeerDisconnectedReadingHandshake
+                        | Error::DeserializeHandshake(_)
+                        | Error::ReadHandshake(_)
+                        | Error::WriteHandshake(_)) => retry.await,
+                    other => other,
+                },
+                result = async {
+                    tokio::time::sleep(MSE_RETRY_DELAY).await;
+                    (&mut retry).await
+                } => match result {
+                    Ok(peer) => Ok(peer),
+                    Err(_) => plain.await,
+                },
+            }
+        })
+        .await
+    }
+
     pub async fn manage_peer_outgoing(
         &self,
         outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
         have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
     ) -> Result<()> {
-        use tokio::io::AsyncWriteExt;
-        let rwtimeout = self
-            .options
-            .read_write_timeout
-            .unwrap_or_else(|| Duration::from_secs(10));
-
-        let connect_timeout = self
-            .options
-            .connect_timeout
-            .unwrap_or_else(|| Duration::from_secs(10));
-
-        let now = Instant::now();
-        let (ckind, mut read, mut write) = with_timeout(
-            "connecting",
-            connect_timeout,
-            self.connector.connect(self.info_hash.0, self.addr),
-        )
-        .await?;
-
+        let peer = self.open_peer().await?;
+        let kind = peer.kind;
         async move {
-            if self.connector.force_encryption {
-                (read, write) = with_timeout(
-                    "negotiating peer encryption",
-                    rwtimeout,
-                    crate::mse::initiate(read, write, self.info_hash).map_err(Error::Anyhow),
-                )
-                .await?;
-            }
-            self.handler.on_connected(now.elapsed());
-
-            let mut write_buf = Box::new([0u8; MAX_MSG_LEN]);
-            let handshake = Handshake::new(self.info_hash, self.peer_id);
-            let hsz = handshake.serialize_unchecked_len(&mut *write_buf);
-            with_timeout(
-                "writing",
-                rwtimeout,
-                write
-                    .write_all(&write_buf[..hsz])
-                    .map_err(Error::WriteHandshake),
-            )
-            .await?;
-
-            let mut read_buf = ReadBuf::new();
-            let h = read_buf.read_handshake(&mut read, rwtimeout).await?;
-            let handshake_supports_extended = h.supports_extended();
             trace!(
-                peer_id=?h.peer_id,
-                decoded_id=?try_decode_peer_id(h.peer_id),
+                peer_id=?peer.handshake.peer_id,
+                decoded_id=?try_decode_peer_id(peer.handshake.peer_id),
                 "connected",
             );
-            if h.info_hash != self.info_hash {
-                return Err(Error::WrongInfoHash);
-            }
-
-            if h.peer_id == self.peer_id {
-                return Err(Error::ConnectingToOurselves);
-            }
-
-            self.handler.on_handshake(h, ckind).map_err(Error::Anyhow)?;
+            let handshake_supports_extended = peer.handshake.supports_extended();
+            self.handler.on_connected(peer.connect_time);
+            self.handler
+                .on_handshake(peer.handshake, kind)
+                .map_err(Error::Anyhow)?;
 
             self.manage_peer(ManagePeerArgs {
                 handshake_supports_extended,
-                read_buf,
-                write_buf,
-                read,
-                write,
+                read_buf: peer.read_buf,
+                write_buf: Box::new([0u8; MAX_MSG_LEN]),
+                read: peer.read,
+                write: peer.write,
                 outgoing_chan,
                 have_broadcast,
             })
             .await
         }
-        .instrument(trace_span!("", kind=%ckind))
+        .instrument(trace_span!("", kind=%kind))
         .await
     }
 

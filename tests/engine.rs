@@ -1,4 +1,6 @@
 mod common;
+#[path = "engine/handshakes.rs"]
+mod handshakes;
 #[path = "engine/preferred_peers.rs"]
 mod preferred_peers;
 #[path = "engine/slow_peer.rs"]
@@ -373,19 +375,24 @@ async fn disk_cache_rechecks_pieces_and_resumes_without_a_peer() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_peer_resolves_magnet_and_streams_past_cache_end() -> Result<()> {
-    stream_past_cache_end(false).await
+    stream_past_cache_end(false, false).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn encrypted_peer_resolves_magnet_and_streams_past_cache_end() -> Result<()> {
-    stream_past_cache_end(true).await
+    stream_past_cache_end(true, true).await
 }
 
-async fn stream_past_cache_end(force_encrypt: bool) -> Result<()> {
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn default_client_resolves_and_streams_from_an_encrypted_only_peer() -> Result<()> {
+    stream_past_cache_end(true, false).await
+}
+
+async fn stream_past_cache_end(seed_requires_mse: bool, force_encrypt: bool) -> Result<()> {
     let len = 4 * MIB as usize + 139;
     let seed =
-        Seeder::with_protocol(vec![("Demo.mp4", data(0, len))], 65536, force_encrypt).await?;
-    if force_encrypt {
+        Seeder::with_protocol(vec![("Demo.mp4", data(0, len))], 65536, seed_requires_mse).await?;
+    if seed_requires_mse {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let mut plain = tokio::net::TcpStream::connect(seed.addr).await?;

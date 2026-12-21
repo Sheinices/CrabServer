@@ -40,6 +40,8 @@ pub enum ConnectionKind {
     WebRtc,
 }
 
+pub(crate) type PeerSocket = (ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite);
+
 impl std::fmt::Display for ConnectionKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -153,6 +155,9 @@ gen_stats!(ConnectStatsAtomic ConnectStatsSnapshot, [], [
 pub(crate) struct StreamConnector {
     pub(crate) webtorrent: Option<Arc<dyn WebTorrent>>,
     pub(crate) force_encryption: bool,
+    // Shared by magnet lookups and live torrents. A queue of silent peers
+    // must not double the number of open sockets on a mobile device.
+    pub(crate) mse_retries: tokio::sync::Semaphore,
     proxy_config: Option<SocksProxyConfig>,
     enable_tcp: bool,
     bind_device: Option<BindDevice>,
@@ -180,6 +185,7 @@ impl StreamConnector {
         Ok(Self {
             webtorrent: config.webtorrent,
             force_encryption: config.force_encryption,
+            mse_retries: tokio::sync::Semaphore::new(16),
             proxy_config: config.socks_proxy_config,
             enable_tcp: config.enable_tcp,
             utp_socket: config.utp_socket,
@@ -236,11 +242,7 @@ impl StreamConnector {
         &self.stats
     }
 
-    pub async fn connect(
-        &self,
-        info_hash: [u8; 20],
-        addr: SocketAddr,
-    ) -> Result<(ConnectionKind, BoxAsyncReadVectored, BoxAsyncWrite)> {
+    pub async fn connect(&self, info_hash: [u8; 20], addr: SocketAddr) -> Result<PeerSocket> {
         if addr.port() == 0 {
             return Err(Error::Anyhow(anyhow::anyhow!(
                 "invalid peer address (port 0): {}",
