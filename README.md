@@ -1,14 +1,192 @@
-# CrabServer
+<!-- github-header -->
+<p align="center">
+  <img src="web/logo.png" width="150" alt="">
+</p>
 
-[<img src="https://devin.ai/assets/askdeepwiki.png" alt="Ask DeepWiki" height="20">](https://deepwiki.com/Sheinices/CrabServer)
+<h1 align="center">CrabServer</h1>
 
-CrabServer позволяет смотреть видео из торрента, пока оно загружается.
-К серверу можно подключить **PRISMA**, **Lampa**, **VoKino** и другие
-приложения с поддержкой TorrServer.
-В одном исполняемом файле собраны торрент-клиент на Rust, библиотека,
-веб-панель с плеером и HTTP API.
+<p align="center">
+  Торрент-сервер на Rust со встроенным веб-плеером и HTTP API
+</p>
 
-## Чем CrabServer отличается от TorrServer
+<p align="center">
+  <a href="https://github.com/Sheinices/CrabServer/releases/latest"><img
+    src="https://img.shields.io/github/v/release/Sheinices/CrabServer?label=CrabServer&amp;logo=github&amp;logoColor=white&amp;labelColor=252B36&amp;color=C84308"
+    height="20" alt="Скачать CrabServer"></a>
+  &emsp;
+  <a href="https://github.com/Sheinices/CrabPlay/releases/latest"><img
+    src="https://img.shields.io/github/v/release/Sheinices/CrabPlay?label=CrabPlay&amp;logo=android&amp;logoColor=white&amp;labelColor=252B36&amp;color=18745A"
+    height="20" alt="Скачать CrabPlay для Android"></a>
+  &emsp;
+  <a href="https://deepwiki.com/Sheinices/CrabServer"><img
+    src="https://devin.ai/assets/askdeepwiki.png"
+    height="20" alt="Ask DeepWiki"></a>
+</p>
+<!-- /github-header -->
+
+Добавьте торрент в библиотеку и начните просмотр, пока файл загружается.
+При перемотке CrabServer в первую очередь запрашивает части файла с новой
+позиции. Смотреть можно в браузере, в **CrabPlay** или в плеерах с поддержкой
+TorrServer, включая **PRISMA**, **Lampa** и **VoKino**.
+
+[Скачать](#скачать) · [Linux и Docker](#linux-и-docker) · [Первый просмотр](#первый-просмотр) ·
+[Обновление](#обновление) · [Сравнение](#сравнение-с-torrserver) · [Руководства](#руководства)
+
+## Скачать
+
+| Платформа | Загрузка | Как запустить |
+| --- | --- | --- |
+| Android и Android TV | [CrabPlay](https://github.com/Sheinices/CrabPlay/releases/latest) | [Установить APK](docs/crabplay.md#установка) |
+| Windows | [ZIP для x64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-windows-amd64.zip) | [Из папки](docs/windows.md) · [PowerShell](docs/install.md#windows) |
+| macOS | [ZIP для Apple Silicon](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-macos-arm64.zip) | [Finder](docs/macos.md) · [Терминал](docs/install.md#macos) |
+| Linux и NAS | [x86-64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-amd64.tar.gz) · [ARM64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-arm64.tar.gz) | [Мастер](#linux-и-docker) · [Вручную](docs/linux.md) |
+| iOS, iPadOS и tvOS | [CrabServerKit](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-CrabServerKit.xcframework.zip) | [Встроить в приложение](docs/apple.md) |
+
+[Все версии, модули Android и контрольные суммы SHA-256](https://github.com/Sheinices/CrabServer/releases)
+
+**На Android и Android TV** скачайте из раздела **Assets** в выпуске CrabPlay
+файл с окончанием `-universal.apk` и установите его. Для просмотра без компьютера
+при первом запуске подтвердите установку модуля CrabServer. Если сервер уже есть, выберите
+[Сервер → Удалённый](docs/crabplay.md#удалённый-сервер) и введите его адрес.
+
+**На Windows и macOS** распакуйте ZIP в отдельную папку. Запустите
+`CrabServer.exe` или `Запустить CrabServer.command`. Оставьте окно открытым.
+
+<details>
+<summary>Windows x86, Mac Intel, Linux ARMv7 и Android x86</summary>
+
+Ищите эти файлы в разделе **Assets**. В версии 0.3.6 и более ранних
+выпусках CrabServer их нет.
+
+- Windows x86 — `CrabServer-windows-386.zip`
+- Mac Intel — `CrabServer-macos-x86_64.zip`
+- Linux ARMv7 — `CrabServer-linux-arm7.tar.gz`
+- Android x86 — модуль с окончанием `-x86.apk` и [CrabPlay с поддержкой x86](docs/crabplay.md#установка)
+
+</details>
+
+### Linux и Docker
+
+Запустите мастер в терминале сервера. Нужны Python 3.9 или новее,
+`curl`, `sha256sum`, корневые сертификаты и права `sudo` или root.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh
+```
+
+1. Выберите язык, затем **systemd** или **Docker Compose**.
+   Для контейнера заранее [установите Docker с Compose](https://docs.docker.com/compose/install/).
+2. Для просмотра на телевизоре выберите **домашнюю сеть**. Для
+   [VPS](docs/install.md#внешний-адрес-vps) настройте HTTPS с сертификатом
+   Let's Encrypt на IP или подключите домен через обратный прокси.
+3. Для первого запуска выберите **прямой поток**. Подтвердите настройки
+   и сохраните адрес панели, который покажет мастер.
+
+[Параметры мастера](docs/install.md#что-выбрать-в-мастере) ·
+[Установка из файлов](docs/install.md#установка-из-файлов) ·
+[Docker из исходников](docs/docker.md) ·
+[Код мастера](https://github.com/Sheinices/CrabServer/blob/main/scripts/install.py)
+
+<details>
+<summary>English installation and updates</summary>
+
+Select **2** at the first prompt or run the installer in English directly.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en
+```
+
+[Installation](docs/install.md#english) · [Server maintenance](docs/install.md#manage-the-server)
+
+</details>
+
+## Первый просмотр
+
+### В браузере
+
+1. На компьютере с сервером откройте [127.0.0.1:8090](http://127.0.0.1:8090/).
+2. Нажмите **Добавить торрент**. Выберите файл `.torrent` или вставьте
+   magnet-ссылку и подтвердите добавление.
+3. Откройте раздачу в библиотеке и нажмите **Смотреть**. Для сериала нажмите
+   **Выбрать файл** и запустите нужную серию.
+
+Для прямого потока достаточно самого сервера. Если плеер не поддерживает звук
+или формат видео, настройте [HLS через GStreamer или FFmpeg](docs/gstreamer.md).
+Библиотеки GStreamer устанавливаются отдельно.
+
+### На телевизоре
+
+Подключите телевизор и сервер к одной домашней сети. В панели откройте
+**О сервере → Адрес для приложений и плееров**. Скопируйте адрес вида
+`http://192.168.1.25:8090`. Адрес `127.0.0.1` на телевизоре ведёт на сам телевизор.
+
+| Плеер | Куда ввести адрес |
+| --- | --- |
+| **PRISMA** | Настройки → TorrServer → Основной адрес сервера |
+| **CrabPlay** | Сервер → Удалённый |
+| **Lampa** | В настройках TorrServer выберите внешний сервер |
+| **VoKino** | В настройках TorrServer укажите IP и порт |
+
+Если сам сервер работает в CrabPlay, адрес находится в разделе
+[Сервер → Для телевизора и других устройств](docs/crabplay.md#телевизор-или-приставка-в-домашней-сети).
+На Linux без рабочего стола включите домашнюю сеть в мастере или запустите
+сервер с `--lan`. [Проверить подключение](docs/usage.md#подключение-телевизора).
+
+### Доступ к библиотеке
+
+Без пароля другие устройства в сети и разрешённые веб-плееры могут читать
+библиотеку и добавлять торренты. По умолчанию разрешены все сайты, кроме
+заблокированных WAF.
+
+- Для просмотра на одном устройстве запустите сервер с `--ip 127.0.0.1`
+  или выключите **Доступ в домашней сети** в CrabPlay.
+- Для телевизора создайте [отдельный ключ](docs/access.md#как-подключить-телевизор).
+  Укажите разрешённые сайты в разделе [Настройки → WAF → Доступ → Веб-плееры](docs/access.md#веб-плееры).
+- Для доступа через интернет используйте [HTTPS](docs/access.md#https) и пароль.
+
+## Обновление
+
+Перед обновлением сделайте [резервную копию](docs/administration.md#резервная-копия)
+и ограничьте доступ к ней. При переходе с 0.2.x на 0.3 и выше сервер
+с `--httpauth` заменяет старые пароли хешами. Для [отката](docs/administration.md#восстановление)
+сохраните исходный файл `accs.db`.
+
+- **В веб-панели** войдите как администратор и откройте [О сервере](http://127.0.0.1:8090/#about) →
+  **Проверить обновления → Обновить сервер**. CrabServer проверит архив,
+  дождётся окончания просмотра и перезапустится. Если кнопки нет,
+  [обновите сервер вручную](docs/administration.md#обновление).
+- **На Linux** мастер подключает [обновление из панели](docs/install.md#обновление-из-панели),
+  если на хосте есть systemd. Для Docker также включите вход по паролю.
+  Без systemd обновляйте контейнер через мастер с параметром `--update`.
+- **На Android** откройте [Обновления в CrabPlay](docs/crabplay.md#автообновление).
+  Клиент, сервер и ffprobe обновляются отдельно.
+
+<details>
+<summary>Команды для systemd и Docker Compose</summary>
+
+Проверка обновлений не прерывает просмотр.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --check-updates
+```
+
+Для другого действия замените `--check-updates` в команде выше.
+
+| Действие | Параметр |
+| --- | --- |
+| Обновить с сохранением настроек | `--update` |
+| Изменить адрес или пароль | `--configure` |
+| Вернуться к выбранной версии | `--downgrade 0.3.5` |
+| Сменить пользователя службы systemd | `--service-user crabmedia` |
+| Удалить сервер, сохранив данные | `--uninstall` |
+
+Версия и имя пользователя приведены для примера. Если установлены оба варианта,
+добавьте `--backend systemd` или `--backend docker`.
+[Все команды мастера](docs/install.md#обслуживание-сервера).
+
+</details>
+
+## Сравнение с TorrServer
 
 20 декабря 2026 года мы сравнили [CrabServer 0.3.5](https://github.com/Sheinices/CrabServer/releases/tag/v0.3.5)
 и [TorrServer MatriX.152](https://github.com/YouROK/TorrServer/releases/tag/MatriX.152)
@@ -19,140 +197,34 @@ CrabServer передал 4K-видео быстрее, чем TorrServer.
 у CrabServer и **509 МиБ/с** у TorrServer. При размере части 2 МиБ серверы
 показали **681 и 569 МиБ/с** соответственно.
 
-![С проверкой частей. При 256 КиБ первый байт пришёл через 15,6 и 64,5 мс, пик RSS составил 82,5 и 137,3 МиБ. При 2 МиБ — 22,7 и 70,8 мс, 82,5 и 160,9 МиБ. Первым указан CrabServer.](docs/benchmarks/verified.svg)
+![При частях по 256 КиБ скорость CrabServer и TorrServer составила 836 и 509 МиБ/с, время до первого байта — 15,6 и 64,5 мс, пик RSS — 82,5 и 137,3 МиБ. При 2 МиБ — 681 и 569 МиБ/с, 22,7 и 70,8 мс, 82,5 и 160,9 МиБ.](docs/benchmarks/verified.svg)
 
 На графике показаны медианы 10 пар запусков для каждого размера части
 в режиме с проверкой. Оба сервера начинали с пустым кэшем 64 МиБ. Сид,
-сервер и клиент работали на одной машине. В интернете скорость зависит
-также от пиров и сети.
+сервер и клиент работали на одной машине. При просмотре через интернет
+скорость зависит также от сети и пиров.
 
-В CrabServer можно ограничить общий объём кэшей в памяти, выдать телевизору
-отдельный ключ для просмотра и видеть на шкале CrabPlay или PMA Player,
-какие участки выбранной серии уже проверены.
+[Быстрое чтение и память](docs/comparison.md#скорость-и-память) · [Перемотка](docs/comparison.md#перемотка) · [Методика замера](docs/comparison.md#как-повторить-замер)
 
-[Быстрое чтение, перемотка и методика замеров](docs/comparison.md) ·
-[Шкала кэша в плеере](docs/crabplay.md#просмотр-из-prisma) ·
-[Доступ для телевизора](docs/access.md#как-подключить-телевизор)
+## Руководства
 
-## Установка и обновление на Linux
+[Все руководства](docs/README.md) ·
+[Поиск в панели](http://127.0.0.1:8090/docs/) ·
+[Скачать для чтения без интернета](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-Guide.html)
 
-Выполните команду в терминале сервера. Нужны `curl`, Python 3.9+ и права
-`sudo` или root. Для контейнера заранее установите
-[Docker с Compose](https://docs.docker.com/compose/install/).
+- **Просмотр** — [плееры и плейлисты](docs/usage.md),
+  [PRISMA и шкала кэша](docs/crabplay.md#просмотр-из-prisma), [звук и 4K](docs/gstreamer.md).
+- **Настройка** — [импорт из TorrServer](docs/administration.md#импорт-из-torrserver),
+  [кэш и предзагрузка](docs/settings.md#кэш-и-предзагрузка),
+  [выбор пиров](docs/settings.md#как-сервер-выбирает-пиров), [защита WAF](docs/waf.md).
+- **Помощь** — [плеер не видит сервер](docs/troubleshooting.md#плеер-не-видит-сервер),
+  [видео прерывается](docs/troubleshooting.md#видео-не-запускается-или-прерывается),
+  [ошибка 401](docs/access.md#внешний-плеер-и-ошибка-401).
+- **Разработка** — [HTTP API](docs/api.md), [сборка на Rust](docs/rust.md),
+  [мобильные SDK](docs/mobile.md), [Android](docs/android.md),
+  [iOS и Apple TV](docs/apple.md), [DeepWiki](https://deepwiki.com/Sheinices/CrabServer).
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh
-```
-
-Выберите язык **1 — Русский** или **2 — English**, затем **systemd** или
-**Docker Compose**. Мастер предложит порт, кэш, логин и пароль, прямой поток,
-GStreamer или FFmpeg. Чтобы сменить настройки или пароль, повторите команду.
-
-**На VPS** выберите доступ по IP с сертификатом Let's Encrypt и автопродлением
-или подключите свой домен через обратный прокси. Во втором случае мастер
-оставит внутренний HTTP-порт на `127.0.0.1`. Для уже установленного сервера
-добавьте `--configure`, как в [инструкции для VPS](docs/install.md#внешний-адрес-vps).
-
-**English** · Select **2** at the first prompt or start the [English installer](docs/install.md#english) directly.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --lang en
-```
-
-### Обслуживание сервера / Server maintenance
-
-Для обновления через веб-панель войдите как администратор и откройте
-**О сервере → Проверить обновления → Обновить сервер**. После подтверждения
-CrabServer проверит архив и дождётся окончания просмотра. Для systemd и
-Docker Compose из мастера нужен systemd на хосте. На старой установке
-[один раз обновитесь через мастер](docs/install.md#обновление-из-панели).
-
-Выполните на сервере. Проверка обновлений не прерывает просмотр.
-Run on the server. Only changes require confirmation.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/install.sh | sh -s -- --check-updates
-```
-
-Для другого действия замените `--check-updates` в этой команде.
-For English prompts, add `--lang en` after `sh -s --`.
-
-| Действие / Action | Параметры / Options |
-| --- | --- |
-| Проверить обновления / Check for updates | `--check-updates` |
-| Изменить адрес или пароль / Change address or password | `--configure` |
-| Обновить, сохранив настройки / Update and keep settings | `--update` |
-| Откатить до выбранной версии / Downgrade to a specific version | `--downgrade 0.2.1` |
-| Удалить, сохранив данные / Uninstall and keep data | `--uninstall` |
-| Сменить пользователя службы / Change the systemd service user | `--service-user crabmedia` |
-
-`0.2.1` и `crabmedia` — примеры. Если установлены оба варианта, добавьте
-`--backend systemd` или `--backend docker`.
-Перед обновлением сохраните закрытую копию `accs.db`. При первом запуске
-с `--httpauth` сервер переводит старые пароли в хеши. Для отката на версию
-до 0.3 потребуется [исходный файл](docs/administration.md#восстановление).
-[Команды и резервные копии](docs/install.md#обслуживание-сервера) · [Установка из файлов](docs/install.md#установка-из-файлов) · [Код мастера](https://github.com/Sheinices/CrabServer/blob/main/scripts/install.py)
-
-## Скачать для своего устройства
-
-| Устройство | Скачать | Как запустить |
-| --- | --- | --- |
-| Android и Android TV | [Скачать CrabPlay](https://github.com/Sheinices/CrabPlay/releases/latest) | В **Assets** выберите файл с окончанием `-universal.apk`. [Установка и автообновление](docs/crabplay.md) |
-| Windows | [x64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-windows-amd64.zip) · x86 — `CrabServer-windows-386.zip` | [Команды PowerShell](docs/install.md#windows) · [Запуск из папки](docs/windows.md) |
-| Mac | [Apple Silicon](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-macos-arm64.zip) · Intel — `CrabServer-macos-x86_64.zip` | [Команды Терминала](docs/install.md#macos) · [Запуск из Finder](docs/macos.md) |
-| Linux и NAS | [x86-64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-amd64.tar.gz) · [ARM64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-arm64.tar.gz) · ARMv7 — `CrabServer-linux-arm7.tar.gz` | [Мастер](docs/install.md) · [Вручную](docs/linux.md) · [Docker из исходников](docs/docker.md) |
-| iOS, iPadOS и Apple TV | [CrabServerKit](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-CrabServerKit.xcframework.zip) | [Встраивание в приложение через Xcode](docs/apple.md) |
-
-[Все версии, модули Android и контрольные суммы](https://github.com/Sheinices/CrabServer/releases).
-
-В версии 0.3.6 и более ранних выпусках нет архивов для Windows x86, Mac Intel,
-Linux ARMv7 и модулей Android x86. Для этих устройств проверьте список **Assets**
-выбранного выпуска. Для Android x86 нужен также клиент CrabPlay с поддержкой этой архитектуры.
-
-Для прямого просмотра достаточно самого сервера. Модуль [GStreamer](docs/gstreamer.md)
-собирается для Windows x64, обоих вариантов macOS, Linux x86-64 и ARM64.
-Библиотеки GStreamer устанавливаются отдельно.
-
-На компьютере панель сообщит о новом стабильном выпуске.
-Нажмите **Обновить сервер** в [локальной панели](docs/administration.md#через-веб-панель).
-Если раздела обновлений ещё нет, [один раз обновите программу вручную](docs/administration.md#обновление).
-
-## Первый просмотр в браузере
-
-1. На компьютере с запущенным сервером откройте [веб-панель](http://127.0.0.1:8090/).
-2. Нажмите **Добавить торрент**. Вставьте magnet-ссылку или выберите файл `.torrent`.
-3. Откройте раздачу, выберите видео и нажмите **Смотреть**.
-
-**Для телевизора** подключите оба устройства к одной домашней сети.
-При обычном запуске на Mac, Windows или Linux с рабочим столом сервер сам
-выбирает частный IPv4. Скопируйте адрес из **О сервере → Адрес для приложений
-и плееров**, например `http://192.168.1.25:8090`. В [CrabPlay](docs/crabplay.md)
-откройте **Сервер → Для телевизора и других устройств**. На сервере Linux
-без рабочего стола выберите домашнюю сеть в мастере или укажите `--lan`.
-
-В PRISMA укажите его в **Настройки → TorrServer → Основной адрес сервера**.
-Для [других плееров](docs/usage.md#подключение-телевизора) используйте тот же адрес.
-На телевизоре `127.0.0.1` указывает на сам телевизор.
-
-В общей сети запустите программу с `--ip 127.0.0.1` или выключите **Доступ
-в домашней сети** в CrabPlay. Без пароля библиотека доступна соседним устройствам.
-По умолчанию веб-плееры могут подключаться со всех сайтов, кроме запрещённых
-WAF. Без пароля они могут читать библиотеку и добавлять торренты.
-Ограничить сайты можно в **Настройки → WAF → Доступ → Веб-плееры**.
-После входа приложение может [запустить внешний плеер](docs/access.md#внешний-плеер-и-ошибка-401)
-с того же IP. Строгую проверку каждого запроса видео можно включить в WAF.
-Для доступа через интернет используйте HTTPS и пароль.
-[Как настроить доступ и HTTPS](docs/access.md).
-
-## Документация
-
-В меню панели откройте [Документацию](http://127.0.0.1:8090/docs/).
-Руководство с поиском работает без интернета. Для чтения без сервера
-откройте файл `web/guide.html` из исходников в браузере.
-
-- [Все руководства](docs/README.md) · [Подключение плееров](docs/usage.md) · [Настройки](docs/settings.md)
-- [Звук, 4K и GStreamer](docs/gstreamer.md) · [Решение проблем](docs/troubleshooting.md)
-- [Встроить в своё приложение](docs/mobile.md) · [iOS и Apple TV](docs/apple.md) · [Android](docs/android.md) · [Сборка и Rust](docs/rust.md) · [HTTP API](docs/api.md)
+---
 
 CrabServer основан на [TorrServer](https://github.com/YouROK/TorrServer)
 и использует `streamforge-librqbit`. Лицензия проекта — [GNU GPL v3](LICENSE).

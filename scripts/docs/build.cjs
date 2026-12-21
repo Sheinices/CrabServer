@@ -56,13 +56,23 @@ const pages = Object.entries(groups).flatMap(([group, entries]) =>
   })),
 )
 
+function projectMarkdown(source, title) {
+  // The guide already embeds the logo. Turn collapsible sections into
+  // searchable headings while keeping raw HTML disabled in the reader.
+  return source
+    .replace(/^<!-- github-header -->\n[\s\S]*?\n<!-- \/github-header -->/, `# ${title}`)
+    .replace(/^<details>\n<summary>([^<\n]+)<\/summary>$/gm, '### $1')
+    .replace(/^<\/details>$/gm, '')
+}
+
 function renderPage(page, md, Slugger, ids, links, charts) {
   const slugger = new Slugger()
   const source = read(page.source)
   if (page.id === 'license') {
     return `<h1>GNU GPL v3</h1><pre class="license">${md.utils.escapeHtml(source)}</pre>`
   }
-  const tokens = md.parse(source, {})
+  const markdown = page.id === 'project' ? projectMarkdown(source, page.title) : source
+  const tokens = md.parse(markdown, {})
   for (const [i, token] of tokens.entries()) {
     // Markdown table alignment is emitted as inline CSS by default. Keep it
     // in the reader stylesheet so the page needs no inline style permission.
