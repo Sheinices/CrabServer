@@ -1,33 +1,20 @@
-<!-- github-header -->
-<p align="center">
-  <img src="web/logo.png" width="150" alt="">
-</p>
+| ![Логотип CrabServer](web/favicon.png) |
+| :---: |
+| **CrabServer** |
+| Торрент-сервер на Rust со встроенным веб-плеером и HTTP API. Смотрите видео на компьютере, телефоне или телевизоре, пока файл загружается. |
+| [![Скачать CrabServer][server-badge]][server] &ensp; [![Скачать CrabPlay для Android][play-badge]][play] &ensp; [![Ask DeepWiki][wiki-badge]][wiki] |
 
-<h1 align="center">CrabServer</h1>
+[server]: https://github.com/Sheinices/CrabServer/releases/latest
+[play]: https://github.com/Sheinices/CrabPlay/releases/latest
+[wiki]: https://deepwiki.com/Sheinices/CrabServer
+[server-badge]: https://img.shields.io/github/v/release/Sheinices/CrabServer?label=CrabServer&logo=github&logoColor=white&labelColor=252B36&color=C84308
+[play-badge]: https://img.shields.io/github/v/release/Sheinices/CrabPlay?label=CrabPlay&logo=android&logoColor=white&labelColor=252B36&color=18745A
+[wiki-badge]: https://img.shields.io/badge/Ask-DeepWiki-2563EB?labelColor=252B36
 
-<p align="center">
-  Торрент-сервер на Rust со встроенным веб-плеером и HTTP API
-</p>
-
-<p align="center">
-  <a href="https://github.com/Sheinices/CrabServer/releases/latest"><img
-    src="https://img.shields.io/github/v/release/Sheinices/CrabServer?label=CrabServer&amp;logo=github&amp;logoColor=white&amp;labelColor=252B36&amp;color=C84308"
-    height="20" alt="Скачать CrabServer"></a>
-  &emsp;
-  <a href="https://github.com/Sheinices/CrabPlay/releases/latest"><img
-    src="https://img.shields.io/github/v/release/Sheinices/CrabPlay?label=CrabPlay&amp;logo=android&amp;logoColor=white&amp;labelColor=252B36&amp;color=18745A"
-    height="20" alt="Скачать CrabPlay для Android"></a>
-  &emsp;
-  <a href="https://deepwiki.com/Sheinices/CrabServer"><img
-    src="https://devin.ai/assets/askdeepwiki.png"
-    height="20" alt="Ask DeepWiki"></a>
-</p>
-<!-- /github-header -->
-
-Добавьте торрент в библиотеку и начните просмотр, пока файл загружается.
-При перемотке CrabServer в первую очередь запрашивает части файла с новой
-позиции. Смотреть можно в браузере, в **CrabPlay** или в плеерах с поддержкой
-TorrServer, включая **PRISMA**, **Lampa** и **VoKino**.
+Добавьте торрент в библиотеку и откройте его в браузере, в **CrabPlay**
+или в плеере с поддержкой TorrServer, например в **PRISMA**, **Lampa**
+или **VoKino**. При перемотке CrabServer в первую очередь запрашивает
+части файла с новой позиции.
 
 [Скачать](#скачать) · [Linux и Docker](#linux-и-docker) · [Первый просмотр](#первый-просмотр) ·
 [Обновление](#обновление) · [Сравнение](#сравнение-с-torrserver) · [Руководства](#руководства)
@@ -36,7 +23,7 @@ TorrServer, включая **PRISMA**, **Lampa** и **VoKino**.
 
 | Платформа | Загрузка | Как запустить |
 | --- | --- | --- |
-| Android и Android TV | [CrabPlay](https://github.com/Sheinices/CrabPlay/releases/latest) | [Установить APK](docs/crabplay.md#установка) |
+| Android и Android TV | [CrabPlay][play] | [Установить APK](docs/crabplay.md#установка) |
 | Windows | [ZIP для x64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-windows-amd64.zip) | [Из папки](docs/windows.md) · [PowerShell](docs/install.md#windows) |
 | macOS | [ZIP для Apple Silicon](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-macos-arm64.zip) | [Finder](docs/macos.md) · [Терминал](docs/install.md#macos) |
 | Linux и NAS | [x86-64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-amd64.tar.gz) · [ARM64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-arm64.tar.gz) | [Мастер](#linux-и-docker) · [Вручную](docs/linux.md) |
@@ -52,8 +39,7 @@ TorrServer, включая **PRISMA**, **Lampa** и **VoKino**.
 **На Windows и macOS** распакуйте ZIP в отдельную папку. Запустите
 `CrabServer.exe` или `Запустить CrabServer.command`. Оставьте окно открытым.
 
-<details>
-<summary>Windows x86, Mac Intel, Linux ARMv7 и Android x86</summary>
+### Windows x86, Mac Intel, Linux ARMv7 и Android x86
 
 Ищите эти файлы в разделе **Assets**. В версии 0.3.6 и более ранних
 выпусках CrabServer их нет.
@@ -62,8 +48,6 @@ TorrServer, включая **PRISMA**, **Lampa** и **VoKino**.
 - Mac Intel — `CrabServer-macos-x86_64.zip`
 - Linux ARMv7 — `CrabServer-linux-arm7.tar.gz`
 - Android x86 — модуль с окончанием `-x86.apk` и [CrabPlay с поддержкой x86](docs/crabplay.md#установка)
-
-</details>
 
 ### Linux и Docker
 
@@ -87,8 +71,7 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 [Docker из исходников](docs/docker.md) ·
 [Код мастера](https://github.com/Sheinices/CrabServer/blob/main/scripts/install.py)
 
-<details>
-<summary>English installation and updates</summary>
+### English installation and updates
 
 Select **2** at the first prompt or run the installer in English directly.
 
@@ -97,8 +80,6 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 ```
 
 [Installation](docs/install.md#english) · [Server maintenance](docs/install.md#manage-the-server)
-
-</details>
 
 ## Первый просмотр
 
@@ -161,8 +142,7 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 - **На Android** откройте [Обновления в CrabPlay](docs/crabplay.md#автообновление).
   Клиент, сервер и ffprobe обновляются отдельно.
 
-<details>
-<summary>Команды для systemd и Docker Compose</summary>
+### Команды для systemd и Docker Compose
 
 Проверка обновлений не прерывает просмотр.
 
@@ -183,8 +163,6 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
 Версия и имя пользователя приведены для примера. Если установлены оба варианта,
 добавьте `--backend systemd` или `--backend docker`.
 [Все команды мастера](docs/install.md#обслуживание-сервера).
-
-</details>
 
 ## Сравнение с TorrServer
 
@@ -222,7 +200,7 @@ CrabServer передал 4K-видео быстрее, чем TorrServer.
   [ошибка 401](docs/access.md#внешний-плеер-и-ошибка-401).
 - **Разработка** — [HTTP API](docs/api.md), [сборка на Rust](docs/rust.md),
   [мобильные SDK](docs/mobile.md), [Android](docs/android.md),
-  [iOS и Apple TV](docs/apple.md), [DeepWiki](https://deepwiki.com/Sheinices/CrabServer).
+  [iOS и Apple TV](docs/apple.md), [DeepWiki][wiki].
 
 ---
 

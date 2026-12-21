@@ -117,7 +117,7 @@ def stage_markdown(directory):
     docs = directory / "docs"
     charts = docs / "benchmarks"
     charts.mkdir(parents=True, exist_ok=True)
-    for name in ("README.md", "LICENSE", "web/logo.png"):
+    for name in ("README.md", "LICENSE", "web/favicon.png"):
         dest = directory / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, dest)
