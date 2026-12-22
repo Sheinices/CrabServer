@@ -20,7 +20,7 @@ RUN if [ "$WITH_GST" = 1 ]; then \
     fi
 
 FROM debian:bookworm-slim
-ARG WITH_FFMPEG=0
+ARG WITH_FFMPEG=1
 ARG WITH_GST=0
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
@@ -45,6 +45,7 @@ COPY vendor/streamforge-librqbit/PATCH.md vendor/streamforge-librqbit/LICENSE \
      vendor/streamforge-librqbit/STREAMFORGE-* /usr/share/doc/crabserver/vendor/streamforge-librqbit/
 ENV CRAB_PATH=/data CRAB_IP=0.0.0.0 CRAB_LAN=true XDG_CACHE_HOME=/tmp/crabserver-cache
 USER 10001:10001
+RUN if [ "$WITH_FFMPEG" = 1 ]; then ffprobe -version > /dev/null; fi
 EXPOSE 8090
 VOLUME ["/data"]
 ENTRYPOINT ["/usr/local/bin/crabserver"]

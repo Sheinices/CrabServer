@@ -72,6 +72,7 @@ impl Entry {
 pub struct Active {
     pub hash: String,
     metadata: OnceLock<Result<Arc<Metadata>, String>>,
+    metadata_from_peers: bool,
     ready: Notify,
     touched: Mutex<Instant>,
     live: RwLock<Option<Arc<Live>>>,
@@ -94,6 +95,8 @@ impl Drop for PendingResolution<'_> {
 
 impl Active {
     fn new(hash: String, meta: Option<Metadata>) -> Self {
+        // Only a missing local .torrent goes through the magnet resolver.
+        let metadata_from_peers = meta.is_none();
         let metadata = OnceLock::new();
         if let Some(data) = meta {
             let _ = metadata.set(Ok(Arc::new(data)));
@@ -101,6 +104,7 @@ impl Active {
         Self {
             hash,
             metadata,
+            metadata_from_peers,
             ready: Notify::new(),
             touched: Mutex::new(Instant::now()),
             live: RwLock::new(None),

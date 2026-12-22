@@ -548,14 +548,32 @@ class MaintenanceTests(unittest.TestCase):
             stack.enter_context(patch("pwd.getpwnam", return_value=user))
             stack.enter_context(patch("shutil.which", return_value="/usr/bin/tool"))
             stack.enter_context(patch.object(Path, "is_dir", return_value=True))
-            stack.enter_context(patch.object(install, "command", return_value=Mock(stdout="")))
+            command = stack.enter_context(
+                patch.object(install, "command", return_value=Mock(stdout="", returncode=0))
+            )
             check = stack.enter_context(patch.object(install, "check_gstreamer"))
             service.check()
             settings = install.Settings(media="gst")
             service.prepare(service.directory, settings)
             service.configure(service.directory, settings)
         self.assertEqual(service.username, "media")
+        command.assert_any_call(
+            "runuser", "-u", "media", "--", "ffprobe", "-version",
+            capture=True, check=False,
+        )
         check.assert_called_once_with("runuser", "-u", "media", "--", service.directory / "crabserver-gst")
+
+    def test_direct_streaming_installs_ffmpeg_and_checks_ffprobe_before_restart(self):
+        service = self.service()
+        service.username = "media"
+        with patch.object(install, "service_account", return_value=account()):
+            with patch.object(install, "command", return_value=Mock(stdout="", returncode=1)) as command:
+                with self.assertRaisesRegex(install.InstallError, "ffprobe as media"):
+                    service.prepare(service.directory, install.Settings(media="direct"))
+        command.assert_any_call(
+            "apt-get", "-q", "install", "-y", "--no-install-recommends", "ffmpeg"
+        )
+        service.stop.assert_not_called()
 
     def test_cancelling_service_user_change_does_not_create_account(self):
         service = self.service()

@@ -3,7 +3,7 @@ services:
     build:
       context: .
       args:
-        WITH_FFMPEG: "${CRAB_FFMPEG:-0}"
+        WITH_FFMPEG: "${CRAB_FFMPEG:-1}"
         WITH_GST: "${CRAB_BUILD_GST:-0}"
     ports:
       - "${CRAB_BIND_IP:-127.0.0.1}:${CRAB_PORT:-8090}:8090"

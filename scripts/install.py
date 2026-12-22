@@ -45,9 +45,11 @@ LAN_NETWORKS = tuple(
 )
 SHARED_IPV4 = ipaddress.ip_network("100.64.0.0/10")
 MEDIA = {"direct": "Direct streaming", "gst": "GStreamer", "ffmpeg": "FFmpeg"}
+# Debian and Ubuntu ship ffprobe in ffmpeg, independently of the HLS backend.
 PACKAGES = {
-    "direct": [],
+    "direct": ["ffmpeg"],
     "gst": [
+        "ffmpeg",
         "gstreamer1.0-plugins-base",
         "gstreamer1.0-plugins-good",
         "gstreamer1.0-plugins-bad",
@@ -1737,12 +1739,22 @@ class Systemd:
         if missing:
             command("apt-get", "-q", "update")
             command("apt-get", "-q", "install", "-y", "--no-install-recommends", *missing)
+        probe = command(
+            "runuser", "-u", self.username, "--", "ffprobe", "-version",
+            capture=True, check=False,
+        )
+        require(
+            probe.returncode == 0,
+            "Не удалось запустить ffprobe от имени {user}. Проверьте пакет ffmpeg.",
+            "Could not run ffprobe as {user}. Check the ffmpeg package.",
+            user=self.username,
+        )
         if settings.media == "ffmpeg":
             codecs = command("ffmpeg", "-hide_banner", "-encoders", capture=True).stdout
             require(
-                " libx264 " in codecs and " aac " in codecs and shutil.which("ffprobe"),
-                "Нужны FFmpeg с libx264 и AAC, а также ffprobe.",
-                "FFmpeg with libx264 and AAC, and ffprobe are required.",
+                " libx264 " in codecs and " aac " in codecs,
+                "Нужен FFmpeg с libx264 и AAC.",
+                "FFmpeg with libx264 and AAC is required.",
             )
 
     def configure(self, binaries, settings):
@@ -1788,6 +1800,7 @@ RUN apt-get update \\
 COPY {files} /usr/local/bin/
 ENV CRAB_PATH=/data CRAB_IP=0.0.0.0 CRAB_PORT=8090 XDG_CACHE_HOME=/tmp/crabserver-cache
 USER 10001:10001
+RUN ffprobe -version > /dev/null
 ENTRYPOINT ["/usr/local/bin/CrabServer"]
 """
 

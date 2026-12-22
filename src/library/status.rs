@@ -87,6 +87,13 @@ impl Entry {
             }
             match active.metadata.get() {
                 Some(Ok(meta)) => {
+                    // bytes_read includes the info dictionary received from peers.
+                    // The local torrent envelope, cache and media counters are separate.
+                    if active.metadata_from_peers {
+                        transfer.bytes_read = transfer
+                            .bytes_read
+                            .saturating_add(meta.info_bytes().len() as u64);
+                    }
                     file_stats = Some(meta.files.clone());
                     if preloading {
                         (2, "Torrent preload")

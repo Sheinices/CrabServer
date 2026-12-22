@@ -98,7 +98,12 @@ async fn metadata_less_peer_can_supply_a_seed_after_the_initial_stream_ends() ->
         list.extend(b"7:dropped6:");
         list.extend(compact(dropped.local_addr()?));
         list.push(b'e');
-        extended(&mut socket, id, &list).await
+        extended(&mut socket, id, &list).await?;
+        // End the PEX stream, but drain the client's Unchoke. Dropping a socket
+        // with unread data can reset the connection and discard the final list.
+        socket.shutdown().await?;
+        tokio::io::copy(&mut socket, &mut tokio::io::sink()).await?;
+        Ok(())
     };
     let config = settings();
     let (meta, _) = timeout(Duration::from_secs(5), async {

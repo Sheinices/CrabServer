@@ -28,6 +28,7 @@ async fn streaming_api_seek_parallel_and_restart() -> Result<()> {
     let hash = status["hash"].as_str().unwrap().to_owned();
     assert_eq!(status["title"], "Тест №1");
     assert_eq!(status["file_stats"][0]["id"], 1);
+    assert_eq!(status["bytes_read"], 0, "uploaded metainfo is local");
     let url = server.url(&format!("/play/{hash}/1"));
     let stream = server.url(&format!("/stream/Demo.mp4?link={hash}&index=1&play"));
     let head = server.client.head(&url).send().await?.error_for_status()?;
@@ -159,6 +160,11 @@ async fn streaming_api_seek_parallel_and_restart() -> Result<()> {
     server.stop().await?;
 
     let server = Server::start(dir.path(), &args).await?;
+    let restored = server
+        .query("/torrents", json!({"action": "get", "hash": hash}))
+        .await?;
+    assert_eq!(restored["file_stats"][0]["id"], 1);
+    assert_eq!(restored["bytes_read"], 0, "stored metainfo is local");
     let url = server.url(&format!("/play/{hash}/1"));
     let response = server
         .client
@@ -182,6 +188,57 @@ async fn streaming_api_seek_parallel_and_restart() -> Result<()> {
         server.query("/torrents", json!({"action": "list"})).await?,
         json!([])
     );
+    server.stop().await?;
+    seed.session.stop().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn magnet_reports_peer_metadata_before_crabindex_opens_a_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let seed = Seeder::new(MIB as usize).await?;
+    let meta = crabserver::metainfo::Metadata::parse(seed.torrent.clone())?;
+    let hash = &meta.hash;
+    let server = Server::start(dir.path(), &["--peer", &seed.addr.to_string()]).await?;
+    let added = server
+        .query(
+            "/torrents",
+            json!({
+                "action": "add",
+                "link": format!("magnet:?xt=urn:btih:{hash}"),
+                "category": "crabindex",
+                "save_to_db": false
+            }),
+        )
+        .await?;
+    assert_eq!(added["hash"], *hash);
+    let active = server.app.library.active(hash).unwrap();
+    tokio::time::timeout(Duration::from_secs(8), active.metadata()).await??;
+    let get = || server.query("/torrents", json!({"action": "get", "hash": hash}));
+    let info_len = meta.info_bytes().len() as u64;
+    for _ in 0..2 {
+        let status = get().await?;
+        assert_eq!(status["file_stats"][0]["id"], 1);
+        assert_eq!(status["bytes_read"], info_len);
+        assert_eq!(status["bytes_read_data"], 0);
+        assert_eq!(status["bytes_read_useful_data"], 0);
+        assert_eq!(status["loaded_size"], 0);
+        assert_eq!(status["connected_seeders"], 0);
+        assert!(active.live().is_none());
+    }
+
+    let response = server
+        .client
+        .get(server.url(&format!("/play/{hash}/1")))
+        .header("Range", "bytes=0-127")
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(response.bytes().await?, data(0, 128));
+    let status = get().await?;
+    let media = status["bytes_read_data"].as_u64().unwrap();
+    assert!(media >= 128);
+    assert_eq!(status["bytes_read"], info_len + media);
     server.stop().await?;
     seed.session.stop().await;
     Ok(())
@@ -226,6 +283,15 @@ async fn inspect_real_mp4_through_seekable_loopback() -> Result<()> {
     assert!(success.success());
     let seed = Seeder::serve(tokio::fs::read(path).await?).await?;
     let server = Server::start(dir.path(), &["--peer", &seed.addr.to_string()]).await?;
+    let probe = server
+        .client
+        .get(server.url("/ffp/status"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    assert_eq!(probe["available"], true);
     let status = server.upload(seed.torrent.clone()).await?;
     let hash = status["hash"].as_str().unwrap();
     let result = server

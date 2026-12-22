@@ -31,6 +31,11 @@ sudo apt update
 sudo apt install ca-certificates curl
 ```
 
+Для [анализа дорожек в CrabIndex](api.md#поток-и-дорожки) выполните
+`sudo apt install ffmpeg`. В пакет входит `ffprobe`. После запуска CrabServer
+команда `curl -fsS http://127.0.0.1:8090/ffp/status` должна вернуть
+`{"available":true}`.
+
 В папке с архивом задайте его имя. Для ARM замените `amd64` на `arm64` или `arm7`.
 Если рядом лежит опубликованный файл `.sha256`, сначала выполните проверку
 и продолжайте только при совпадении суммы.

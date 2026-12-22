@@ -1826,7 +1826,9 @@ FFmpeg, но параметры нативного GStreamer отсутству�
 <a href="#gstreamer">GStreamer</a>. Для HLS с перекодированием доступен FFmpeg.
 На ARMv7 мастер предложит прямой поток и FFmpeg.
 Для GStreamer нужны glibc 2.36+ и GStreamer 1.22+ (Debian 12+, Ubuntu 24.04+
-или образ мастера). Дополнительные пакеты устанавливаются через apt.</p>
+или образ мастера). Дополнительные пакеты устанавливаются через apt.
+Во всех режимах мастер устанавливает пакет <code>ffmpeg</code> для анализа дорожек
+через <code>ffprobe</code>. Включать HLS для CrabIndex не требуется.</p>
 </li>
 <li>
 <p><strong>Вход.</strong> На VPS логин и пароль обязательны. На домашнем сервере
@@ -1954,8 +1956,13 @@ systemd. Для Docker включите вход по паролю. При до�
 CrabServer хост запускает её через закрытый Unix-сокет. Установщик сверяет
 выпуск и SHA-256 с GitHub. Для Docker он заранее собирает новый образ.
 Если запуск не удался, установщик пытается вернуть прежнюю программу или образ.
-Перед переходом на новый формат данных отдельно сделайте <a href="#administration--резервная-копия">резервную копию</a>.
-Для диагностики на хосте выполните</p>
+Перед переходом на новый формат данных отдельно сделайте <a href="#administration--резервная-копия">резервную копию</a>.</p>
+<p>Обновление из панели не устанавливает пакеты на хосте. Если на старой
+установке systemd ответ <code>GET /ffp/status</code> содержит <code>&quot;available&quot;:false</code>,
+выполните <code>sudo apt install ffmpeg</code> и проверьте статус ещё раз. Для старого
+образа Docker запустите актуальный мастер с <code>--backend docker --configure</code>
+и примените параметры, чтобы пересобрать образ.</p>
+<p>Для диагностики на хосте выполните</p>
 <pre><code class="language-sh">sudo journalctl -u 'crabserver-update-*@*.service' -n 50 --no-pager
 </code></pre>
 <h4 id="install--проверить-обновления">Проверить обновления</h4>
@@ -2083,7 +2090,9 @@ Keep plain HTTP off the public internet.</p>
 <p>Choose direct streaming, GStreamer for HLS and audio selection, or
 FFmpeg for video transcoding. ARMv7 offers direct streaming and FFmpeg.
 The GStreamer worker requires glibc 2.36+
-and GStreamer 1.22+ on the host or in the container.</p>
+and GStreamer 1.22+ on the host or in the container.
+All three modes install the <code>ffmpeg</code> package for track inspection with
+<code>ffprobe</code>. CrabIndex can inspect tracks with HLS turned off.</p>
 </li>
 <li>
 <p>Configure sign-in and startup at boot. Enable a password to use admin
@@ -2765,6 +2774,10 @@ target/gst/release/crabserver-gst --check
 <pre><code class="language-sh">sudo apt update
 sudo apt install ca-certificates curl
 </code></pre>
+<p>Для <a href="#api--поток-и-дорожки">анализа дорожек в CrabIndex</a> выполните
+<code>sudo apt install ffmpeg</code>. В пакет входит <code>ffprobe</code>. После запуска CrabServer
+команда <code>curl -fsS http://127.0.0.1:8090/ffp/status</code> должна вернуть
+<code>{&quot;available&quot;:true}</code>.</p>
 <p>В папке с архивом задайте его имя. Для ARM замените <code>amd64</code> на <code>arm64</code> или <code>arm7</code>.
 Если рядом лежит опубликованный файл <code>.sha256</code>, сначала выполните проверку
 и продолжайте только при совпадении суммы.</p>
@@ -3013,9 +3026,21 @@ docker compose run --rm --no-deps -T --entrypoint /bin/sh crabserver -ec '
 файлом. Произвольные параметры сервера, например <code>CRAB_HTTPAUTH</code> или
 <code>CRAB_PUBLIC_URL</code>, передавайте через <code>environment</code> в файле переопределений.
 Проверяйте итоговый состав через <code>docker compose config</code>.</p>
+<h2 id="docker--проверить-дорожки-для-crabindex">Проверить дорожки для CrabIndex</h2>
+<p>Стандартный образ включает <code>ffprobe</code> из пакета <code>ffmpeg</code> даже при прямой
+передаче видео. После обновления исходников пересоберите контейнер
+командой <code>docker compose up -d --build crabserver</code> и проверьте результат.</p>
+<pre><code class="language-sh">docker compose exec crabserver ffprobe -version
+curl -fsS http://127.0.0.1:8090/ffp/status
+</code></pre>
+<p>Для <a href="#api--поток-и-дорожки">анализа дорожек</a> нужен ответ
+<code>{&quot;available&quot;:true}</code>. При включённой авторизации добавьте к <code>curl</code>
+параметр <code>-u имя_пользователя</code>. Если в <code>.env</code> осталось <code>CRAB_FFMPEG=0</code>,
+удалите эту строку перед сборкой. Значение <code>0</code> оставляет образ без
+<code>ffprobe</code> и FFmpeg.</p>
 <h2 id="docker--включить-hls">Включить HLS</h2>
-<p>В обычной сборке видео передаётся напрямую. Для HLS выберите <strong>одну</strong>
-пару переменных и добавьте её в <code>.env</code>.</p>
+<p>По умолчанию видео передаётся напрямую. Для HLS выберите <strong>один</strong>
+вариант и задайте его параметры в <code>.env</code>.</p>
 <table>
 <thead>
 <tr>
@@ -3032,7 +3057,7 @@ docker compose run --rm --no-deps -T --entrypoint /bin/sh crabserver -ec '
 </tr>
 <tr>
 <td>FFmpeg</td>
-<td><code>CRAB_FFMPEG=1</code></td>
+<td><code>CRAB_FFMPEG=1</code> (по умолчанию)</td>
 <td><code>CRAB_HLS=true</code></td>
 </tr>
 </tbody>
@@ -5280,6 +5305,11 @@ curl -fsS -D - -H 'Range: bytes=0-4095' &quot;$url&amp;play&quot; -o /dev/null
 </tr>
 </tbody>
 </table>
+<p>При открытии magnet счётчик <code>bytes_read</code> учитывает полученный от пиров
+словарь <code>info</code> и данные файлов. Если метаданные взяты из загруженного
+<code>.torrent</code> или локальной библиотеки, они не увеличивают счётчик.
+Для объёма данных файлов используйте <code>bytes_read_data</code>, для проверенных
+данных в кэше — <code>loaded_size</code>.</p>
 <p>Статус 3 не гарантирует, что пир отдаст запрошенный фрагмент. Начало ответа на <code>play</code> откладывается до чтения первого блока. Если пир перестал отвечать уже во время просмотра, длинный HTTP-ответ может оборваться. Плеер может повторить запрос с последнего принятого байта.</p>
 <h2 id="api--управление">Управление</h2>
 <p>Команды <code>POST</code> принимают JSON в теле, в том числе от клиентов, посылающих его как <code>text/plain</code>. Обычный предел запроса составляет 256 КиБ. Успешные команды изменения могут возвращать HTTP 200 с пустым телом.</p>
@@ -5385,6 +5415,11 @@ curl -fsS &quot;$base/viewed&quot; --json &quot;{\&quot;action\&quot;:\&quot;lis
 curl -fsS &quot;$base/torrents&quot; --json &quot;{\&quot;action\&quot;:\&quot;drop\&quot;,\&quot;hash\&quot;:\&quot;$hash\&quot;}&quot;
 </code></pre>
 <h2 id="api--поток-и-дорожки">Поток и дорожки</h2>
+<p>Для анализа дорожек в CrabIndex проверьте <code>GET /ffp/status</code>. При ответе
+<code>{&quot;available&quot;:true}</code> дождитесь списка <code>file_stats</code> и передайте <code>id</code> нужного
+файла в <code>GET /ffp/{hash}/{id}</code>. Запрос сам запускает чтение. До него у
+раздачи могут быть нулевые <code>connected_seeders</code> и <code>loaded_size</code>.
+Для добавления и удаления временных раздач нужна <a href="#access">роль пользователя или администратора</a>.</p>
 <ul>
 <li><code>GET /stream/{имя}?link=…&amp;index=1&amp;play</code> и короткая форма <code>GET /stream?link=…&amp;index=1&amp;play</code>. Имя в адресе служит подсказкой плееру. При выборе файла сервер использует его номер. Существующую раздачу можно открыть по <code>GET /play/{hash}/{id}</code>.</li>
 <li><code>preload</code> запускает предварительное чтение, <code>stat</code> возвращает состояние, <code>m3u</code> строит плейлист. Флаг <code>save</code> сохраняет раздачу. Это флаги присутствия, для отключения уберите параметр целиком.</li>

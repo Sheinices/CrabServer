@@ -249,6 +249,22 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("USER 10001:10001", install.dockerfile("gst"))
         self.assertNotIn("crabserver-gst", install.dockerfile("ffmpeg"))
 
+    def test_ffprobe_is_available_without_enabling_hls(self):
+        for media in install.MEDIA:
+            with self.subTest(media=media):
+                recipe = install.dockerfile(media)
+                self.assertEqual(recipe.split().count("ffmpeg"), 1)
+                self.assertLess(
+                    recipe.index("USER 10001:10001"),
+                    recipe.index("RUN ffprobe -version"),
+                )
+                settings = install.Settings(media=media)
+                compose = install.compose_yaml(settings, "crabserver-local:0")
+                hls = "true" if media == "ffmpeg" else "false"
+                gst = "true" if media == "gst" else "false"
+                self.assertIn(f'CRAB_HLS: "{hls}"', compose)
+                self.assertIn(f'CRAB_GST: "{gst}"', compose)
+
     def test_rollback_restores_service_and_credentials(self):
         service = Mock()
         service.directory = self.root / "program"

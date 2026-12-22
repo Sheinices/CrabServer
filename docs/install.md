@@ -75,6 +75,8 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
    На ARMv7 мастер предложит прямой поток и FFmpeg.
    Для GStreamer нужны glibc 2.36+ и GStreamer 1.22+ (Debian 12+, Ubuntu 24.04+
    или образ мастера). Дополнительные пакеты устанавливаются через apt.
+   Во всех режимах мастер устанавливает пакет `ffmpeg` для анализа дорожек
+   через `ffprobe`. Включать HLS для CrabIndex не требуется.
 5. **Вход.** На VPS логин и пароль обязательны. На домашнем сервере
    можно подключиться без них из доверенной сети. Для управления WAF
    и другими функциями администратора в Docker включите вход. Мастер
@@ -228,6 +230,13 @@ CrabServer хост запускает её через закрытый Unix-с�
 выпуск и SHA-256 с GitHub. Для Docker он заранее собирает новый образ.
 Если запуск не удался, установщик пытается вернуть прежнюю программу или образ.
 Перед переходом на новый формат данных отдельно сделайте [резервную копию](administration.md#резервная-копия).
+
+Обновление из панели не устанавливает пакеты на хосте. Если на старой
+установке systemd ответ `GET /ffp/status` содержит `"available":false`,
+выполните `sudo apt install ffmpeg` и проверьте статус ещё раз. Для старого
+образа Docker запустите актуальный мастер с `--backend docker --configure`
+и примените параметры, чтобы пересобрать образ.
+
 Для диагностики на хосте выполните
 
 ```sh
@@ -377,6 +386,8 @@ curl -fsSL https://raw.githubusercontent.com/Sheinices/CrabServer/main/scripts/i
    FFmpeg for video transcoding. ARMv7 offers direct streaming and FFmpeg.
    The GStreamer worker requires glibc 2.36+
    and GStreamer 1.22+ on the host or in the container.
+   All three modes install the `ffmpeg` package for track inspection with
+   `ffprobe`. CrabIndex can inspect tracks with HLS turned off.
 4. Configure sign-in and startup at boot. Enable a password to use admin
    features in Docker. New installations starting with 0.3.0 store Argon2id
    password hashes. Protect `accs.db` and all backups. An older backup can
