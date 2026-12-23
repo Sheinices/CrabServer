@@ -9,7 +9,11 @@ async fn openapi_tracks_the_active_server_without_exposing_credentials() -> Resu
             "/settings",
             json!({
                 "action": "set",
-                "sets": {"TMDBSettings": {"APIKey": "private-token"}}
+                "sets": {
+                    "TMDBSettings": {"APIKey": "private-token"},
+                    "MDNSHostname": "private-hostname",
+                    "MDNSInterfaces": ["private-interface"]
+                }
             }),
         )
         .await?
@@ -31,8 +35,15 @@ async fn openapi_tracks_the_active_server_without_exposing_credentials() -> Resu
     );
     assert_eq!(spec["info"]["title"], "CrabServer");
     assert_eq!(spec["info"]["version"], env!("CARGO_PKG_VERSION"));
-    assert!(!spec.to_string().contains("private-token"));
-    assert!(!spec.to_string().contains(dir.path().to_str().unwrap()));
+    let document = spec.to_string();
+    for hidden in [
+        "private-token",
+        "private-hostname",
+        "private-interface",
+        dir.path().to_str().unwrap(),
+    ] {
+        assert!(!document.contains(hidden));
+    }
     let routes = spec["paths"].as_object().unwrap();
     for path in [
         "/echo",
@@ -60,6 +71,18 @@ async fn openapi_tracks_the_active_server_without_exposing_credentials() -> Resu
             .as_array()
             .unwrap()
             .contains(&json!("add"))
+    );
+    let settings = &routes["/settings"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+        ["properties"];
+    assert!(
+        settings["action"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("discovery"))
+    );
+    assert_eq!(
+        settings["sets"]["properties"]["MDNSInterfaces"]["type"],
+        "array"
     );
     for (path, operations) in routes {
         for (verb, operation) in operations.as_object().unwrap() {

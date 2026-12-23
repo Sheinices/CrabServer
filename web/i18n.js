@@ -250,6 +250,18 @@ const englishStrings = Object.freeze({
   'Открыть библиотеку плеерам в домашней сети.': 'Share the library with players on your home network.',
   'Плееры в домашней сети смогут найти сервер по имени без ввода IP.': 'Players on your home network can find this server by name without entering its IP address.',
   'Имя сервера': 'Server name',
+  'Имя хоста Bonjour': 'Bonjour hostname',
+  'Сетевые интерфейсы Bonjour': 'Bonjour network interfaces',
+  'Задано при запуске сервера.': 'Set at server startup.',
+  'Сейчас недоступен': 'Currently unavailable',
+  'Например, для адреса cinema.local введите cinema. Оставьте поле пустым для автоматического имени.':
+    'For cinema.local, enter cinema. Leave blank for an automatic hostname.',
+  'Введите от 1 до 63 латинских букв, цифр или дефисов. Дефис допускается только внутри имени.':
+    'Use 1 to 63 letters (a–z), digits or hyphens. The name cannot start or end with a hyphen.',
+  'Нет доступных интерфейсов. Проверьте адреса запуска сервера.':
+    'No interfaces available. Check the addresses the server listens on.',
+  'Без выбора сервер определит сеть автоматически. Выбранные интерфейсы ограничат объявления Bonjour.':
+    'Select interfaces to limit Bonjour announcements or leave all off for automatic network selection.',
   'Файлы через WebDAV и FUSE': 'Files over WebDAV and FUSE',
   'Только активные раздачи': 'Active torrents only',
   'В папках будут видны только раздачи с загруженными метаданными.':
@@ -772,6 +784,8 @@ const englishStrings = Object.freeze({
   'Сервер запущен в режиме чтения. Сохранение отключено.': 'This server is read only. Saving is disabled.',
   'Для управления трекерами, поиском и WAF откройте панель на самом сервере.':
     'Open the panel on the server to manage trackers, search and WAF.',
+  'Во встроенном сервере DLNA отключён. Если приложение поддерживает Bonjour, включите его в настройках приложения.':
+    'DLNA is disabled in the embedded server. If your app supports Bonjour, turn it on in the app settings.',
   'В автономном режиме сервер не отправляет сетевые объявления.': 'The server does not advertise itself in offline mode.',
   'Для подключения плеера по адресу эти параметры можно оставить выключенными.':
     'You can leave these options off when connecting by address.',

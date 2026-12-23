@@ -11,6 +11,7 @@ const serverForms = [$('config'), $('network-settings'), $('catalogs'), $('app-s
 const tabForms = [...serverForms, $('waf-settings'), gstForm]
 const actionBars = new Map()
 const saved = new Map()
+const playerNames = new Map(Array.from($('external-player').options, option => [option.value, option.textContent]))
 let gstSettings
 let defaultSettings
 let currentTab
@@ -45,8 +46,8 @@ languageChoice.onchange = () => {
 }
 
 function externalPlayerLink(path) {
-  const name = { vlc: 'VLC', infuse: 'Infuse', senplayer: 'SenPlayer', iina: 'IINA' }[playerChoice]
-  if (!name) return null
+  const name = playerNames.get(playerChoice)
+  if (!playerChoice || !name) return null
   const link = node('a', 'btn small-btn', name)
   const url = location.origin + path
   if (playerChoice === 'vlc') link.href = 'vlc://' + url
@@ -196,18 +197,19 @@ updateProMode()
 
 async function fetchPreferences(info) {
   const native = info.gst && (info.admin || info.web_players?.length || info.custom_web_player)
-  const [defaults, gst, echo, storage, waf, tls] = await Promise.all([
+  const [defaults, gst, echo, storage, waf, tls, discovery] = await Promise.all([
     request('/settings', { action: 'defaults' }),
     native ? request('/gst/settings') : null,
     native ? request('/gst/echo') : null,
     info.admin ? request('/storage/settings') : null,
     info.admin ? request('/waf') : null,
     info.admin ? request('/ssl/status') : null,
+    info.admin && !info.embedded ? request('/settings', { action: 'discovery' }) : null,
   ])
-  return { defaults, gst, echo, storage, waf, tls }
+  return { defaults, gst, echo, storage, waf, tls, discovery }
 }
 
-function showPreferences({ defaults, gst, echo, storage, waf, tls }) {
+function showPreferences({ defaults, gst, echo, storage, waf, tls, discovery }) {
   saved.clear()
   defaultSettings = defaults
   gstSettings = gst && echo?.capabilities ? {
@@ -228,7 +230,9 @@ function showPreferences({ defaults, gst, echo, storage, waf, tls }) {
     : server.read_only
     ? tr('Сервер запущен в режиме чтения. Сохранение отключено.')
     : tr('Для управления трекерами, поиском и WAF откройте панель на самом сервере.')
-  $('discovery-note').textContent = server.offline
+  $('discovery-note').textContent = server.embedded
+    ? tr('Во встроенном сервере DLNA отключён. Если приложение поддерживает Bonjour, включите его в настройках приложения.')
+    : server.offline
     ? tr('В автономном режиме сервер не отправляет сетевые объявления.')
     : tr('Для подключения плеера по адресу эти параметры можно оставить выключенными.')
   $('dav-note').textContent = server.webdav
@@ -237,6 +241,7 @@ function showPreferences({ defaults, gst, echo, storage, waf, tls }) {
   if (tls) {
     showCertificate(tls)
   }
+  if (discovery) configureBonjour(discovery)
   for (const form of serverForms) {
     if (!form.hasAttribute('data-admin') || server.admin) fillForm(form, settings)
   }
@@ -332,6 +337,58 @@ function updateCache() {
     tr('Для чтения вперёд доступно до ') + part(ahead) + tr(' на поток. Предел — 1024 части раздачи.')
 }
 
+function configureBonjour(discovery) {
+  const host = $('network-settings').elements.MDNSHostname
+  const fixed = tr('Задано при запуске сервера.')
+  host.placeholder = discovery.default_hostname + '.local'
+  host.toggleAttribute('data-fixed', Boolean(discovery.fixed_hostname))
+  if (discovery.fixed_hostname) host.value = discovery.fixed_hostname
+  $('mdns-host-hint').textContent = discovery.fixed_hostname
+    ? fixed
+    : tr('Например, для адреса cinema.local введите cinema. Оставьте поле пустым для автоматического имени.')
+
+  const list = $('mdns-interfaces')
+  list.replaceChildren()
+  const locked = discovery.fixed_interfaces.length > 0
+  const selected = locked ? discovery.fixed_interfaces : settings.MDNSInterfaces
+  const available = new Map(Object.entries(discovery.interfaces))
+  const names = new Set([...available.keys(), ...selected])
+  for (const name of names) {
+    const addresses = available.get(name)
+    const label = node('label', 'pref-toggle')
+    const caption = node('span', '', name)
+    caption.append(node('small', '', addresses ? addresses.join(', ') : tr('Сейчас недоступен')))
+    const field = node('input')
+    field.type = 'checkbox'
+    field.name = 'MDNSInterfaces'
+    field.value = name
+    field.setAttribute('role', 'switch')
+    field.toggleAttribute('data-fixed', locked)
+    field.checked = selected.includes(name)
+    label.append(caption, field)
+    list.append(label)
+  }
+  const hint = $('mdns-interface-hint')
+  if (locked) hint.textContent = fixed
+  else if (!names.size) hint.textContent = tr('Нет доступных интерфейсов. Проверьте адреса запуска сервера.')
+  else hint.textContent = tr('Без выбора сервер определит сеть автоматически. Выбранные интерфейсы ограничат объявления Bonjour.')
+}
+
+function updateBonjour(fields) {
+  const host = fields.MDNSHostname
+  fields.EnableDLNA.disabled = fields.EnableBonjour.disabled = server.read_only || server.embedded
+  $('mdns-options').hidden = server.embedded || !fields.EnableBonjour.checked
+  // A hidden invalid input would block saving the switch back to off.
+  if (!fields.EnableBonjour.checked && host.validity.customError) {
+    host.value = saved.get($('network-settings')).MDNSHostname
+  }
+  const hostname = host.value.trim()
+  const label = hostname.replace(/\.local\.?$/i, '')
+  host.setCustomValidity(hostname && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)
+    ? tr('Введите от 1 до 63 латинских букв, цифр или дефисов. Дефис допускается только внутри имени.')
+    : '')
+}
+
 function updateNetwork() {
   const fields = $('network-settings').elements
   const tcp = fields.DisableTCP
@@ -344,6 +401,7 @@ function updateNetwork() {
     ? tr('При текущем запуске доступен только TCP. Остальные параметры сохранятся для работы без ограничений.')
     : tr('Оставьте включённым хотя бы один протокол, TCP или µTP.')
   if (!server.admin) return
+  updateBonjour(fields)
   fields.UploadRateLimit.disabled = server.read_only || !fields.DisableUpload.checked
   const port = fields.PeersListenPort
   const value = Number(port.value)
@@ -708,7 +766,7 @@ $('gst-original').onclick = () => {
 
 function controls(form) {
   return Array.from(form.elements).filter(field => {
-    return field.name && (server.admin || !field.closest('[data-admin]'))
+    return field.name && !field.hasAttribute('data-fixed') && (server.admin || !field.closest('[data-admin]'))
   })
 }
 
@@ -717,6 +775,9 @@ function readForm(form) {
   for (const field of controls(form)) {
     if (field.type === 'radio') {
       if (field.checked) values[field.name] = field.value === 'true'
+    } else if (field.name === 'MDNSInterfaces') {
+      values.MDNSInterfaces ??= []
+      if (field.checked) values.MDNSInterfaces.push(field.value)
     } else if (field.type === 'checkbox') {
       values[field.name] = field.hasAttribute('data-invert') ? !field.checked : field.checked
     } else if (field.name === 'CacheSize') {
@@ -750,12 +811,15 @@ function fillForm(form, values, remember = true) {
   for (const field of form.elements) {
     if (form === $('waf-settings') && !field.closest('#waf-access, #waf-protection')) continue
     if (field.tagName !== 'FIELDSET' && field !== languageChoice) {
-      field.disabled = server.read_only || (!server.admin && Boolean(server.role || field.closest('[data-admin]')))
+      field.disabled = server.read_only || field.hasAttribute('data-fixed') ||
+        (!server.admin && Boolean(server.role || field.closest('[data-admin]')))
     }
   }
   for (const field of controls(form)) {
     const value = values[field.name]
-    if (field.type === 'checkbox') {
+    if (field.name === 'MDNSInterfaces') {
+      field.checked = value.includes(field.value)
+    } else if (field.type === 'checkbox') {
       field.checked = field.hasAttribute('data-invert') ? !value : Boolean(value)
     } else if (field.type === 'radio') {
       field.checked = field.value === String(value)

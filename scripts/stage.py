@@ -134,6 +134,7 @@ def stage_documents(directory):
     for source in (
         DHT / "PATCH.md",
         VENDOR / "librqbit-lsd" / "PATCH.md",
+        VENDOR / "librqbit-tracker-comms" / "PATCH.md",
         VENDOR / "hls.js" / "LICENSE",
         VENDOR / "hls.js" / "README.md",
         VENDOR / "swagger-ui" / "LICENSE",

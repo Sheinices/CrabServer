@@ -1098,6 +1098,18 @@
                       <span>Имя сервера</span>
                       <input name="FriendlyName" type="text" maxlength="63" placeholder="CrabServer" />
                     </label>
+                    <fieldset id="mdns-options" aria-label="Bonjour" hidden>
+                      <label class="field">
+                        <span>Имя хоста Bonjour</span>
+                        <input name="MDNSHostname" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" />
+                        <small class="hint" id="mdns-host-hint"></small>
+                      </label>
+                      <div class="field" role="group" aria-labelledby="mdns-title">
+                        <span id="mdns-title">Сетевые интерфейсы Bonjour</span>
+                        <div id="mdns-interfaces"></div>
+                        <small class="hint" id="mdns-interface-hint"></small>
+                      </div>
+                    </fieldset>
                     <p class="hint" id="discovery-note"></p>
                   </fieldset>
                   <fieldset aria-labelledby="filesystem-title">
@@ -1268,6 +1280,7 @@
                       <option value="iina">IINA</option>
                       <option value="infuse">Infuse</option>
                       <option value="senplayer">SenPlayer</option>
+                      <option value="movento">Movento</option>
                     </select>
                     <small class="hint">Выбор сохраняется в этом браузере. Для открытия ссылки плеер должен быть установлен на устройстве.</small>
                   </label>

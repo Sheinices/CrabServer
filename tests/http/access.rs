@@ -1,6 +1,56 @@
 use super::*;
 
 #[tokio::test]
+async fn bonjour_settings_survive_restarts_without_saving_cli_overrides() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(
+        dir.path(),
+        &["--mdns-hostname", "Cinema.local", "--mdns-interface", "en1"],
+    )
+    .await?;
+    let options = server
+        .query("/settings", json!({"action": "discovery"}))
+        .await?;
+    assert_eq!(options["fixed_hostname"], "cinema");
+    assert_eq!(options["fixed_interfaces"], json!(["en1"]));
+    assert_eq!(options["interfaces"], json!({}));
+    assert!(
+        options["default_hostname"]
+            .as_str()
+            .unwrap()
+            .starts_with("crabserver-")
+    );
+    let sets = json!({
+        "EnableBonjour": true,
+        "MDNSHostname": "Room-TV.local",
+        "MDNSInterfaces": ["en0", "en0"]
+    });
+    server
+        .post("/settings", json!({"action": "set", "sets": sets}))
+        .await?
+        .error_for_status()?;
+    let invalid = json!({"action": "set", "sets": {"MDNSHostname": "tv.example.org"}});
+    assert_eq!(
+        server.post("/settings", invalid).await?.status(),
+        StatusCode::BAD_REQUEST
+    );
+    server.stop().await?;
+
+    let server = Server::start(dir.path(), &[]).await?;
+    let saved = server.query("/settings", json!({"action": "get"})).await?;
+    assert_eq!(saved["EnableBonjour"], true);
+    assert_eq!(saved["MDNSHostname"], "room-tv");
+    assert_eq!(saved["MDNSInterfaces"], json!(["en0"]));
+    let current = server
+        .query("/settings", json!({"action": "discovery"}))
+        .await?;
+    assert_eq!(current["default_hostname"], options["default_hostname"]);
+    assert!(current["fixed_hostname"].is_null());
+    assert_eq!(current["fixed_interfaces"], json!([]));
+    server.stop().await
+}
+
+#[tokio::test]
 async fn tracker_mirrors_default_on_and_preserve_an_opt_out_until_reset() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let server = Server::start(dir.path(), &[]).await?;
@@ -157,6 +207,8 @@ async fn restricts_administration_and_persists_filters() -> Result<()> {
         )
         .await?
         .error_for_status()?;
+    let denied = prism(json!({"action": "discovery"})).send().await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     let mut fields = prism(json!({"action": "get"}))
         .send()
         .await?
@@ -180,6 +232,8 @@ async fn restricts_administration_and_persists_filters() -> Result<()> {
         "UseTrackerMirrors",
         "EnableWebTorrent",
         "WebTorrentSTUN",
+        "MDNSHostname",
+        "MDNSInterfaces",
         "RutorURL",
         "RutorAutoUpdate",
     ] {
@@ -196,6 +250,8 @@ async fn restricts_administration_and_persists_filters() -> Result<()> {
     fields["TorrentsSavePath"] = json!("/other/path");
     fields["UseTrackerMirrors"] = json!(true);
     fields["TrackersListURL"] = json!("https://example.org/trackers.txt");
+    fields["MDNSHostname"] = json!("changed");
+    fields["MDNSInterfaces"] = json!(["other"]);
     prism(json!({"action": "set", "sets": fields}))
         .send()
         .await?
@@ -206,6 +262,8 @@ async fn restricts_administration_and_persists_filters() -> Result<()> {
     assert_eq!(saved["TorrentsSavePath"], "/private/example");
     assert_eq!(saved["DisablePEX"], true);
     assert_eq!(saved["TrackersListURL"], "");
+    assert_eq!(saved["MDNSHostname"], "");
+    assert_eq!(saved["MDNSInterfaces"], json!([]));
     assert_eq!(saved["UseTrackerMirrors"], false);
     assert_eq!(saved["ForceEncrypt"], false);
     assert_eq!(saved["DisableUpload"], true);

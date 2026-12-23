@@ -267,6 +267,19 @@ pub async fn settings(
         ));
     }
     let mut patch = match req.action.as_str() {
+        "discovery" => {
+            access.require_admin()?;
+            let args = &app.library.args;
+            let interfaces =
+                crate::discovery::interfaces(app.listening_addresses()).unwrap_or_default();
+            return Ok(Json(json!({
+                "default_hostname": crate::discovery::default_hostname(app.library.instance),
+                "fixed_hostname": args.mdns_hostname,
+                "fixed_interfaces": args.mdns_interfaces,
+                "interfaces": interfaces,
+            }))
+            .into_response());
+        }
         "get" | "defaults" => {
             let values = if req.action == "defaults" {
                 serde_json::to_value(crate::config::Settings::default())

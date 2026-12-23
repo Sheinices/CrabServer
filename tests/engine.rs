@@ -494,25 +494,46 @@ async fn stream_past_cache_end(seed_requires_mse: bool, force_encrypt: bool) -> 
     Ok(())
 }
 
+fn http_announce_key(query: &str) -> u32 {
+    assert!(query.split('&').any(|p| p == "passkey=a%2Bb"));
+    let mut keys = query.split('&').filter_map(|p| p.strip_prefix("key="));
+    let key = keys.next().expect("missing tracker key");
+    assert_eq!(keys.next(), None, "duplicate tracker key");
+    key.parse().expect("invalid tracker key")
+}
+
+async fn udp_announce_key(udp: tokio::net::UdpSocket, seed: u16, hash: Vec<u8>) -> Result<u32> {
+    let mut buf = [0; 2048];
+    loop {
+        let (len, sender) = udp.recv_from(&mut buf).await?;
+        let request = &buf[..len];
+        let reply = tracker_reply(request, seed, &hash);
+        udp.send_to(&reply, sender).await?;
+        if request[8..12] == 1_u32.to_be_bytes() {
+            // BEP 15 places the announce key after the optional IPv4 address.
+            return Ok(u32::from_be_bytes(request[88..92].try_into()?));
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn discovers_seed_via_http_tracker_with_live_peer_listener() -> Result<()> {
-    use axum::{Router, routing::get};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::net::TcpListener;
+    use axum::{Router, extract::RawQuery, routing::get};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, UdpSocket};
+    use tokio::sync::mpsc;
     use tokio_util::task::AbortOnDropHandle;
 
     let seed = Seeder::new(MIB as usize + 139).await?;
     let tracker = TcpListener::bind("127.0.0.1:0").await?;
     let address = tracker.local_addr()?;
-    let calls = Arc::new(AtomicUsize::new(0));
-    let count = calls.clone();
+    let (observed, mut requests) = mpsc::unbounded_channel();
     let port = seed.addr.port();
     let app = Router::new().route(
         "/announce",
-        get(move || {
-            let count = count.clone();
+        get(move |RawQuery(query): RawQuery| {
+            observed.send(query.unwrap()).unwrap();
             async move {
-                count.fetch_add(1, Ordering::Relaxed);
                 let mut response = b"d8:intervali120e5:peers6:".to_vec();
                 response.extend([127, 0, 0, 1]);
                 response.extend(port.to_be_bytes());
@@ -539,20 +560,30 @@ async fn discovers_seed_via_http_tracker_with_live_peer_listener() -> Result<()>
     };
     let engine = Engine::new(Arc::new(args));
     let meta = Metadata::parse(seed.torrent.clone())?;
-    let record = Record {
+    let mut record = Record {
         hash: meta.hash.clone(),
         name: meta.name,
         timestamp: 0,
         torrent_size: meta.total,
         labels: Labels::default(),
-        trackers: vec![format!("http://{address}/announce")],
+        trackers: vec![format!("http://{address}/announce?passkey=a%2Bb")],
         peers: vec![],
         private: false,
     };
     let resolved =
         tokio::time::timeout(settings.timeout(), engine.resolve(&record, &settings)).await??;
     assert_eq!(resolved.hash, record.hash);
-    assert!(calls.load(Ordering::Relaxed) > 0);
+    let magnet_key = http_announce_key(&requests.try_recv()?);
+
+    // Introduce a second tracker only at playback. Both protocols must
+    // announce with the key already used to resolve this magnet.
+    let udp = UdpSocket::bind("127.0.0.1:0").await?;
+    record
+        .trackers
+        .push(format!("udp://{}/announce", udp.local_addr()?));
+    let hash = hex::decode(&record.hash)?;
+    let udp_key = AbortOnDropHandle::new(tokio::spawn(udp_announce_key(udp, port, hash)));
+
     let live = engine
         .start(&resolved, &record, &settings, CancellationToken::new())
         .await?;
@@ -560,6 +591,14 @@ async fn discovers_seed_via_http_tracker_with_live_peer_listener() -> Result<()>
     let mut buffer = vec![0; 8192];
     let length = reader.read(&mut buffer).await?;
     assert_eq!(buffer[..length], data(12345, length));
+    let stream = tokio::time::timeout(Duration::from_secs(3), requests.recv())
+        .await?
+        .expect("missing announce after magnet resolution");
+    assert_eq!(magnet_key, http_announce_key(&stream));
+    let udp_key = tokio::time::timeout(Duration::from_secs(3), udp_key)
+        .await
+        .expect("missing UDP announce")??;
+    assert_eq!(magnet_key, udp_key);
     drop(reader);
     live.close().await;
     engine.stop().await;

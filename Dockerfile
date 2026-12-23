@@ -41,6 +41,7 @@ COPY vendor/hls.js/LICENSE vendor/hls.js/README.md /usr/share/doc/crabserver/ven
 COPY vendor/swagger-ui/LICENSE vendor/swagger-ui/NOTICE vendor/swagger-ui/README.md \
      vendor/swagger-ui/swagger-ui-bundle.js.LICENSE.txt /usr/share/doc/crabserver/vendor/swagger-ui/
 COPY vendor/librqbit-lsd/PATCH.md /usr/share/doc/crabserver/vendor/librqbit-lsd/
+COPY vendor/librqbit-tracker-comms/PATCH.md /usr/share/doc/crabserver/vendor/librqbit-tracker-comms/
 COPY vendor/streamforge-librqbit/PATCH.md vendor/streamforge-librqbit/LICENSE \
      vendor/streamforge-librqbit/STREAMFORGE-* /usr/share/doc/crabserver/vendor/streamforge-librqbit/
 ENV CRAB_PATH=/data CRAB_IP=0.0.0.0 CRAB_LAN=true XDG_CACHE_HOME=/tmp/crabserver-cache

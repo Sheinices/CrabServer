@@ -88,6 +88,20 @@ pub struct Args {
     #[arg(short, long, env = "CRAB_IP", value_delimiter = ',')]
     pub ip: Vec<IpAddr>,
 
+    /// Hostname advertised by Bonjour, with or without .local.
+    #[arg(long, env = "CRAB_MDNS_HOSTNAME", value_parser = parse_mdns_hostname)]
+    pub mdns_hostname: Option<String>,
+
+    /// Restrict Bonjour to these interfaces. Repeat for multiple networks.
+    #[arg(
+        long = "mdns-interface",
+        env = "CRAB_MDNS_INTERFACE",
+        value_name = "IFACE",
+        value_delimiter = ',',
+        value_parser = parse_mdns_interface
+    )]
+    pub mdns_interfaces: Vec<String>,
+
     /// Listen on loopback and the private LAN for web players. Default on desktop.
     #[arg(long, env = "CRAB_LAN")]
     pub lan: bool,
@@ -353,6 +367,33 @@ impl Args {
     }
 }
 
+fn parse_mdns_hostname(value: &str) -> Result<String, &'static str> {
+    let value = value.trim().to_ascii_lowercase();
+    let label = value
+        .strip_suffix(".local.")
+        .or_else(|| value.strip_suffix(".local"))
+        .unwrap_or(&value);
+    if !(1..=63).contains(&label.len())
+        || label.starts_with('-')
+        || label.ends_with('-')
+        || !label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err("invalid mDNS hostname: use a single label with letters, digits and hyphens");
+    }
+    Ok(label.to_owned())
+}
+
+fn parse_mdns_interface(value: &str) -> Result<String, &'static str> {
+    let name = value.trim();
+    if name.is_empty() || name.len() > 256 || name.contains(',') || name.contains(char::is_control)
+    {
+        return Err("invalid mDNS interface name");
+    }
+    Ok(name.to_owned())
+}
+
 fn player_network(value: &str) -> Result<ipnet::IpNet, &'static str> {
     value
         .parse::<IpAddr>()
@@ -487,6 +528,10 @@ pub struct Settings {
     #[serde(rename = "EnableDLNA")]
     pub enable_dlna: bool,
     pub enable_bonjour: bool,
+    #[serde(rename = "MDNSHostname")]
+    pub mdns_hostname: String,
+    #[serde(rename = "MDNSInterfaces")]
+    pub mdns_interfaces: Vec<String>,
     pub friendly_name: String,
     pub enable_rutor_search: bool,
     pub rutor_auto_update: bool,
@@ -553,6 +598,8 @@ impl Default for Settings {
             enable_debug: false,
             enable_dlna: false,
             enable_bonjour: false,
+            mdns_hostname: String::new(),
+            mdns_interfaces: Vec::new(),
             friendly_name: "CrabServer".into(),
             enable_rutor_search: false,
             rutor_auto_update: false,
@@ -639,6 +686,21 @@ impl Settings {
             self.friendly_name.len() <= 256 && !self.friendly_name.contains(char::is_control),
             "invalid FriendlyName"
         );
+        if self.mdns_hostname.trim().is_empty() {
+            self.mdns_hostname.clear();
+        } else {
+            self.mdns_hostname =
+                parse_mdns_hostname(&self.mdns_hostname).map_err(anyhow::Error::msg)?;
+        }
+        ensure!(self.mdns_interfaces.len() <= 32, "too many mDNS interfaces");
+        let mut interfaces = Vec::new();
+        for value in &self.mdns_interfaces {
+            let name = parse_mdns_interface(value).map_err(anyhow::Error::msg)?;
+            if !interfaces.contains(&name) {
+                interfaces.push(name);
+            }
+        }
+        self.mdns_interfaces = interfaces;
         ensure!(
             (16 * 1024..=32768 * MIB).contains(&self.cache_size),
             "invalid CacheSize"
@@ -743,6 +805,50 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bonjour_settings_accept_one_local_label_and_distinct_interfaces() {
+        let settings = Settings::default()
+            .update(serde_json::json!({
+                "MDNSHostname": " Home-TV.LOCAL. ",
+                "MDNSInterfaces": [" en0 ", "Ethernet 2", "en0"]
+            }))
+            .unwrap();
+        assert_eq!(settings.mdns_hostname, "home-tv");
+        assert_eq!(settings.mdns_interfaces, ["en0", "Ethernet 2"]);
+        let reset = settings
+            .update(serde_json::json!({
+                "MDNSHostname": " ", "MDNSInterfaces": []
+            }))
+            .unwrap();
+        assert!(reset.mdns_hostname.is_empty());
+        assert!(reset.mdns_interfaces.is_empty());
+        assert!(parse_mdns_hostname(&"a".repeat(63)).is_ok());
+        for invalid in [
+            "a.b",
+            ".local",
+            "tv.",
+            "tv_name",
+            "-tv",
+            "tv-",
+            "t v",
+            &"a".repeat(64),
+        ] {
+            assert!(Args::try_parse_from(["test", "--mdns-hostname", invalid]).is_err());
+            assert!(
+                settings
+                    .update(serde_json::json!({"MDNSHostname": invalid}))
+                    .is_err()
+            );
+        }
+        for invalid in [vec![" "], vec!["en0,en1"], vec!["a\nb"], vec!["en0"; 33]] {
+            assert!(
+                settings
+                    .update(serde_json::json!({"MDNSInterfaces": invalid}))
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn desktop_prefers_the_routed_lan_and_ignores_tunnels() {

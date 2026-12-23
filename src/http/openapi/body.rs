@@ -136,8 +136,25 @@ pub(super) fn request(path: &str) -> Option<Value> {
         "/settings" => object(
             &["action"],
             json!({
-                "action": actions(&["get", "defaults", "set", "def"]),
-                "sets": {"type": "object", "example": {"CacheSize": 67108864, "PreloadCache": 50}}
+                "action": actions(&["get", "defaults", "discovery", "set", "def"]),
+                "sets": {
+                    "type": "object",
+                    "example": {"CacheSize": 67108864, "PreloadCache": 50},
+                    "properties": {
+                        "EnableBonjour": {"type": "boolean"},
+                        "FriendlyName": {"type": "string"},
+                        "MDNSHostname": {
+                            "type": "string",
+                            "description": "Имя хоста с .local или без него. Пустая строка возвращает автоматическое имя."
+                        },
+                        "MDNSInterfaces": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "maxItems": 32,
+                            "description": "Имена интерфейсов Bonjour. Пустой список включает автоматический выбор."
+                        }
+                    }
+                }
             }),
         ),
         "/gst/settings" => object(

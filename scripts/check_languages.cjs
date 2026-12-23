@@ -46,7 +46,7 @@ async function inspect(engine, address, gst) {
     page.on('request', req => {
       if (req.method() !== 'POST') return
       const body = JSON.parse(req.postData() || '{}')
-      if (!['list', 'summary', 'get', 'defaults'].includes(body.action)) writes.push(req.url())
+      if (!['list', 'summary', 'get', 'defaults', 'discovery'].includes(body.action)) writes.push(req.url())
     })
     const language = page.locator('#panel-language')
     const select = page.locator('label:has(#panel-language) .cselect-trigger')

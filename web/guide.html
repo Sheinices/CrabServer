@@ -1552,6 +1552,23 @@ Bonjour само по себе не откроет доступ с другог�
 </ol>
 <p>Если кнопки нет в вашей версии приложения или роутер блокирует mDNS, введите
 адрес вручную. При смене IP запустите поиск ещё раз.</p>
+<p>Для сервера внутри CrabPlay включите <a href="#crabplay--телевизор-или-приставка-в-домашней-сети">обнаружение в самом приложении</a>.
+Следующие настройки относятся к отдельно запущенному CrabServer.</p>
+<p><strong>Имя сервера</strong> видно в списке устройств. <strong>Имя хоста Bonjour</strong> задаёт адрес
+в домашней сети. Например, введите <code>cinema</code> или <code>cinema.local</code>, чтобы открыть
+<code>http://cinema.local:8090</code> на устройстве с поддержкой mDNS. Укажите свой порт
+и протокол. Пустое поле возвращает автоматическое имя.</p>
+<p>Если у сервера несколько сетевых подключений, выберите интерфейсы для Bonjour
+по их IP-адресам. По умолчанию сервер выбирает сеть автоматически. Если все
+выбранные интерфейсы недоступны, объявления приостанавливаются. Выбор влияет
+только на Bonjour. Адреса для подключений и настройки DLNA остаются прежними.</p>
+<p>При запуске можно зафиксировать имя и интерфейс, например для Mac с адресом
+<code>192.168.1.25</code> на <code>en0</code>. Сам Bonjour включается в панели.</p>
+<pre><code class="language-sh">./CrabServer --lan --ip 127.0.0.1 --ip 192.168.1.25 --mdns-hostname cinema --mdns-interface en0
+</code></pre>
+<p>Для нескольких сетей повторите <code>--mdns-interface</code>. В переменных окружения
+используйте <code>CRAB_MDNS_HOSTNAME</code> и <code>CRAB_MDNS_INTERFACE</code> со списком интерфейсов
+через запятую. Параметры запуска имеют приоритет до перезапуска без них.</p>
 <h2 id="usage--другие-способы-просмотра">Другие способы просмотра</h2>
 <table>
 <thead>
@@ -1563,7 +1580,7 @@ Bonjour само по себе не откроет доступ с другог�
 <tbody>
 <tr>
 <td>Открывать видео в установленном приложении</td>
-<td>В <strong>Настройки → Приложение → Дополнительная кнопка у видео</strong> выберите VLC, IINA, Infuse или SenPlayer. Выбор запоминается в этом браузере.</td>
+<td>В <strong>Настройки → Приложение → Дополнительная кнопка у видео</strong> выберите VLC, IINA, Infuse, SenPlayer или Movento. Выбор запоминается в этом браузере.</td>
 </tr>
 <tr>
 <td>Создать плейлист</td>
@@ -5434,6 +5451,25 @@ curl -fsS &quot;$base/torrents&quot; --json &quot;{\&quot;action\&quot;:\&quot;d
 <li>Для нативного режима заголовок <code>X-CrabServer-Video</code> в ответе <code>master.m3u8</code> показывает фактический выбор между <code>copy-h264</code>, <code>copy-h265</code>, <code>copy-av1</code>, <code>copy-vp9</code>, <code>x264</code> и <code>videotoolbox</code>. При передаче оригинала в плейлисте указано исходное разрешение, если оно известно.</li>
 </ul>
 <h2 id="api--устройства-и-каталог">Устройства и каталог</h2>
+<p>Для <a href="#usage--найти-сервер-без-ввода-ip">настройки Bonjour</a> администратор
+может отправить в <code>POST /settings</code> запрос <code>{&quot;action&quot;:&quot;discovery&quot;}</code>. Ответ
+содержит автоматическое имя <code>default_hostname</code>, доступные интерфейсы с адресами
+<code>interfaces</code> и заданные при запуске <code>fixed_hostname</code> и <code>fixed_interfaces</code>.</p>
+<p>Следующий запрос включает Bonjour и ограничивает объявления интерфейсом <code>en0</code>.</p>
+<pre><code class="language-json">{
+  &quot;action&quot;: &quot;set&quot;,
+  &quot;sets&quot;: {
+    &quot;EnableBonjour&quot;: true,
+    &quot;FriendlyName&quot;: &quot;Гостиная&quot;,
+    &quot;MDNSHostname&quot;: &quot;cinema&quot;,
+    &quot;MDNSInterfaces&quot;: [&quot;en0&quot;]
+  }
+}
+</code></pre>
+<p>Имя хоста хранится без <code>.local</code>. Введите от 1 до 63 символов. Можно использовать
+латинские буквы и цифры, а внутри имени ещё и дефисы. Для автоматического выбора передайте
+<code>&quot;MDNSHostname&quot;: &quot;&quot;</code> и <code>&quot;MDNSInterfaces&quot;: []</code>. Настройки запуска применяются
+независимо от сохранённых значений и не записываются в базу.</p>
 <table>
 <thead>
 <tr>

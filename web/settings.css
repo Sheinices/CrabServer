@@ -286,6 +286,11 @@
   margin-top: 3px;
 }
 
+#mdns-interfaces .pref-toggle span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .pref-toggle input[role='switch'] {
   order: 2;
   flex: 0 0 40px;

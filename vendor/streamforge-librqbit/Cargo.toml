@@ -318,6 +318,7 @@ optional = true
 default-features = false
 
 [dependencies.tracker_comms]
+path = "../librqbit-tracker-comms"
 version = "9.1.0"
 default-features = false
 package = "librqbit-tracker-comms"

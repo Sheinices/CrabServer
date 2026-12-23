@@ -2,6 +2,7 @@
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
+    hash::{BuildHasher, RandomState},
     io::Read,
     net::{IpAddr, SocketAddr},
     panic::AssertUnwindSafe,
@@ -115,6 +116,7 @@ pub struct Session {
 
     // Network
     peer_id: Id20,
+    tracker_keys: RandomState,
     announce_port: Option<u16>,
     listen_addr: Option<SocketAddr>,
     dht: Option<Dht>,
@@ -854,6 +856,7 @@ impl Session {
                 persistence,
                 bitv_factory,
                 peer_id,
+                tracker_keys: RandomState::new(),
                 dht,
                 peer_opts,
                 spawner: spawner.clone(),
@@ -1745,6 +1748,9 @@ impl Session {
                 Arc::new(tracker_rx_stats()),
             ))
         });
+        // BEP 7: magnet resolution and streaming create separate monitors.
+        // Keep one 32-bit key per torrent for this session without retaining hashes.
+        let key = self.tracker_keys.hash_one(info_hash) as u32;
         let monitors = trackers.into_iter().unique().filter_map(|mut tracker| {
             // Only change the announce request. Keep the original URL (and
             // any passkey) intact in the magnet, saved metadata and API.
@@ -1758,6 +1764,7 @@ impl Session {
             TrackerComms::start(
                 info_hash,
                 self.peer_id,
+                key,
                 HashSet::from([tracker]),
                 Box::new(tracker_rx_stats()),
                 force_tracker_interval,
