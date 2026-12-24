@@ -1,4 +1,4 @@
-// Modified by CrabServer. See PATCH.md for the session-scoped announce key.
+// Modified by CrabServer. See PATCH.md for announce keys and response limits.
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::net::SocketAddrV4;
@@ -22,6 +22,7 @@ use tracing::trace;
 use tracing::trace_span;
 use url::Url;
 
+use crate::http_response;
 use crate::tracker_comms_http;
 use crate::tracker_comms_udp;
 use crate::tracker_comms_udp::UdpTrackerClient;
@@ -251,9 +252,9 @@ impl TrackerComms {
                         .with_min_delay(Duration::from_secs(10))
                         .with_max_delay(Duration::from_secs(600)),
                 )
+                .when(|err| !err.is::<http_response::TooLarge>())
                 .notify(|err, retry_in| debug!(?retry_in, "error calling tracker: {err:#}"))
-                .await
-                .context("this shouldn't fail")?;
+                .await?;
 
             event = None;
             let interval = self.force_tracker_interval.unwrap_or(interval);
@@ -292,11 +293,7 @@ impl TrackerComms {
         }
         url.set_query(Some(&queries));
 
-        let response: reqwest::Response = self.reqwest_client.get(url).send().await?;
-        if !response.status().is_success() {
-            anyhow::bail!("tracker responded with {:?}", response.status());
-        }
-        let bytes = response.bytes().await?;
+        let bytes = http_response::fetch(&self.reqwest_client, url).await?;
         if let Ok((error, _)) =
             bencode::from_bytes_with_rest::<tracker_comms_http::TrackerError>(&bytes)
         {
@@ -316,7 +313,7 @@ impl TrackerComms {
             self.tx.send(peer).await?;
         }
         Ok(Duration::from_secs(
-            response.min_interval.unwrap_or(response.interval),
+            response.min_interval.unwrap_or(response.interval).max(5),
         ))
     }
 

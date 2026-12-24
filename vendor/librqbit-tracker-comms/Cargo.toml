@@ -43,6 +43,9 @@ package = "librqbit-buffers"
 [dependencies.byteorder]
 version = "1"
 
+[dependencies.flate2]
+version = "1"
+
 [dependencies.futures]
 version = "0.3"
 

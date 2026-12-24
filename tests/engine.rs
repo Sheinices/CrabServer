@@ -606,6 +606,84 @@ async fn discovers_seed_via_http_tracker_with_live_peer_listener() -> Result<()>
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_tracker_is_closed_before_accepting_a_healthy_gzip_reply() -> Result<()> {
+    use flate2::{Compression, write::GzEncoder};
+    use std::{io::Write, time::Duration};
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+        net::{TcpListener, TcpStream},
+    };
+
+    async fn accept(tracker: TcpListener) -> Result<TcpStream> {
+        let (mut socket, _) = tracker.accept().await?;
+        let mut lines = BufReader::new(&mut socket).lines();
+        while let Some(line) = lines.next_line().await? {
+            if line.is_empty() {
+                break;
+            }
+        }
+        Ok(socket)
+    }
+
+    let dir = tempfile::tempdir()?;
+    let args = Args::parse_from([
+        "test",
+        "--path",
+        dir.path().to_str().unwrap(),
+        "--allow-local-sources",
+    ]);
+    let settings = Settings {
+        disable_dht: true,
+        retrackers_mode: 0,
+        ..Default::default()
+    };
+    let engine = Engine::new(Arc::new(args));
+    let seed = Seeder::new(MIB as usize + 139).await?;
+    let mut record = Record::new(Metadata::parse(seed.torrent.clone())?.hash);
+    let oversized = TcpListener::bind("127.0.0.1:0").await?;
+    let healthy = TcpListener::bind("127.0.0.1:0").await?;
+    for listener in [&oversized, &healthy] {
+        record
+            .trackers
+            .push(format!("http://{}/announce", listener.local_addr()?));
+    }
+
+    let trackers = async {
+        // Send only headers. Automatic gzip decoding would hide this length.
+        let mut first = accept(oversized).await?;
+        first
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 131073\r\n\r\n",
+            )
+            .await?;
+        assert_eq!(first.read(&mut [0]).await?, 0);
+
+        let mut second = accept(healthy).await?;
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        gzip.write_all(b"d8:intervali120e5:peers6:")?;
+        gzip.write_all(&[127, 0, 0, 1])?;
+        gzip.write_all(&seed.addr.port().to_be_bytes())?;
+        gzip.write_all(b"e")?;
+        let body = gzip.finish()?;
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        second.write_all(headers.as_bytes()).await?;
+        second.write_all(&body).await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let (_, metadata) = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::try_join!(trackers, engine.resolve(&record, &settings))
+    })
+    .await??;
+    assert_eq!(metadata.hash, record.hash);
+    engine.stop().await;
+    seed.session.stop().await;
+    Ok(())
+}
+
 /// The magnet's tracker never answers. The only reachable tracker is in the
 /// configured list and, like a seed-filtering tracker, sends no seeds to seeds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

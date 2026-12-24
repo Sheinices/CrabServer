@@ -2278,6 +2278,7 @@ dependencies = [
  "async-stream",
  "backon",
  "byteorder",
+ "flate2",
  "futures",
  "itertools",
  "librqbit-bencode",

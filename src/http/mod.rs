@@ -354,8 +354,7 @@ impl App {
             .route("/playlistall/all.m3u", get(playlist::all))
             .route("/download/{size}", get(media::download))
             .route("/power", post(api::power))
-            .route("/shutdown", get(api::shutdown))
-            .route("/shutdown/{*reason}", get(api::shutdown))
+            .route("/shutdown", post(api::shutdown))
             .layer(DefaultBodyLimit::max(256 * 1024))
             .layer(RequestBodyTimeoutLayer::new(
                 std::time::Duration::from_secs(30),

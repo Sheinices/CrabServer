@@ -187,6 +187,10 @@ pub(super) fn request(path: &str) -> Option<Value> {
             }),
         ),
         "/power" => object(&["enabled"], json!({"enabled": flag})),
+        "/shutdown" => object(
+            &["confirm"],
+            json!({"confirm": {"type": "boolean", "enum": [true]}}),
+        ),
         "/storage/settings" => object(
             &[],
             json!({

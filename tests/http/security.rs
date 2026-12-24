@@ -329,6 +329,18 @@ async fn roles_token_compatibility_and_immediate_revocation() -> Result<()> {
     };
     let info: Value = get().send().await?.error_for_status()?.json().await?;
     assert_eq!(info["role"], "user");
+    let stop = || {
+        server
+            .client
+            .post(server.url("/shutdown"))
+            .json(&json!({"confirm": true}))
+    };
+    assert_eq!(stop().send().await?.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        stop().basic_auth("tv", Some(NEW)).send().await?.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(!server.app.shutdown.is_cancelled());
     change(
         &server,
         json!({"action":"update","name":"tv","role":"user","max_streams":1,"disabled":true}),

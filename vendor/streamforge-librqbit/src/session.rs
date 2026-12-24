@@ -791,6 +791,12 @@ impl Session {
 
                 builder
                     .user_agent(&client_name_and_version)
+                    // Trackers enforce separate limits on encoded and decoded bytes.
+                    // Keep the wire size visible even when reqwest features are unified.
+                    .no_gzip()
+                    .no_brotli()
+                    .no_deflate()
+                    .no_zstd()
                     .build()
                     .context("error building HTTP(S) client")?
             };

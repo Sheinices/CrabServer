@@ -9,7 +9,9 @@ fi
 
 dashboard="http://127.0.0.1:$port"
 local_request() {
-    /usr/bin/curl -q --noproxy '*' --max-time 3 -fsS "$dashboard/$1"
+    local route="$1"
+    shift
+    /usr/bin/curl -q --noproxy '*' --max-time 3 -fsS "$@" "$dashboard/$route"
 }
 
 current=$(local_request version 2>/dev/null || true)
@@ -18,7 +20,7 @@ if [[ "$current" != *'"name":"CrabServer"'* ]]; then
     exit 1
 fi
 
-if ! local_request shutdown; then
+if ! local_request shutdown -H 'Content-Type: application/json' --data '{"confirm":true}'; then
     print -u2 'Не удалось остановить сервер. Нажмите Control+C в окне, где он запущен.'
     exit 1
 fi

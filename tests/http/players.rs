@@ -1,6 +1,111 @@
 use super::*;
 
 #[tokio::test]
+async fn web_players_cannot_erase_the_library_or_history() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let site = "https://player.example";
+    for args in [
+        &[][..],
+        &["--lan", "--ip", "127.0.0.1", "--player-origin", site],
+        &["--origin", "*", "--allow-local-sources"],
+    ] {
+        let server = Server::start(dir.path(), args).await?;
+        let hash = "a".repeat(40);
+        let add = json!({"action": "add", "link": hash, "save_to_db": true});
+        let player = |path| server.client.post(server.url(path)).header("Origin", site);
+        player("/torrents")
+            .json(&add)
+            .send()
+            .await?
+            .error_for_status()?;
+        let mark = json!({"action": "set", "hash": hash, "file_index": 1, "timecode": 30});
+        player("/viewed")
+            .json(&mark)
+            .send()
+            .await?
+            .error_for_status()?;
+
+        let remove = json!({"action": "rem", "hash": hash});
+        let forget = json!({"action": "rem", "hash": hash, "file_index": -1});
+        for (path, command) in [
+            ("/torrents", &remove),
+            ("/torrents", &json!({"action": "rem"})),
+            (
+                "/torrents",
+                &json!({"action": "set", "hash": hash, "title": "Changed"}),
+            ),
+            ("/torrents", &json!({"action": "drop_active"})),
+            ("/torrents", &json!({"action": "wipe"})),
+            ("/viewed", &forget),
+        ] {
+            for content_type in ["text/plain", "application/json"] {
+                let response = player(path)
+                    .header(header::CONTENT_TYPE, content_type)
+                    .body(command.to_string())
+                    .send()
+                    .await?;
+                assert_eq!(
+                    response.status(),
+                    StatusCode::FORBIDDEN,
+                    "{args:?} {command}"
+                );
+            }
+        }
+        for (name, value) in [
+            ("Sec-Fetch-Site", "cross-site"),
+            ("Sec-Fetch-Site", "same-site"),
+            ("Sec-Fetch-Mode", "no-cors"),
+            ("X-Lampa-Origin", site),
+            ("Referer", "https://player.example/page"),
+        ] {
+            let response = server
+                .client
+                .post(server.url("/torrents"))
+                .header(name, value)
+                .json(&remove)
+                .send()
+                .await?;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{name} {value}");
+        }
+        let duplicate = server
+            .client
+            .post(server.url("/torrents"))
+            .header(header::ORIGIN, &server.base)
+            .header(header::ORIGIN, site)
+            .json(&remove)
+            .send()
+            .await?;
+        assert_eq!(duplicate.status(), StatusCode::FORBIDDEN);
+        let list = json!({"action": "list"});
+        let saved = server.query("/torrents", list.clone()).await?;
+        assert_eq!(saved[0]["hash"], hash);
+        assert_eq!(saved[0]["saved"], true);
+        assert_eq!(server.query("/viewed", list).await?[0]["hash"], hash);
+
+        // The panel and a native JSON client can still remove their entries.
+        server
+            .client
+            .post(server.url("/viewed"))
+            .header(header::ORIGIN, &server.base)
+            .header("Sec-Fetch-Site", "same-origin")
+            .json(&forget)
+            .send()
+            .await?
+            .error_for_status()?;
+        server
+            .client
+            .post(server.url("/torrents"))
+            .json(&remove)
+            .send()
+            .await?
+            .error_for_status()?;
+        assert!(!server.app.library.contains(&hash));
+        server.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn web_players_negotiate_their_api_without_changing_server_identity() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let server = Server::start(dir.path(), &["--lan", "--ip", "127.0.0.1"]).await?;

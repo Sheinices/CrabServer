@@ -303,7 +303,8 @@ async fn embedded_instance_releases_database_and_port_on_every_stop() -> Result<
             server.stop().await?;
         } else {
             client
-                .get(url.join("shutdown")?)
+                .post(url.join("shutdown")?)
+                .json(&json!({"confirm": true}))
                 .send()
                 .await?
                 .error_for_status()?;

@@ -65,8 +65,11 @@ pub async fn torrents(
     let req: Request = decode(&body)?;
     action.record(&req.action);
     let library = &app.library;
-    if !matches!(req.action.as_str(), "list" | "summary" | "get" | "magnet") {
-        access.require_library()?;
+    match req.action.as_str() {
+        "list" | "summary" | "get" | "magnet" => {}
+        // A web player may finish one playback with drop, which keeps saved entries.
+        "add" | "drop" | "playlink" => access.require_library()?,
+        _ => access.require_library_control()?,
     }
     let selected = |status: Status| {
         if status.file_stats.is_some()
@@ -241,7 +244,11 @@ pub async fn viewed(
         };
         return Ok(Json(store.viewed(filter.as_deref())?).into_response());
     }
-    access.require_library()?;
+    if req.action == "set" {
+        access.require_library()?;
+    } else {
+        access.require_library_control()?;
+    }
     app.writable()?;
     let hash = req.hash()?;
     match req.action.as_str() {
@@ -539,8 +546,18 @@ pub async fn power(State(app): State<App>, body: Bytes) -> Result<Json<Value>> {
     Ok(Json(json!({"enabled": app.library.is_enabled()})))
 }
 
-pub async fn shutdown(State(app): State<App>) -> Result<StatusCode> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShutdownRequest {
+    confirm: bool,
+}
+
+pub async fn shutdown(State(app): State<App>, body: Bytes) -> Result<StatusCode> {
     app.writable()?;
+    let req: ShutdownRequest = decode(&body)?;
+    if !req.confirm {
+        return Err(ApiError::bad("shutdown confirmation required"));
+    }
     app.shutdown.cancel();
     Ok(StatusCode::OK)
 }

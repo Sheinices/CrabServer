@@ -1626,7 +1626,7 @@ async function shutdownProcess() {
   })
   if (!ok) return
   clearTimeout(refreshTimer)
-  await request('/shutdown')
+  await request('/shutdown', { confirm: true })
   setSidebarOpen(false)
   $('health').textContent = tr('Остановлен')
   $('health').className = 'status-pill offline'

@@ -116,12 +116,14 @@ async fn one_port_serves_authenticated_players_and_an_https_only_panel() -> Resu
             .send()
             .await?;
         assert_eq!(list.status(), StatusCode::OK);
-        let change = owner(client.post(format!("{base}/torrents")))
-            .header(header::ORIGIN, origin)
-            .json(&json!({"action": "wipe"}))
-            .send()
-            .await?;
-        assert_eq!(change.status(), StatusCode::FORBIDDEN);
+        for action in ["wipe", "rem", "drop_active"] {
+            let change = owner(client.post(format!("{base}/torrents")))
+                .header(header::ORIGIN, origin)
+                .json(&json!({"action": action}))
+                .send()
+                .await?;
+            assert_eq!(change.status(), StatusCode::FORBIDDEN);
+        }
         let denied = client
             .get(&version)
             .header(header::ORIGIN, "https://torrstream.online")
@@ -157,6 +159,7 @@ async fn one_port_serves_authenticated_players_and_an_https_only_panel() -> Resu
     for (path, action) in [
         ("settings", "def"),
         ("torrents", "wipe"),
+        ("torrents", "rem"),
         ("gst/settings", "set"),
     ] {
         let denied = owner(client.post(format!("{http}/{path}")))

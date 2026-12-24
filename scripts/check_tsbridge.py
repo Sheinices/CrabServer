@@ -80,7 +80,7 @@ def prepare_catalogue(server, path, port, seed):
         link = seed["magnet"] + "&x.pe=" + seed["peer"]
         added = request(port, "/torrents", {"action": "add", "link": link, "save_to_db": True})
         assert json.loads(added)["hash"] == seed["hash"]
-        request(port, "/shutdown")
+        request(port, "/shutdown", {"confirm": True})
         assert child.wait(timeout=10) == 0
 
 
@@ -163,7 +163,7 @@ def verify(lib, server, path, seed, source):
             assert stored["TorrentsSavePath"] == str(path) and not stored["EnableBonjour"]
             assert stored["CacheSize"] == min(512, limit) * 1024 * 1024
             if cycle == 2:
-                request(port, "/shutdown")
+                request(port, "/shutdown", {"confirm": True})
         finally:
             before = time.monotonic()
             lib.TSStop(handle)

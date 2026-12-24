@@ -1,6 +1,70 @@
 use super::*;
 
 #[tokio::test]
+async fn shutdown_needs_an_explicit_admin_post_even_on_loopback() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(dir.path(), &["--allow-local-sources", "--origin", "*"]).await?;
+    let confirm = json!({"confirm": true});
+    for path in ["/shutdown", "/shutdown?reason=test", "/shutdown/test"] {
+        for method in [reqwest::Method::GET, reqwest::Method::HEAD] {
+            let response = server
+                .client
+                .request(method, server.url(path))
+                .send()
+                .await?;
+            assert!(response.status().is_client_error(), "{path}");
+            assert!(!server.app.shutdown.is_cancelled());
+        }
+    }
+    let import = server
+        .post(
+            "/torrents",
+            json!({
+                "action": "add",
+                "link": server.url("/shutdown")
+            }),
+        )
+        .await?;
+    assert_eq!(import.status(), StatusCode::BAD_REQUEST);
+    assert!(!server.app.shutdown.is_cancelled());
+    let stop = || server.client.post(server.url("/shutdown"));
+    for request in [
+        stop(),
+        stop()
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(confirm.to_string()),
+        stop().json(&json!({})),
+        stop().json(&json!({"confirm": false})),
+        stop()
+            .header("Origin", "https://player.example")
+            .json(&confirm),
+        stop().header("Origin", "null").json(&confirm),
+        stop().header("Sec-Fetch-Site", "same-site").json(&confirm),
+        stop()
+            .header("Referer", "https://player.example/")
+            .json(&confirm),
+    ] {
+        assert!(request.send().await?.status().is_client_error());
+        assert!(!server.app.shutdown.is_cancelled());
+    }
+    server
+        .client
+        .get(server.url("/echo"))
+        .send()
+        .await?
+        .error_for_status()?;
+    stop()
+        .header(header::ORIGIN, &server.base)
+        .header("Sec-Fetch-Site", "same-origin")
+        .json(&confirm)
+        .send()
+        .await?
+        .error_for_status()?;
+    assert!(server.app.shutdown.is_cancelled());
+    server.stop().await
+}
+
+#[tokio::test]
 async fn bonjour_settings_survive_restarts_without_saving_cli_overrides() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let server = Server::start(
@@ -122,6 +186,14 @@ async fn auth_origin_and_read_only() -> Result<()> {
     let server = Server::start(dir.path(), &["--rdb"]).await?;
     let denied = server.post("/torrents", json!({"action": "wipe"})).await?;
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let denied = server
+        .client
+        .post(server.url("/shutdown"))
+        .json(&json!({"confirm": true}))
+        .send()
+        .await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(!server.app.shutdown.is_cancelled());
     server.stop().await?;
     Ok(())
 }

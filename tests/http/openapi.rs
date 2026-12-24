@@ -63,6 +63,11 @@ async fn openapi_tracks_the_active_server_without_exposing_credentials() -> Resu
     ] {
         assert!(!routes.contains_key(path), "{path}");
     }
+    let shutdown = &routes["/shutdown"];
+    assert!(shutdown.get("get").is_none());
+    let body = &shutdown["post"]["requestBody"]["content"]["application/json"]["schema"];
+    assert_eq!(body["required"], json!(["confirm"]));
+    assert_eq!(body["properties"]["confirm"]["enum"], json!([true]));
     let request =
         &routes["/torrents"]["post"]["requestBody"]["content"]["application/json"]["schema"];
     assert_eq!(request["required"], json!(["action"]));

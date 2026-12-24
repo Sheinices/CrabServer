@@ -41,6 +41,13 @@ impl Access {
         }
     }
 
+    pub fn require_library_control(self) -> super::Result<()> {
+        if self.player_only {
+            return Err(sessions::forbidden());
+        }
+        self.require_library()
+    }
+
     pub fn require_admin(self) -> super::Result<()> {
         if self.admin {
             Ok(())
@@ -146,6 +153,32 @@ pub(super) fn is_panel_origin(app: &App, headers: &HeaderMap, value: &[u8]) -> b
             .public_url
             .as_ref()
             .is_some_and(|url| value == url.origin().ascii_serialization().as_bytes())
+}
+
+// A sibling port or subdomain is still a different origin. Native clients
+// such as CrabPlay can omit all browser headers. Never infer panel access
+// from loopback when a browser identifies a different caller.
+fn foreign_post(app: &App, headers: &HeaderMap) -> bool {
+    if headers.contains_key("x-lampa-origin")
+        || headers
+            .get_all("sec-fetch-site")
+            .iter()
+            .any(|site| site != "same-origin")
+    {
+        return true;
+    }
+    if !headers.contains_key(header::ORIGIN)
+        && !headers.contains_key("sec-fetch-site")
+        && (headers.contains_key("sec-fetch-mode") || headers.contains_key("sec-fetch-dest"))
+    {
+        return true;
+    }
+    headers.get_all(header::REFERER).iter().any(|value| {
+        let Some(url) = value.to_str().ok().and_then(|s| url::Url::parse(s).ok()) else {
+            return true;
+        };
+        !is_panel_origin(app, headers, url.origin().ascii_serialization().as_bytes())
+    })
 }
 
 fn origin_allowed(app: &App, path: &str, headers: &HeaderMap, value: &str) -> bool {
@@ -362,6 +395,10 @@ async fn authorize(
     let preflight = request.method() == Method::OPTIONS
         && headers.contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
     if let Some(value) = &origin {
+        if headers.get_all(header::ORIGIN).iter().nth(1).is_some() {
+            trace.reason = Some("origin");
+            return StatusCode::FORBIDDEN.into_response();
+        }
         let Ok(value) = value.to_str() else {
             trace.reason = Some("origin");
             return StatusCode::FORBIDDEN.into_response();
@@ -383,11 +420,14 @@ async fn authorize(
     let cross_site = headers
         .get("sec-fetch-site")
         .is_some_and(|v| v == "cross-site");
+    let foreign = !own_origin
+        || cross_site
+        || (request.method() == Method::POST && foreign_post(app, headers));
     let security_path = matches!(
         path,
-        "/security" | "/auth/login" | "/auth/logout" | "/updates"
+        "/security" | "/auth/login" | "/auth/logout" | "/updates" | "/shutdown"
     );
-    if security_path && (!own_origin || cross_site) {
+    if security_path && foreign {
         trace.reason = Some("origin");
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -404,18 +444,18 @@ async fn authorize(
     {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
-    // A site that can reach the player API must supply its own credentials.
-    // Never borrow the panel's cookie, even on the HTTPS listener.
-    let foreign = !own_origin || cross_site;
     // Only an explicitly configured LAN client retains the legacy, limited
     // settings API. Adding a site in WAF grants playback access only.
-    let legacy_settings = args.player_access()
+    let legacy_settings = path == "/settings"
+        && args.player_access()
         && origin.as_ref().is_some_and(|value| {
             args.player_origins
                 .iter()
                 .any(|site| site.as_bytes() == value.as_bytes())
         });
     let player_only = plain_player || (foreign && !legacy_settings);
+    // A site that can reach the player API must supply its own credentials.
+    // Never borrow the panel's cookie, even on the HTTPS listener.
     let has_credentials = headers.contains_key(header::AUTHORIZATION);
     let mut identity =
         if preflight || login_asset(path) || ((foreign || plain_player) && !has_credentials) {
@@ -470,17 +510,14 @@ async fn authorize(
             && (matches!(path, "/search" | "/torznab/search")
                 || path.starts_with("/search/")
                 || path.starts_with("/torznab/search/")));
-    let management = matches!(path, "/security" | "/updates")
+    let management = matches!(path, "/security" | "/updates" | "/shutdown" | "/power")
         || ((args.httpauth || player_only)
             && path == "/gst/settings"
             && request.method() == Method::POST)
-        || path.starts_with("/shutdown")
-        || path == "/power"
         || (path.starts_with("/ssl/") && path != "/ssl/cert")
         || waf_path(path)
         || matches!(path, "/torznab/test" | "/mcp");
-    let admin =
-        ((local && !args.httpauth) || role == Some(Role::Admin)) && own_origin && !cross_site;
+    let admin = ((local && !args.httpauth) || role == Some(Role::Admin)) && !foreign;
     trace.admin = admin;
     // Cross-site media tags may omit Origin. Allow playback of a known
     // hash, but never let such a tag import a URL or save a new magnet.
