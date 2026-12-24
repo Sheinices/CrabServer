@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fmt::Write};
+use std::{collections::BTreeMap, fmt::Write, net::IpAddr};
 
 use axum::{
     Extension, Json,
@@ -37,6 +37,7 @@ struct Request {
     save_to_db: bool,
     #[serde(default)]
     file_index: i32,
+    player_ip: Option<IpAddr>,
     #[serde(default)]
     timecode: f64,
     sets: Option<Value>,
@@ -73,7 +74,14 @@ pub async fn torrents(
         {
             source.select(&app, &status.hash, None);
         }
-        Ok(Json(status).into_response())
+        let mut response = Json(status).into_response();
+        if library.args.httpauth && !library.args.public_media {
+            response.headers_mut().insert(
+                "x-crabserver-playback",
+                axum::http::HeaderValue::from_static("ticket-v1"),
+            );
+        }
+        Ok(response)
     };
     match req.action.as_str() {
         "list" => return export::render(&app, Format::Full).await,
@@ -105,6 +113,19 @@ pub async fn torrents(
                 .map_err(|_| ApiError::missing())?;
             let status = library.status(&hash).ok_or_else(ApiError::missing)?;
             return selected(status);
+        }
+        "playlink" => {
+            app.ensure_enabled()?;
+            let Some(Extension(source)) = player.filter(|_| !access.player_only) else {
+                return Err(ApiError(
+                    StatusCode::FORBIDDEN,
+                    "playback links are disabled".into(),
+                ));
+            };
+            let link = source
+                .issue(&app, &req.hash()?, req.file_index, req.player_ip)
+                .await?;
+            return Ok(([("cache-control", "no-store")], Json(link)).into_response());
         }
         "set" => {
             app.writable()?;

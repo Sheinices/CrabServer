@@ -450,6 +450,150 @@ async fn second_factor_protects_basic_and_sessions_across_restart() -> Result<()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backend_can_issue_a_private_stream_for_a_different_player_ip() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let seed = Seeder::from_files(vec![
+        ("A.mp4", data(0, 1024 * 1024)),
+        ("B.mp4", data(97, 1024 * 1024)),
+    ])
+    .await?;
+    let peer = seed.addr.to_string();
+    let args = [
+        "--peer",
+        &peer,
+        "--trusted-proxy",
+        "127.0.0.1",
+        "--public-url",
+        "https://media.example.org",
+    ];
+    let server = protected(&dir, &args).await?;
+    let backend = "192.0.2.10";
+    let viewer = "198.51.100.11";
+    let post = |path: &str| {
+        server
+            .client
+            .post(server.url(path))
+            .header("X-Real-IP", backend)
+            .basic_auth(OWNER, Some(PASSWORD))
+    };
+    let form = Form::new().part(
+        "file",
+        Part::bytes(seed.torrent.to_vec()).file_name("sample.torrent"),
+    );
+    let uploaded: Value = post("/torrent/upload")
+        .multipart(form)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let hash = uploaded["hash"].as_str().unwrap();
+    let add = post("/torrents")
+        .json(&json!({"action": "add", "link": format!("magnet:?xt=urn:btih:{hash}")}))
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(add.headers()["x-crabserver-playback"], "ticket-v1");
+    let direct = format!("/stream?link={hash}&index=1&play");
+    let read = |path: &str, ip: &str| {
+        server
+            .client
+            .get(server.url(path))
+            .header("X-Real-IP", ip)
+            .header("Range", "bytes=123-378")
+    };
+    let denied = StatusCode::UNAUTHORIZED;
+    assert_eq!(read(&direct, viewer).send().await?.status(), denied);
+
+    let issue = |ip: &str, index: usize| {
+        post("/torrents").json(&json!({
+            "action": "playlink", "hash": hash, "file_index": index, "player_ip": ip,
+        }))
+    };
+    let response = issue(viewer, 1).send().await?.error_for_status()?;
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let link: Value = response.json().await?;
+    assert_eq!(link["expires_in"], 120);
+    let ticket = link["ticket"].as_str().unwrap();
+    let url = format!("{direct}&ticket={ticket}");
+    for (path, ip) in [
+        (&direct, viewer),
+        (&url, backend),
+        (&url, "198.51.100.12"),
+        (&url.replace("index=1", "index=2"), viewer),
+        (&format!("{url}&save"), viewer),
+        (&format!("{url}&ticket={ticket}"), viewer),
+        (&format!("{direct}&ticket=invalid"), viewer),
+        (&format!("/version?ticket={ticket}"), viewer),
+    ] {
+        assert_eq!(read(path, ip).send().await?.status(), denied);
+    }
+
+    let probe = server
+        .client
+        .head(server.url(&url))
+        .header("X-Real-IP", viewer)
+        .send()
+        .await?;
+    assert_eq!(probe.status(), StatusCode::OK);
+    let part = read(&url, viewer).send().await?;
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.bytes().await?[..], data(123, 256));
+
+    // Independent viewers use the same backend account. The ordinary picker
+    // only retains four selections and must not evict their links.
+    for i in 1..=6 {
+        issue(&format!("2001:db8::{i}"), 2)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    let seek = server
+        .client
+        .get(server.url(&url))
+        .header("X-Real-IP", "::ffff:198.51.100.11")
+        .header("Range", "bytes=4096-4351")
+        .send()
+        .await?;
+    assert_eq!(seek.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(seek.bytes().await?[..], data(4096, 256));
+    let log: Value = server
+        .client
+        .get(server.url("/waf/activity"))
+        .basic_auth(OWNER, Some(PASSWORD))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(!log.to_string().contains(ticket));
+
+    for (ip, index) in [("127.0.0.1", 1), ("0.0.0.0", 1), (viewer, 0), (viewer, 3)] {
+        assert_eq!(
+            issue(ip, index).send().await?.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    for enabled in [true, false] {
+        post("/waf?checked=true")
+            .json(&json!({
+                "whitelist": "", "blacklist": "", "referers": "", "strict_playback": enabled,
+            }))
+            .send()
+            .await?
+            .error_for_status()?;
+        if enabled {
+            assert_eq!(
+                issue(viewer, 1).send().await?.status(),
+                StatusCode::FORBIDDEN
+            );
+        }
+        assert_eq!(read(&url, viewer).send().await?.status(), denied);
+    }
+    server.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn authenticated_picker_can_delegate_one_video_without_opening_the_api() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let seed = Seeder::from_files(vec![

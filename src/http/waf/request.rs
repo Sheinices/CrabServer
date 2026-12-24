@@ -45,6 +45,7 @@ impl Action {
             "drop_active",
             "stats",
             "play",
+            "playlink",
             "m3u",
             "stat",
             "preload",

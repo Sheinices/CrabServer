@@ -103,6 +103,11 @@ fn playback(request: &Request) -> Option<(String, bool)> {
         {
             let hash = params.get("link")?;
             let index = params.get("index").map(|v| v.as_ref()).unwrap_or("");
+            // Separate viewers share a backend session. Parallel ranges using
+            // the same ticket still count as a single stream.
+            if let Some(ticket) = params.get("ticket") {
+                return Some((format!("/play/{hash}/{index}?ticket={ticket}"), false));
+            }
             return Some((format!("/play/{hash}/{index}"), false));
         }
     }
