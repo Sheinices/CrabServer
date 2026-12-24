@@ -244,6 +244,43 @@ async fn magnet_reports_peer_metadata_before_crabindex_opens_a_file() -> Result<
     Ok(())
 }
 
+#[cfg(not(feature = "external-media"))]
+#[tokio::test]
+async fn direct_only_build_rejects_external_transcoding() -> Result<()> {
+    for mode in ["--hls", "--gst"] {
+        let dir = tempfile::tempdir()?;
+        let result = Server::start(dir.path(), &[mode]).await;
+        let Some(error) = result.err() else {
+            anyhow::bail!("unexpected support for {mode}");
+        };
+        assert!(error.to_string().contains("external media tools"));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(feature = "external-media", target_os = "android")))]
+#[tokio::test]
+async fn direct_only_build_reports_limits_without_an_external_probe() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(dir.path(), &["--max-readers", "48"]).await?;
+    for (path, field, expected) in [
+        ("/ffp/status", "available", json!(false)),
+        ("/version", "max_readers", json!(48)),
+    ] {
+        let info = server
+            .client
+            .get(server.url(path))
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await?;
+        assert_eq!(info[field], expected);
+    }
+    server.stop().await
+}
+
+#[cfg(any(feature = "external-media", target_os = "android"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn inspect_real_mp4_through_seekable_loopback() -> Result<()> {
     for bin in ["ffmpeg", "ffprobe"] {
@@ -563,6 +600,72 @@ async fn multiple_episodes_webdav_subtitles_and_disk_cache() -> Result<()> {
     Ok(())
 }
 
+async fn assert_capacity_failure(
+    server: &Server,
+    response: Response,
+    message: &str,
+    reason: &str,
+) -> Result<()> {
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let error = response.json::<Value>().await?;
+    assert_eq!(error["error"], message);
+    let report = server
+        .client
+        .get(server.url("/waf/activity?limit=1"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    assert_eq!(report["events"][0]["status"], 503);
+    assert_eq!(report["events"][0]["reason"], reason);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reader_limit_is_reported_and_recovers_after_a_player_closes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let seed = Seeder::new(2 * MIB as usize).await?;
+    let server = Server::start(
+        dir.path(),
+        &["--max-readers", "1", "--peer", &seed.addr.to_string()],
+    )
+    .await?;
+    let status = server.upload(seed.torrent.clone()).await?;
+    let hash = status["hash"].as_str().unwrap();
+    let library = &server.app.library;
+    let active = library.active(hash).unwrap();
+    let meta = active.metadata().await?;
+    let file = meta.file(1).unwrap();
+    let live = library.start(&active).await?;
+    let reader = live.reader(file, 0, file.length).await?;
+    let url = server.url(&format!("/play/{hash}/1"));
+    let seek = || server.client.get(&url).header("Range", "bytes=128-383");
+
+    assert_capacity_failure(
+        &server,
+        seek().send().await?,
+        "server reader limit reached",
+        "reader_limit",
+    )
+    .await?;
+    let info = server.client.get(server.url("/version")).send().await?;
+    let info = info.error_for_status()?.json::<Value>().await?;
+    assert_eq!(info["active_readers"], 1);
+    assert_eq!(info["max_readers"], 1);
+
+    drop(reader);
+    let response = seek().send().await?;
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.bytes().await?[..], data(128, 256));
+    assert_eq!(library.engine.active_readers(), 0);
+    drop(live);
+    drop(active);
+    server.stop().await?;
+    seed.session.stop().await;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn switch_between_saved_torrents_with_one_cache_slot() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -583,6 +686,22 @@ async fn switch_between_saved_torrents_with_one_cache_slot() -> Result<()> {
     .await?;
     let a = server.upload(first.torrent.clone()).await?;
     let b = server.upload(second.torrent.clone()).await?;
+    // Holding the first stream prevents eviction. Once it closes, the same
+    // budget must be enough to switch between the two cached titles.
+    let library = &server.app.library;
+    let active = library.active(a["hash"].as_str().unwrap()).unwrap();
+    let live = library.start(&active).await?;
+    let url = server.url(&format!("/play/{}/1", b["hash"].as_str().unwrap()));
+    assert_capacity_failure(
+        &server,
+        server.client.get(url).send().await?,
+        "memory cache budget exhausted",
+        "cache_budget",
+    )
+    .await?;
+    drop(live);
+    drop(active);
+
     for (offset, item) in [(0, &a), (9, &b), (0, &a), (9, &b)] {
         let hash = item["hash"].as_str().unwrap();
         let result = server

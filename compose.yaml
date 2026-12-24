@@ -9,6 +9,7 @@ services:
       - "${CRAB_BIND_IP:-127.0.0.1}:${CRAB_PORT:-8090}:8090"
     environment:
       CRAB_MEMORY_MIB: "${CRAB_MEMORY_MIB:-128}"
+      CRAB_MAX_READERS: "${CRAB_MAX_READERS:-16}"
       CRAB_HLS: "${CRAB_HLS:-false}"
       CRAB_GST: "${CRAB_GST:-false}"
       CRAB_MSX: "${CRAB_MSX:-false}"

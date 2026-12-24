@@ -283,6 +283,9 @@ pub async fn guard(State(app): State<App>, mut request: Request, next: Next) -> 
             HeaderValue::from_static("noindex, nofollow"),
         );
     }
+    if let Some(reason) = response.extensions().get::<super::CapacityReason>() {
+        trace.reason = Some(reason.0);
+    }
     trace.finish(response.status());
     response
 }

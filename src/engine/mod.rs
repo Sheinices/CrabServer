@@ -29,6 +29,10 @@ pub(crate) use cache::PieceMap;
 pub use cache::PieceState;
 pub use reader::{Live, Reader, ReaderState};
 
+pub(crate) const CACHE_EXHAUSTED: &str = "memory cache budget exhausted";
+pub(crate) const READER_LIMIT: &str = "server reader limit reached";
+pub(crate) const TORRENT_READER_LIMIT: &str = "all torrent readers are in use";
+
 /// One shared peer listener and DHT, created lazily on the first network operation.
 pub struct Engine {
     args: Arc<Args>,
@@ -77,15 +81,19 @@ impl Engine {
             )),
             lists: trackers::TrackerLists::new(&args),
             peer_history: Arc::default(),
+            readers: reader::ReaderLimits::new(args.max_readers),
             args,
             session: Mutex::new(None),
             resolvers: Semaphore::new(4),
-            readers: reader::ReaderLimits::new(),
         }
     }
 
     pub fn reserved_bytes(&self) -> u64 {
         u64::from(self.args.memory_mib) * MIB - self.memory.available_permits() as u64 * QUANTUM
+    }
+
+    pub fn active_readers(&self) -> usize {
+        self.readers.active()
     }
 
     async fn session(&self, settings: &Settings) -> Result<Arc<Session>> {
@@ -123,7 +131,7 @@ impl Engine {
             ipv4_only: !settings.enable_ipv6,
             disable_upload: settings.disable_upload,
             peer_limit: Some(settings.connections_limit),
-            runtime_worker_threads: Some(reader::IO_SLOTS),
+            runtime_worker_threads: Some(self.readers.io_slots()),
             listen,
             connect: Some(ConnectionOptions {
                 proxy_url: self.args.proxyurl.clone(),
@@ -226,7 +234,7 @@ impl Engine {
                 .memory
                 .clone()
                 .try_acquire_many_owned(amount)
-                .context("memory cache budget exhausted")?;
+                .context(CACHE_EXHAUSTED)?;
             cache::Cache::new(capacity, piece_length, total, None, Some(budget))?
         };
         let trackers = self.trackers(&record.trackers, meta.private, settings);

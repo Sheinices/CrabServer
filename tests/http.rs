@@ -124,6 +124,7 @@ mod access;
 mod catalog;
 #[path = "http/dlna.rs"]
 mod dlna;
+#[cfg(feature = "external-media")]
 #[path = "http/hls.rs"]
 mod hls;
 #[path = "http/library.rs"]

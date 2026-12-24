@@ -392,6 +392,22 @@ class MaintenanceTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(install.InstallError):
                 install.public_host(value)
 
+    def test_reader_limit_survives_updates_and_preserves_legacy_compose(self):
+        image = "crabserver-local:0"
+        previous = install.Settings.load({"CRAB_MEMORY_MIB": "256"}, True)
+        self.assertEqual(previous.max_readers, 16)
+        self.assertNotIn("CRAB_MAX_READERS", install.compose_yaml(previous, image))
+
+        text = "CRAB_MEMORY_MIB=2048\nCRAB_MAX_READERS=48\n"
+        settings = install.Settings.load(install.read_env(text), True)
+        saved = install.update_env(text, settings.environment())
+        self.assertEqual(saved.count("CRAB_MAX_READERS="), 1)
+        self.assertEqual(install.read_env(saved)["CRAB_MAX_READERS"], "48")
+        self.assertIn('CRAB_MAX_READERS: "48"', install.compose_yaml(settings, image))
+        for value in ("0", "129", "1.5", "invalid"):
+            with self.subTest(value=value), self.assertRaises(install.InstallError):
+                install.Settings.load({"CRAB_MAX_READERS": value}, True)
+
     @patch("grp.getgrgid", return_value=Mock(gr_name="video"))
     def test_tls_only_round_trip_and_removal_in_both_backends(self, _group):
         host = "2001:4860:4860::8888"

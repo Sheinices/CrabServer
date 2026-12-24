@@ -45,6 +45,7 @@ curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8090/ec
 CRAB_BIND_IP=192.168.1.25
 CRAB_PORT=8090
 CRAB_MEMORY_MIB=128
+CRAB_MAX_READERS=16
 ```
 
 Выполните `docker compose config`, затем `docker compose up -d`.

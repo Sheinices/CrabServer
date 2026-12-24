@@ -1533,6 +1533,8 @@ function updateAbout() {
     ? bytes(server.cache_bytes)
     : bytes(server.cache_bytes) + ' / ' + bytes(max)
   $('about-reserved').textContent = bytes(server.reserved_bytes || 0)
+  $('about-readers-row').hidden = !server.max_readers
+  $('about-readers').textContent = (server.active_readers || 0) + ' / ' + server.max_readers
   $('about-memory').hidden = !!server.use_disk
   $('about-memory').value = Math.min(100, (100 * (server.cache_bytes || 0)) / max)
 

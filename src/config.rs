@@ -271,6 +271,15 @@ pub struct Args {
     #[arg(long, env = "CRAB_MEMORY_MIB", default_value_t = 128, value_parser = clap::value_parser!(u32).range(1..=32768))]
     pub memory_mib: u32,
 
+    /// Concurrent foreground torrent reads across all players, including parallel ranges.
+    #[arg(
+        long,
+        env = "CRAB_MAX_READERS",
+        default_value_t = 16,
+        value_parser = clap::value_parser!(u16).range(1..=128)
+    )]
+    pub max_readers: u16,
+
     /// Allow direct .torrent URLs and explicit peers on private networks.
     #[arg(long)]
     pub allow_local_sources: bool,
@@ -805,6 +814,17 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_reader_limit_is_bounded() {
+        for invalid in ["0", "129", "-1"] {
+            assert!(Args::try_parse_from(["test", "--max-readers", invalid]).is_err());
+        }
+        for valid in [1, 16, 48, 128] {
+            let args = Args::parse_from(["test", "--max-readers", &valid.to_string()]);
+            assert_eq!(args.max_readers, valid);
+        }
+    }
 
     #[test]
     fn bonjour_settings_accept_one_local_label_and_distinct_interfaces() {

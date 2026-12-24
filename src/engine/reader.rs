@@ -22,10 +22,6 @@ use tokio_util::sync::CancellationToken;
 use super::{cache::Cache, peers::PeerHistory};
 use crate::{config::Settings, metainfo::File};
 
-// librqbit holds a blocking-I/O permit for the lifetime of every FileStream.
-// Leave headroom for peer I/O even when multiple clients park preloads.
-pub(super) const IO_SLOTS: usize = 32;
-
 // Each piece in the lookahead window participates in priority and eviction
 // checks. Bound that work even for a large disk cache with tiny pieces.
 const MAX_AHEAD_PIECES: u64 = 1024;
@@ -35,16 +31,39 @@ fn read_ahead_bytes(capacity: u64, piece_length: u64, percent: u32) -> u64 {
 }
 
 pub(super) struct ReaderLimits {
+    max_playback: usize,
     playback: Arc<Semaphore>,
     preload: Arc<Semaphore>,
 }
 
 impl ReaderLimits {
-    pub fn new() -> Arc<Self> {
+    pub fn new(max_readers: u16) -> Arc<Self> {
+        let max_playback = usize::from(max_readers);
         Arc::new(Self {
-            playback: Arc::new(Semaphore::new(IO_SLOTS / 2)),
-            preload: Arc::new(Semaphore::new(IO_SLOTS / 4)),
+            max_playback,
+            playback: Arc::new(Semaphore::new(max_playback)),
+            preload: Arc::new(Semaphore::new((max_playback / 2).max(8))),
         })
+    }
+
+    // Every FileStream holds a blocking-I/O permit until it closes. Keep
+    // at least a quarter available for peers, even with parked preloads.
+    pub fn io_slots(&self) -> usize {
+        (self.max_playback * 2).max(32)
+    }
+
+    pub fn active(&self) -> usize {
+        self.max_playback - self.playback.available_permits()
+    }
+
+    fn torrent_slots(&self, capacity: u64, total: u64, piece_length: u64) -> usize {
+        // A partial cache needs room for at least one piece per reader.
+        // Preserve the usual eight slots on small installations.
+        let limit = (self.max_playback / 2).max(8);
+        if capacity == total {
+            return limit;
+        }
+        (capacity / piece_length).clamp(1, limit as u64) as usize
     }
 
     fn reserve(&self, background: bool) -> Result<OwnedSemaphorePermit> {
@@ -55,7 +74,7 @@ impl ReaderLimits {
         };
         pool.clone()
             .try_acquire_owned()
-            .context("server reader limit reached")
+            .context(super::READER_LIMIT)
     }
 }
 
@@ -98,12 +117,7 @@ impl Live {
         settings: &Settings,
         cancel: CancellationToken,
     ) -> Arc<Self> {
-        let pieces = (cache.capacity / cache.piece_length).max(1);
-        let readers = if cache.capacity == cache.total {
-            8
-        } else {
-            pieces.clamp(1, 8)
-        };
+        let readers = limits.torrent_slots(cache.capacity, cache.total, cache.piece_length);
         let read_ahead = read_ahead_bytes(
             cache.capacity,
             cache.piece_length,
@@ -117,7 +131,7 @@ impl Live {
             timeout: settings.timeout(),
             positions: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
-            slots: Arc::new(Semaphore::new(readers as usize)),
+            slots: Arc::new(Semaphore::new(readers)),
             limits,
             peer_history,
             read_ahead,
@@ -184,7 +198,7 @@ impl Live {
             self.slots.clone().acquire_owned(),
         )
         .await
-        .context("all torrent readers are in use")??;
+        .context(super::TORRENT_READER_LIMIT)??;
         let server_slot = self.limits.reserve(background)?;
         let mut stream = timeout(
             self.timeout,
@@ -276,6 +290,40 @@ impl Drop for Reader {
 mod tests {
     use super::*;
     use crate::config::MIB;
+
+    #[test]
+    fn playback_and_preload_leave_io_capacity_for_peers() -> Result<()> {
+        for (limit, preload, io) in [(1, 8, 32), (16, 8, 32), (48, 24, 96), (128, 64, 256)] {
+            let limits = ReaderLimits::new(limit);
+            assert_eq!(limits.io_slots(), io);
+            let parked = (0..preload)
+                .map(|_| limits.reserve(true))
+                .collect::<Result<Vec<_>>>()?;
+            assert!(limits.reserve(true).is_err());
+            assert_eq!(limits.active(), 0);
+
+            let playing = (0..limit)
+                .map(|_| limits.reserve(false))
+                .collect::<Result<Vec<_>>>()?;
+            assert!(limits.reserve(false).is_err());
+            assert_eq!(limits.active(), playing.len());
+            assert!(playing.len() + parked.len() <= io * 3 / 4);
+            drop(playing);
+            assert_eq!(limits.active(), 0);
+            assert!(limits.reserve(false).is_ok());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn shared_torrent_scales_only_when_its_cache_can_hold_the_readers() {
+        let standard = ReaderLimits::new(16);
+        assert_eq!(standard.torrent_slots(64 * MIB, 128 * MIB, MIB), 8);
+        let larger = ReaderLimits::new(48);
+        assert_eq!(larger.torrent_slots(128 * MIB, 256 * MIB, MIB), 24);
+        assert_eq!(larger.torrent_slots(128 * MIB, 256 * MIB, 16 * MIB), 8);
+        assert_eq!(larger.torrent_slots(MIB, MIB, 2 * MIB), 24);
+    }
 
     #[test]
     fn read_ahead_tracks_the_full_slider_range_with_a_piece_count_limit() {

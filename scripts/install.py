@@ -885,6 +885,7 @@ class Settings:
     trusted_proxy: str = ""
     http_players: str = ""
     player_origins: tuple = ()
+    max_readers: int = 16
 
     @property
     def proxy(self):
@@ -915,6 +916,12 @@ class Settings:
             media = "gst"
         elif boolean(env.get("CRAB_HLS", "false")):
             media = "ffmpeg"
+        readers = str(env.get("CRAB_MAX_READERS", "16"))
+        require(
+            re.fullmatch(r"[0-9]{1,3}", readers) and 1 <= int(readers) <= 128,
+            "CRAB_MAX_READERS должен быть целым числом от 1 до 128.",
+            "CRAB_MAX_READERS must be an integer from 1 to 128.",
+        )
         return cls(
             port=int(env.get("CRAB_PORT", 8090)),
             address=interfaces[0] if interfaces else default,
@@ -926,6 +933,7 @@ class Settings:
             player_origins=tuple(filter(None, env.get("CRAB_PLAYER_ORIGIN", "").split(","))),
             webroot=env.get("CRAB_INSTALLER_WEBROOT", ""),
             memory=int(env.get("CRAB_MEMORY_MIB", 128)),
+            max_readers=int(readers),
             media=media,
             auth=boolean(env.get("CRAB_HTTPAUTH", "false")),
             autostart=autostart,
@@ -949,6 +957,7 @@ class Settings:
             "CRAB_INSTALLER_HTTP_PLAYERS": self.http_players or None,
             "CRAB_PLAYER_ORIGIN": ",".join(self.player_origins) or None,
             "CRAB_MEMORY_MIB": self.memory,
+            "CRAB_MAX_READERS": self.max_readers if self.max_readers != 16 else None,
             "CRAB_HTTPAUTH": str(self.auth).lower(),
             "CRAB_GST": str(self.media == "gst").lower(),
             "CRAB_HLS": str(self.media == "ffmpeg").lower(),
@@ -1819,6 +1828,10 @@ def compose_yaml(settings, image, *, updates=False):
     if settings.player_origins:
         value = ",".join(settings.player_origins).replace("$", "$$")
         origins = f'\n      CRAB_PLAYER_ORIGIN: {json.dumps(value)}'
+    # Keep the default manifest byte-compatible with existing installations.
+    readers = ""
+    if settings.max_readers != 16:
+        readers = f'\n      CRAB_MAX_READERS: "{settings.max_readers}"'
     channel = ""
     if updates:
         # Mount the directory so the container sees a recreated socket after boot.
@@ -1833,7 +1846,7 @@ services:
 {mappings}
     environment:
       CRAB_LAN: "{str(not settings.vps_host and not settings.proxy).lower()}"
-      CRAB_MEMORY_MIB: "{settings.memory}"
+      CRAB_MEMORY_MIB: "{settings.memory}"{readers}
       CRAB_HTTPAUTH: "{str(settings.auth).lower()}"{proxy}{origins}
       CRAB_GST: "{str(settings.media == 'gst').lower()}"
       CRAB_HLS: "{str(settings.media == 'ffmpeg').lower()}"

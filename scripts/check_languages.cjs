@@ -107,6 +107,8 @@ async function inspect(engine, address, gst) {
     await page.locator('#view-about').waitFor()
     assert.ok((await page.locator('#guide').innerText()).includes('--lan'))
     assert.equal(await page.locator('#about-name').textContent(), 'Настройки')
+    assert.ok(await page.locator('#about-readers').isVisible())
+    assert.equal(await page.locator('#about-readers').textContent(), '0 / 48')
     await page.goto(address + '/')
     const title = page.locator('#rows .card-title')
     await title.waitFor()
@@ -128,7 +130,7 @@ async function inspect(engine, address, gst) {
 }
 
 async function main() {
-  const args = ['--offline', '--lan']
+  const args = ['--offline', '--lan', '--max-readers', '48']
   const worker = process.env.CRAB_TEST_GST_WORKER
   if (worker) args.push('--gst', '--gst-worker', worker)
   await withServer(args, async ({ address, request }) => {

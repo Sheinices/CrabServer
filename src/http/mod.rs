@@ -109,6 +109,9 @@ impl App {
         msx::remote::validate(&library.args)?;
         let addresses = library.args.bind_addresses();
         let filter = waf::Filter::new(&library.store, &library.args)?;
+        // A long HTTP response holds its request permit for the entire read.
+        // Keep capacity for control commands when playback is at its limit.
+        let request_limit = (usize::from(library.args.max_readers) + 16).max(64);
         #[cfg(not(feature = "external-media"))]
         anyhow::ensure!(
             !library.args.hls && !library.args.gst,
@@ -146,7 +149,7 @@ impl App {
                 imports: Semaphore::new(4),
                 uploads: Arc::new(Semaphore::new(2)),
                 exports: Arc::new(Semaphore::new(4)),
-                requests: Arc::new(Semaphore::new(64)),
+                requests: Arc::new(Semaphore::new(request_limit)),
             }),
         })
     }
@@ -494,6 +497,8 @@ async fn version(
         "cache_bytes": app.library.cache_bytes(),
         "reserved_bytes": app.library.engine.reserved_bytes(),
         "memory_mib": args.memory_mib,
+        "active_readers": app.library.engine.active_readers(),
+        "max_readers": args.max_readers,
         "fixed_peer_port": args.torrentaddr.map(|addr| addr.port()),
         "tcp_only": args.offline || args.proxyurl.is_some(),
     });
@@ -537,9 +542,24 @@ impl From<anyhow::Error> for ApiError {
     }
 }
 
+#[derive(Clone, Copy)]
+struct CapacityReason(&'static str);
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({"error": self.1}))).into_response()
+        let mut response = (self.0, Json(json!({"error": self.1}))).into_response();
+        if self.0 == StatusCode::SERVICE_UNAVAILABLE {
+            // Only fixed codes may enter the journal. Keep the existing API
+            // response and never copy arbitrary engine errors into activity.
+            let reason = match self.1.as_str() {
+                crate::engine::CACHE_EXHAUSTED => "cache_budget",
+                crate::engine::READER_LIMIT => "reader_limit",
+                crate::engine::TORRENT_READER_LIMIT => "torrent_reader_limit",
+                _ => return response,
+            };
+            response.extensions_mut().insert(CapacityReason(reason));
+        }
+        response
     }
 }
 
