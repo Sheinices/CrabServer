@@ -1,5 +1,81 @@
 use super::*;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scanning_more_than_64_saved_torrents_keeps_playback_and_reopens_idle_entries() -> Result<()>
+{
+    use crabserver::metainfo::{Metadata, torrent_envelope};
+
+    let dir = tempfile::tempdir()?;
+    let seed = Seeder::new(MIB as usize).await?;
+    let server = Server::start(dir.path(), &["--peer", &seed.addr.to_string()]).await?;
+    let library = &server.app.library;
+    let playing = server.upload(seed.torrent.clone()).await?;
+    let mut reader = {
+        let active = library.active(playing["hash"].as_str().unwrap()).unwrap();
+        let meta = active.metadata().await?;
+        let live = library.start(&active).await?;
+        live.reader(meta.file(1).unwrap(), 0, MIB).await?
+    };
+    // Only the reader holds the live stream while the library is scanned.
+    let mut bytes = [0; 128];
+    let first = reader.read(&mut bytes).await?;
+    assert_eq!(bytes[..first], data(0, first));
+    let mut hashes = Vec::new();
+    for index in 100..170 {
+        let info = format!(
+            "d6:lengthi5e4:name7:{index}.mp412:piece lengthi16384e6:pieces20:12345678901234567890e"
+        );
+        let meta = Metadata::parse(torrent_envelope(info.as_bytes(), &[]))?;
+        hashes.push(meta.hash.clone());
+        library.import_file(meta).await?;
+    }
+
+    for hash in &hashes {
+        let url = server.url(&format!("/stream/x?link={hash}&index=1&stat"));
+        let response = server.client.get(url).send().await?.error_for_status()?;
+        let status = response.json::<Value>().await?;
+        assert_eq!(status["hash"], *hash);
+        assert_eq!(status["file_stats"][0]["length"], 5);
+    }
+    let items = library.list();
+    assert_eq!(items.len(), 71);
+    assert!(items.iter().all(|item| item.saved));
+    assert_eq!(items.iter().filter(|item| item.in_database()).count(), 7);
+    assert!(library.active(&hashes[0]).is_none());
+    let held: Vec<_> = items
+        .iter()
+        .filter_map(|item| library.active(&item.hash))
+        .collect();
+    assert_eq!(held.len(), 64);
+    let url = server.url(&format!("/stream/x?link={}&index=1&stat", hashes[0]));
+    let busy = server.client.get(&url).send().await?;
+    assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let report = server
+        .client
+        .get(server.url("/waf/activity?limit=1"))
+        .send()
+        .await?;
+    let report = report.error_for_status()?.json::<Value>().await?;
+    assert_eq!(report["events"][0]["reason"], "active_torrent_limit");
+    let missing = server
+        .client
+        .get(server.url(&format!("/play/{}/1", "0".repeat(40))))
+        .send()
+        .await?;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    drop(held);
+    server.client.get(url).send().await?.error_for_status()?;
+    let reopened = library.acquire(&hashes[0]).await?;
+    assert_eq!(reopened.metadata().await?.name, "100.mp4");
+    drop(reopened);
+    let next = reader.read(&mut bytes).await?;
+    assert_eq!(bytes[..next], data(first, next));
+    drop(reader);
+    server.stop().await?;
+    seed.session.stop().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn large_saved_library_streams_labels_without_activating_entries() -> Result<()> {
     use crabserver::metainfo::{Labels, Metadata, torrent_envelope};

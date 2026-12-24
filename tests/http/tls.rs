@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn certificate_automation_is_enabled_by_default_and_can_be_disabled() {
+    let args = ["crabserver", "--ssl"];
+    assert!(Args::parse_from(args).auto_reload_certs);
+    for (flag, enabled) in [
+        ("--auto-reload-certs", true),
+        ("--auto-reload-certs=true", true),
+        ("--auto-reload-certs=false", false),
+    ] {
+        let parsed = Args::parse_from(args.into_iter().chain([flag, "--https-only"]));
+        assert_eq!(parsed.auto_reload_certs, enabled);
+        assert!(parsed.https_only);
+    }
+    assert!(Args::try_parse_from(["crabserver", "--auto-reload-certs"]).is_err());
+    assert!(Args::try_parse_from(["crabserver", "--ssl", "--auto-reload-certs=bad"]).is_err());
+}
+
+#[test]
 fn shared_player_port_requires_authenticated_direct_tls() {
     let valid = [
         "crabserver",
@@ -404,6 +421,7 @@ async fn live_certificate_changes_are_validated_and_persisted() -> Result<()> {
         .json::<Value>()
         .await?;
     assert_eq!(uploaded["cert"]["source"], "uploaded");
+    assert_eq!(uploaded["cert_update"], "manual");
     assert_eq!(uploaded["http_port"], servers.http_port.to_string());
     assert_eq!(uploaded["cert"]["ips"], json!(["127.0.0.1"]));
     assert_eq!(uploaded["cert"]["sha256"].as_str().unwrap().len(), 64);
@@ -421,6 +439,7 @@ async fn live_certificate_changes_are_validated_and_persisted() -> Result<()> {
         .json::<Value>()
         .await?;
     assert_eq!(restored["cert"]["source"], "self-signed");
+    assert_eq!(restored["cert_update"], "renew");
     assert!(!dir.path().join("crabserver-uploaded.pem").exists());
     check_chain(&https, &initial).await?;
     let changed = client
@@ -443,6 +462,7 @@ async fn live_certificate_changes_are_validated_and_persisted() -> Result<()> {
         .json::<Value>()
         .await?;
     assert_eq!(response["cert"]["source"], "user");
+    assert_eq!(response["cert_update"], "reload");
     let stored = app.library.store.load::<Value>("tls_source")?;
     assert_eq!(stored["user"]["key"], json!(path));
     check_chain(&https, &cert).await?;
@@ -469,6 +489,7 @@ async fn cannot_configure_a_disabled_listener() -> Result<()> {
         .json::<Value>()
         .await?;
     assert_eq!(response["enabled"], false);
+    assert_eq!(response["cert_update"], "off");
     assert_eq!(response["cert"]["source"], "none");
     for path in ["regenerate", "paths", "selfsigned", "upload"] {
         let response = server.post(&format!("/ssl/{path}"), json!({})).await?;

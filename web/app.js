@@ -161,7 +161,9 @@ async function request(path, body, signal) {
   const json = (response.headers.get('content-type') || '').includes('application/json')
   const result = json && data ? JSON.parse(data) : data
   if (!response.ok) {
-    throw new Error((result && result.error) || data || response.statusText)
+    const error = new Error((result && result.error) || data || response.statusText)
+    error.status = response.status
+    throw error
   }
   return result
 }
@@ -1071,6 +1073,19 @@ function updateAddAvailability() {
   $('choose').disabled = disabled
 }
 
+async function fileReadFailed(file, error) {
+  if (error.name === 'NotReadableError' || error.name === 'NotFoundError') return true
+  if (!(error instanceof TypeError) && error.status !== 400) return false
+  // An unreadable file can fail locally or arrive as an incomplete upload.
+  // Never replay a POST when the server may already have accepted it.
+  try {
+    await file.slice(0, 1).arrayBuffer()
+    return false
+  } catch {
+    return true
+  }
+}
+
 async function addFiles(files) {
   if (!server || server.read_only) return
   if (server.enabled === false) {
@@ -1086,16 +1101,46 @@ async function addFiles(files) {
       ? await posterPickers.add.forAddition(files[0].name)
       : $('add-poster').value.trim()
     const customTitle = files.length === 1 ? $('add-title').value.trim() : ''
+    const save = String($('add-save').checked)
+    const retry = []
+    const skipped = []
     let lastHash = ''
-    for (const file of files) {
+    const upload = async (file, retrying = false) => {
       const body = new FormData()
       body.append('file', file)
-      body.append('save', String($('add-save').checked))
+      body.append('save', save)
       if (category) body.append('category', category)
       if (poster) body.append('poster', poster)
       if (customTitle) body.append('title', customTitle)
-      const res = await request('/torrent/upload', body)
-      if (res && res.hash) lastHash = res.hash
+      try {
+        const res = await request('/torrent/upload', body)
+        if (res && res.hash) lastHash = res.hash
+      } catch (error) {
+        if (files.length === 1) throw error
+        if (await fileReadFailed(file, error)) {
+          if (!retrying) {
+            retry.push(file)
+            return
+          }
+        } else if (error.status !== 400 && error.status !== 413) {
+          throw error
+        }
+        skipped.push(file.name)
+      }
+    }
+    for (const file of files) {
+      await upload(file)
+    }
+    for (const file of retry) {
+      await upload(file, true)
+    }
+    if (skipped.length) {
+      await refresh()
+      const added = tr('Добавлено {count} из {total}')
+        .replace('{count}', files.length - skipped.length)
+        .replace('{total}', files.length)
+      const names = skipped.slice(0, 3).join(', ') + (skipped.length > 3 ? '…' : '')
+      throw new Error(added + '. ' + tr('Не удалось добавить ') + names)
     }
     $('add-title').value = ''
     $('add-poster').value = ''
@@ -1481,6 +1526,7 @@ async function drawDetail(hash, id) {
     progress.hidden = true
   }
 
+  if (player && player.hash === current.hash && (!player.ready || player.waiting)) playerStatus(player)
   if (enabled && isActive(current) && !current.error) transferStats.update(current, id)
   else transferStats.reset()
 

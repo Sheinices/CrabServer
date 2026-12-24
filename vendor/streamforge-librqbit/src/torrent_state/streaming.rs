@@ -13,7 +13,10 @@ use std::{
 use anyhow::Context;
 use dashmap::DashMap;
 
-use librqbit_core::lengths::{ChunkInfo, CurrentPiece, Lengths, ValidPieceIndex};
+use librqbit_core::{
+    constants::CHUNK_SIZE,
+    lengths::{ChunkInfo, CurrentPiece, Lengths, ValidPieceIndex},
+};
 use tokio::{
     io::{AsyncRead, AsyncSeek},
     sync::OwnedSemaphorePermit,
@@ -31,7 +34,7 @@ const PER_STREAM_BUF_DEFAULT: u64 = 32 * 1024 * 1024;
 
 struct StreamState {
     read_ahead_bytes: u64,
-    responsive: bool,
+    partial_reads: PartialReads,
     file_id: usize,
     file_len: u64,
     file_abs_offset: u64,
@@ -68,6 +71,7 @@ impl StreamState {
 pub(crate) struct TorrentStreams {
     next_stream_id: AtomicUsize,
     check_partial_reads: AtomicBool,
+    hash_failed: AtomicBool,
     streams: DashMap<StreamId, StreamState>,
 }
 
@@ -144,12 +148,37 @@ impl TorrentStreams {
         }
     }
 
+    pub(crate) fn note_hash_failure(&self) {
+        self.hash_failed.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn waiting_start_block(
+        &self,
+        piece: ValidPieceIndex,
+        lengths: &Lengths,
+    ) -> Option<u32> {
+        if !self.check_partial_reads.load(Ordering::Acquire)
+            || self.hash_failed.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        self.streams.iter().find_map(|stream| {
+            if stream.waker.is_none()
+                || !matches!(stream.partial_reads, PartialReads::UntilHashFailure)
+            {
+                return None;
+            }
+            let current = stream.current_piece(lengths)?;
+            (current.id == piece).then_some(current.piece_offset / CHUNK_SIZE)
+        })
+    }
+
     pub(crate) fn wake_responsive_readers(&self, chunk: &ChunkInfo, lengths: &Lengths) {
         if !self.check_partial_reads.load(Ordering::Acquire) {
             return;
         }
         for mut stream in self.streams.iter_mut() {
-            if stream.responsive
+            if stream.partial_reads.allowed(self)
                 && stream.waker.is_some()
                 && let Some(position) = stream.current_piece(lengths)
                 && position.id == chunk.piece_index
@@ -171,10 +200,27 @@ impl TorrentStreams {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PartialReads {
+    Never,
+    Always,
+    UntilHashFailure,
+}
+
+impl PartialReads {
+    fn allowed(self, streams: &TorrentStreams) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Always => true,
+            Self::UntilHashFailure => !streams.hash_failed.load(Ordering::Acquire),
+        }
+    }
+}
+
 pub struct FileStream {
     torrent: ManagedTorrentHandle,
     in_memory: bool,
-    responsive: bool,
+    partial_reads: PartialReads,
     metadata: Arc<TorrentMetadata>,
     streams: Arc<TorrentStreams>,
     stream_id: usize,
@@ -250,6 +296,7 @@ impl AsyncRead for FileStream {
         }
 
         let mut count = bytes_to_read;
+        let mut partial_header = false;
         let start = Instant::now();
 
         let mut read = || {
@@ -264,6 +311,9 @@ impl AsyncRead for FileStream {
                         } else {
                             0
                         };
+                        partial_header = self.position == 0
+                            && count as u64 == self.file_len
+                            && matches!(self.partial_reads, PartialReads::UntilHashFailure);
                     }
                     if count == 0 {
                         self.streams
@@ -284,7 +334,8 @@ impl AsyncRead for FileStream {
                     crate::ManagedTorrentState::Live(live) => {
                         let guard = live.lock_read("stream_verified_piece");
 
-                        read_available(guard.get_chunks()?, &*live.files, self.responsive)
+                        let responsive = self.partial_reads.allowed(&self.streams);
+                        read_available(guard.get_chunks()?, &*live.files, responsive)
                     }
                     state => anyhow::bail!("cannot read torrent in state {}", state.name()),
                 }
@@ -298,6 +349,12 @@ impl AsyncRead for FileStream {
 
         if !have {
             return Poll::Pending;
+        }
+
+        // A short probe (e.g. Range: bytes=0-1) ends before the player
+        // opens its real stream. Record the piece before advancing to EOF.
+        if partial_header && let Some(live) = self.torrent.live() {
+            live.retain_partial_header(current.id);
         }
 
         trace!(
@@ -469,7 +526,7 @@ impl ManagedTorrent {
         let blocking_permit = self.shared().spawner.semaphore().acquire_owned().await?;
         let s = FileStream {
             in_memory,
-            responsive: false,
+            partial_reads: PartialReads::Never,
             stream_id: streams.next_id(),
             streams: streams.clone(),
             file_id,
@@ -486,7 +543,7 @@ impl ManagedTorrent {
             s.stream_id,
             StreamState {
                 read_ahead_bytes,
-                responsive: false,
+                partial_reads: PartialReads::Never,
                 file_id,
                 position,
                 waker: None,
@@ -509,12 +566,24 @@ impl FileStream {
     /// Allow this stream to consume written blocks before the piece hash
     /// becomes available. Other streams and peer uploads still await verification.
     pub fn enable_responsive_reads(&mut self) {
-        self.responsive = true;
+        self.enable_partial_reads(PartialReads::Always);
+    }
+
+    /// One failed piece disables the fallback on all current and future
+    /// streams of this torrent. Explicit responsive mode stays independent.
+    pub fn enable_responsive_reads_until_hash_failure(&mut self) {
+        if !self.streams.hash_failed.load(Ordering::Acquire) {
+            self.enable_partial_reads(PartialReads::UntilHashFailure);
+        }
+    }
+
+    fn enable_partial_reads(&mut self, mode: PartialReads) {
+        self.partial_reads = mode;
         self.streams
             .check_partial_reads
             .store(true, Ordering::Release);
         if let Some(mut stream) = self.streams.streams.get_mut(&self.stream_id) {
-            stream.responsive = true;
+            stream.partial_reads = mode;
         }
     }
 
@@ -557,7 +626,7 @@ mod progressive_read_ahead_tests {
     fn state(position: u64, window: u64) -> StreamState {
         StreamState {
             read_ahead_bytes: window,
-            responsive: false,
+            partial_reads: PartialReads::Never,
             file_id: 0,
             file_len: TOTAL,
             file_abs_offset: 0,

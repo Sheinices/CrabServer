@@ -255,6 +255,15 @@ impl Cache {
         self.slots.lock().reserved
     }
 
+    pub(super) fn has_partial_in(&self, offset: u64, length: u64) -> bool {
+        let end = offset.saturating_add(length);
+        self.slots.lock().pieces.values().any(|piece| {
+            let state = &piece.state;
+            let start = u64::from(state.id) * self.piece_length;
+            !state.completed && state.size > 0 && start < end && start + state.length > offset
+        })
+    }
+
     pub fn verified_in(&self, offset: u64, length: u64) -> u64 {
         let end = offset.saturating_add(length).min(self.total);
         let slots = self.slots.lock();

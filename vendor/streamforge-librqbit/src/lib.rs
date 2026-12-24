@@ -98,8 +98,8 @@ pub use session::{
 };
 pub use stream_connect::{ConnectionOptions, WebTorrent};
 pub use torrent_state::{
-    ManagedTorrent, ManagedTorrentShared, ManagedTorrentState, TorrentMetadata, TorrentStats,
-    TorrentStatsState,
+    FileStream, ManagedTorrent, ManagedTorrentShared, ManagedTorrentState, TorrentMetadata,
+    TorrentStats, TorrentStatsState,
 };
 pub use tracker_comms::TorrentStatsProvider;
 pub use type_aliases::FileInfos;

@@ -164,11 +164,7 @@ pub async fn files(
         .status(&hash)
         .filter(|item| item.saved)
         .ok_or_else(ApiError::missing)?;
-    let active = app
-        .library
-        .acquire(&hash)
-        .await
-        .map_err(|_| ApiError::missing())?;
+    let active = app.acquire(&hash).await?;
     let meta = active.metadata().await.map_err(ApiError::timeout)?;
     let media_base = app.media_base(&headers);
     let entries = meta

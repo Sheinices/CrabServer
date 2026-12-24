@@ -40,6 +40,8 @@ async function withServer(args, test, options = {}) {
     const request = async (path, body) => {
       const response = await fetch(address + path, {
         method: body === undefined ? 'GET' : 'POST',
+        // Node sends Sec-Fetch-Mode without the browser's same-origin context.
+        headers: body === undefined ? {} : { Origin: address, 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(20000),
       })

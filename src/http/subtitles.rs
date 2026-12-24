@@ -233,11 +233,7 @@ pub async fn subtitles(
     Query(params): Query<Params>,
 ) -> Result<Response> {
     let hash = hash_id(&hash).map_err(ApiError::bad)?;
-    let active = app
-        .library
-        .acquire(&hash)
-        .await
-        .map_err(|_| ApiError::missing())?;
+    let active = app.acquire(&hash).await?;
     let meta = active.metadata().await.map_err(ApiError::timeout)?;
     let video = meta
         .file(file_id(&meta, Some(&id))?)

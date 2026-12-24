@@ -91,15 +91,19 @@ pub async fn play(
 ) -> Result<Response> {
     app.ensure_enabled()?;
     let hash = hash_id(&hash).map_err(ApiError::bad)?;
-    let active = app
-        .library
-        .acquire(&hash)
-        .await
-        .map_err(|_| ApiError::missing())?;
+    let active = app.acquire(&hash).await?;
     let meta = active.metadata().await.map_err(ApiError::timeout)?;
     let id = file_id(&meta, Some(&id))?;
     let file = meta.file(id).ok_or_else(ApiError::missing)?;
-    serve_file(&app, active, file, &method, &headers, Some(access)).await
+    serve_file(
+        &app,
+        active,
+        file,
+        &method,
+        &headers,
+        FileUse::Player(access),
+    )
+    .await
 }
 
 pub async fn stream(
@@ -154,18 +158,12 @@ pub async fn stream(
             app.writable()?;
         }
         let source = Source::parse(&link, false).map_err(ApiError::bad)?;
-        app.library
-            .acquire(&source.hash)
-            .await
-            .map_err(|_| ApiError::missing())?
+        app.acquire(&source.hash).await?
     } else if !save
         && let Ok(hash) = hash_id(&link)
         && app.library.contains(&hash)
     {
-        app.library
-            .acquire(&hash)
-            .await
-            .map_err(|_| ApiError::missing())?
+        app.acquire(&hash).await?
     } else {
         let _slot = app.imports.try_acquire().map_err(ApiError::busy)?;
         let source = app.resolve_link(&link).await.map_err(ApiError::bad)?;
@@ -178,7 +176,7 @@ pub async fn stream(
         app.library
             .add(source, labels, save)
             .await
-            .map_err(ApiError::bad)?
+            .map_err(ApiError::add_torrent)?
     };
     let meta = active.metadata().await.map_err(ApiError::timeout)?;
     let id = query.get("index").map(String::as_str);
@@ -191,8 +189,9 @@ pub async fn stream(
         let file = meta.file(index).ok_or_else(ApiError::missing)?;
         check_size(&app, file)?;
         let external = query.get("preload").is_some_and(|mode| mode == "external");
+        let video = mime(file).starts_with("video/");
         app.library
-            .preload_for_player(&active, file.clone(), external)
+            .preload_for_player(&active, file.clone(), external, video)
             .await
             .map_err(ApiError::busy)?;
         if let Some(Extension(source)) = player {
@@ -213,7 +212,15 @@ pub async fn stream(
         let file = meta
             .file(file_id(&meta, id)?)
             .ok_or_else(ApiError::missing)?;
-        return serve_file(&app, active, file, &method, &headers, Some(access)).await;
+        return serve_file(
+            &app,
+            active,
+            file,
+            &method,
+            &headers,
+            FileUse::Player(access),
+        )
+        .await;
     }
     Ok(StatusCode::OK.into_response())
 }
@@ -222,31 +229,44 @@ pub fn etag(hash: &str, file: &File) -> String {
     format!("\"{:x}\"", Sha1::digest(format!("{hash}/{}", file.path)))
 }
 
-// Internal probes have no viewer. Real playback always consumes a matching
-// preload, even when the account cannot change the shared history.
+#[derive(Clone, Copy)]
+pub(super) enum FileUse {
+    Player(Access),
+    WebDav(Access),
+    #[cfg(any(feature = "external-media", target_os = "android"))]
+    Probe,
+}
+
 pub(super) async fn serve_file(
     app: &App,
     active: Arc<Active>,
     file: &File,
     method: &Method,
     headers: &HeaderMap,
-    playback: Option<Access>,
+    usage: FileUse,
 ) -> Result<Response> {
     check_size(app, file)?;
+    let playback = match usage {
+        FileUse::Player(access) | FileUse::WebDav(access) => Some(access),
+        #[cfg(any(feature = "external-media", target_os = "android"))]
+        FileUse::Probe => None,
+    };
     let timestamp = app
         .library
         .timestamp(&active.hash)
         .ok_or_else(ApiError::missing)?;
     let tag = etag(&active.hash, file);
-    let mut plan = match Plan::build(headers, file.length, mime(file), &tag, timestamp) {
+    let content_type = mime(file);
+    let mut plan = match Plan::build(headers, file.length, content_type, &tag, timestamp) {
         Ok(plan) => plan,
         Err(response) => return Ok(*response),
     };
     plan.headers
         .insert("transfermode.dlna.org", "Streaming".parse().unwrap());
+    let settings = app.library.settings();
     plan.headers.insert(
         "x-stream-timeout",
-        app.library.settings().torrent_disconnect_timeout.into(),
+        settings.torrent_disconnect_timeout.into(),
     );
     if headers.contains_key("getcontentfeatures.dlna.org") {
         plan.headers.insert(
@@ -256,7 +276,7 @@ pub(super) async fn serve_file(
                 .unwrap(),
         );
     }
-    if mime(file) == "application/octet-stream" {
+    if content_type == "application/octet-stream" {
         plan.headers
             .insert(header::CONTENT_DISPOSITION, "attachment".parse().unwrap());
     }
@@ -264,13 +284,16 @@ pub(super) async fn serve_file(
         return Ok(plan.respond(Body::empty()));
     }
     let live = app.library.start(&active).await.map_err(ApiError::busy)?;
-    active.prepare_reader(&live, playback.map(|_| file.id));
+    let smart_start = settings.smart_start
+        && matches!(usage, FileUse::Player(_))
+        && content_type.starts_with("video/");
+    let parked = active.prepare_reader(&live, playback.map(|_| file.id));
     let parts = std::mem::take(&mut plan.parts);
     let suffix = std::mem::take(&mut plan.suffix);
     let first = &parts[0].span;
     let length = first.end - first.start;
     let mut reader = live
-        .reader(file, first.start, length)
+        .playback_reader(file, first.start, length, parked, smart_start)
         .await
         .map_err(ApiError::busy)?;
     // Read before committing a 200/206 so a dead swarm gets a real error.
@@ -299,6 +322,7 @@ pub(super) async fn serve_file(
         suffix,
         reader,
         Bytes::from(initial),
+        smart_start,
     );
     Ok(plan.respond(Body::from_stream(body)))
 }
@@ -310,6 +334,7 @@ fn payload(
     suffix: Bytes,
     first: Reader,
     initial: Bytes,
+    smart_start: bool,
 ) -> impl Stream<Item = io::Result<Bytes>> {
     async_stream::try_stream! {
         let mut first = Some((first, initial));
@@ -323,7 +348,9 @@ fn payload(
                 reader
             } else {
                 let span = part.span;
-                live.reader(&file, span.start, span.end - span.start).await.map_err(io::Error::other)?
+                live.playback_reader(&file, span.start, span.end - span.start, Vec::new(), smart_start)
+                    .await
+                    .map_err(io::Error::other)?
             };
             while let Some(bytes) = buffers.read(&mut reader).await? {
                 yield bytes;

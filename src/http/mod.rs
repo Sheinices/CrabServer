@@ -60,7 +60,11 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tower_http::{catch_panic::CatchPanicLayer, timeout::RequestBodyTimeoutLayer};
 
-use crate::{API_VERSION, config::MAX_META, library::Library};
+use crate::{
+    API_VERSION,
+    config::MAX_META,
+    library::{Active, CapacityError, Library},
+};
 
 #[derive(Clone)]
 pub struct App {
@@ -423,6 +427,16 @@ impl App {
         self.origin(headers)
     }
 
+    async fn acquire(&self, hash: &str) -> Result<Arc<Active>> {
+        self.library.acquire(hash).await.map_err(|error| {
+            if error.is::<CapacityError>() {
+                ApiError::busy(error)
+            } else {
+                ApiError::missing()
+            }
+        })
+    }
+
     fn writable(&self) -> Result<()> {
         if self.library.args.rdb {
             return Err(ApiError(StatusCode::FORBIDDEN, "read-only database".into()));
@@ -514,6 +528,14 @@ pub type Result<T> = std::result::Result<T, ApiError>;
 pub struct ApiError(pub StatusCode, pub String);
 
 impl ApiError {
+    fn add_torrent(error: anyhow::Error) -> Self {
+        if error.is::<CapacityError>() {
+            Self::busy(error)
+        } else {
+            Self::bad(error)
+        }
+    }
+
     fn bad(message: impl ToString) -> Self {
         Self(StatusCode::BAD_REQUEST, message.to_string())
     }
@@ -554,6 +576,8 @@ impl IntoResponse for ApiError {
                 crate::engine::CACHE_EXHAUSTED => "cache_budget",
                 crate::engine::READER_LIMIT => "reader_limit",
                 crate::engine::TORRENT_READER_LIMIT => "torrent_reader_limit",
+                crate::library::ACTIVE_LIMIT => "active_torrent_limit",
+                crate::library::METADATA_LIMIT => "metadata_budget",
                 _ => return response,
             };
             response.extensions_mut().insert(CapacityReason(reason));

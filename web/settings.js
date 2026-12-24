@@ -488,6 +488,11 @@ function showCertificate(status) {
     uploaded: tr('Загруженный сертификат'),
     user: tr('Сертификат из файлов на сервере'),
   }[cert.source]
+  const update = {
+    renew: tr('Перевыпуск за 30 дней до окончания срока'),
+    reload: tr('Проверка внешних файлов раз в минуту'),
+    manual: tr('Вручную'),
+  }[status.cert_update]
   let mode = tr('HTTP на порту ') + status.http_port + tr(' и HTTPS на порту ') + status.port
   if (!status.http_enabled) mode = tr('Только HTTPS на порту ') + status.port
   else if (status.http_players) mode = tr('Панель по HTTPS, плееры по HTTP и HTTPS на порту ') + status.port
@@ -502,6 +507,7 @@ function showCertificate(status) {
     [tr('Владелец'), cert.subject],
     [tr('Кем выдан'), cert.issuer],
     [tr('Имена и адреса'), [...cert.dns_names, ...cert.ips].join(', ')],
+    [tr('Обновление сертификата'), update],
     [tr('Доверие на сервере'), cert.trusted ? tr('Да') : tr('Нет')],
     ['SHA-256', cert.sha256],
   ]) {

@@ -193,6 +193,9 @@ const englishStrings = Object.freeze({
   'По одному файлу на раздачу. При повторном открытии сервер проверит части.':
     'One file per torrent. The server verifies its pieces when you reopen it.',
   'Воспроизведение': 'Playback',
+  'Умный старт': 'Smart start',
+  'Ждать предзагрузку видео до 10 секунд. Если плеер ждёт дольше секунды, отдавать блоки до проверки всей части. Возможны искажения.':
+    'Wait up to 10 seconds for video preloading. If the player waits over a second for data, send blocks before the whole piece is verified. Playback glitches are possible.',
   'Быстрое чтение': 'Fast reads',
   'Передавать блоки до проверки всей части. При ошибке пира возможны искажения.':
     'Send blocks before verifying the entire piece. Corrupt peer data can cause playback glitches.',
@@ -448,6 +451,8 @@ const englishStrings = Object.freeze({
   'Превышен лимит': 'Rate limit exceeded',
   'Сервер занят': 'Server busy',
   'Исчерпан общий лимит кэша в RAM': 'Shared memory cache limit reached',
+  'Достигнут лимит активных раздач': 'Active torrent limit reached',
+  'Исчерпан лимит памяти для метаданных раздач': 'Torrent metadata memory limit reached',
   'Достигнут лимит одновременных чтений сервера': 'Server concurrent read limit reached',
   'Достигнут лимит чтений этой раздачи': 'Torrent read limit reached',
   'Достигнут лимит потоков учётной записи': 'Account stream limit reached',
@@ -709,6 +714,8 @@ const englishStrings = Object.freeze({
     'Resume the server before uploading .torrent files.',
   'Торрент добавлен': 'Torrent added',
   'Добавлено файлов: ': 'Files added · ',
+  'Добавлено {count} из {total}': 'Added {count} of {total}',
+  'Не удалось добавить ': 'Could not add ',
   'Сервер выключен. Сначала включите сервер.': 'Resume the server first.',
   'Идёт поиск…': 'Searching…',
   'Найдено раздач: ': 'Torrents found · ',
@@ -839,6 +846,10 @@ const englishStrings = Object.freeze({
   'Самоподписанный сертификат': 'Self-signed certificate',
   'Загруженный сертификат': 'Uploaded certificate',
   'Сертификат из файлов на сервере': 'Certificate from files on the server',
+  'Обновление сертификата': 'Certificate updates',
+  'Перевыпуск за 30 дней до окончания срока': 'Automatically reissued 30 days before expiry',
+  'Проверка внешних файлов раз в минуту': 'External files checked every minute',
+  'Вручную': 'Manual',
   'HTTP на порту ': 'HTTP on port ',
   ' и HTTPS на порту ': ' and HTTPS on port ',
   'Только HTTPS на порту ': 'HTTPS only on port ',

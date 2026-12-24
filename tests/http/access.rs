@@ -300,6 +300,7 @@ async fn restricts_administration_and_persists_filters() -> Result<()> {
         "ForceEncrypt",
         "EnableDebug",
         "ResponsiveMode",
+        "SmartStart",
         "TrackersListURL",
         "UseTrackerMirrors",
         "EnableWebTorrent",
@@ -316,6 +317,7 @@ async fn restricts_administration_and_persists_filters() -> Result<()> {
     fields["ForceEncrypt"] = json!(true);
     fields["DisableUpload"] = json!(false);
     fields["ResponsiveMode"] = json!(true);
+    fields["SmartStart"] = json!(true);
     assert_eq!(fields["DisablePEX"], false);
     fields["DisablePEX"] = json!(true);
     fields["CacheSize"] = json!(32 * MIB);
@@ -340,6 +342,7 @@ async fn restricts_administration_and_persists_filters() -> Result<()> {
     assert_eq!(saved["ForceEncrypt"], false);
     assert_eq!(saved["DisableUpload"], true);
     assert_eq!(saved["ResponsiveMode"], false);
+    assert_eq!(saved["SmartStart"], false);
     server
         .post(
             "/settings",

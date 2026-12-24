@@ -9,11 +9,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use librqbit::{ManagedTorrent, Session};
+use librqbit::{FileStream, ManagedTorrent, Session};
 use parking_lot::Mutex;
 use serde::Serialize;
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
+    io::AsyncReadExt,
     sync::{OwnedSemaphorePermit, Semaphore},
     time::timeout,
 };
@@ -25,6 +25,7 @@ use crate::{config::Settings, metainfo::File};
 // Each piece in the lookahead window participates in priority and eviction
 // checks. Bound that work even for a large disk cache with tiny pieces.
 const MAX_AHEAD_PIECES: u64 = 1024;
+const SMART_START_WAIT: Duration = Duration::from_secs(1);
 
 fn read_ahead_bytes(capacity: u64, piece_length: u64, percent: u32) -> u64 {
     (capacity * u64::from(percent) / 100).clamp(1, piece_length * MAX_AHEAD_PIECES)
@@ -171,12 +172,33 @@ impl Live {
     }
 
     pub async fn reader(self: &Arc<Self>, file: &File, offset: u64, length: u64) -> Result<Reader> {
+        self.playback_reader(file, offset, length, Vec::new(), false)
+            .await
+    }
+
+    pub(crate) async fn playback_reader(
+        self: &Arc<Self>,
+        file: &File,
+        offset: u64,
+        length: u64,
+        mut parked: Vec<Reader>,
+        smart_start: bool,
+    ) -> Result<Reader> {
+        // Even a one-piece cache can hand off its slot. Keep the old streams
+        // registered until the new window protects overlapping partial pieces.
+        let slot = parked
+            .first_mut()
+            .filter(|reader| Arc::ptr_eq(self, &reader.live))
+            .and_then(|reader| reader.slot.split(1));
         let ahead = self.read_ahead.min(length.max(1));
-        self.open(file, offset, length, ahead, false).await
+        let mut reader = self.open(file, offset, length, ahead, false, slot).await?;
+        drop(parked);
+        reader.smart_start = smart_start && !self.responsive;
+        Ok(reader)
     }
 
     pub async fn park(self: &Arc<Self>, file: &File, offset: u64, length: u64) -> Result<Reader> {
-        self.open(file, offset, length, length, true).await
+        self.open(file, offset, length, length, true, None).await
     }
 
     async fn open(
@@ -186,6 +208,7 @@ impl Live {
         length: u64,
         ahead: u64,
         background: bool,
+        slot: Option<OwnedSemaphorePermit>,
     ) -> Result<Reader> {
         ensure!(
             offset <= file.length && length <= file.length - offset,
@@ -193,12 +216,15 @@ impl Live {
         );
         // A cancelled preload or seek can still own the last permit until
         // its task runs again. Give it a chance to release the stream.
-        let slot = timeout(
-            Duration::from_millis(500),
-            self.slots.clone().acquire_owned(),
-        )
-        .await
-        .context(super::TORRENT_READER_LIMIT)??;
+        let slot = match slot {
+            Some(slot) => slot,
+            None => timeout(
+                Duration::from_millis(500),
+                self.slots.clone().acquire_owned(),
+            )
+            .await
+            .context(super::TORRENT_READER_LIMIT)??,
+        };
         let server_slot = self.limits.reserve(background)?;
         let mut stream = timeout(
             self.timeout,
@@ -234,7 +260,8 @@ impl Live {
             position,
             remaining: length,
             ahead,
-            _slot: slot,
+            smart_start: false,
+            slot,
             _server_slot: server_slot,
         })
     }
@@ -244,24 +271,44 @@ impl Live {
 pub struct Reader {
     id: u64,
     live: Arc<Live>,
-    stream: Box<dyn AsyncRead + Send + Unpin>,
+    stream: Box<FileStream>,
     position: u64,
     remaining: u64,
     ahead: u64,
-    _slot: OwnedSemaphorePermit,
+    smart_start: bool,
+    slot: OwnedSemaphorePermit,
     _server_slot: OwnedSemaphorePermit,
 }
 
 impl Reader {
+    pub(crate) fn has_partial_data(&self) -> bool {
+        self.live
+            .cache
+            .has_partial_in(self.position, self.remaining)
+    }
+
     pub async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.remaining.min(buf.len() as u64) as usize;
         if n == 0 {
             return Ok(0);
         }
+        let read = async {
+            let buf = &mut buf[..n];
+            if self.smart_start {
+                if let Ok(result) = timeout(SMART_START_WAIT, self.stream.read(buf)).await {
+                    return result;
+                }
+                // A cancelled AsyncReadExt::read has not consumed any bytes.
+                // Switch this reader only, without restarting its I/O timeout.
+                self.smart_start = false;
+                self.stream.enable_responsive_reads_until_hash_failure();
+            }
+            self.stream.read(buf).await
+        };
         let count = tokio::select! {
             biased;
             _ = self.live.cancel.cancelled() => return Err(io::Error::other("torrent closed")),
-            result = timeout(self.live.timeout, self.stream.read(&mut buf[..n])) => result??,
+            result = timeout(self.live.timeout, read) => result??,
         };
         if count == 0 {
             return Err(io::Error::from(io::ErrorKind::UnexpectedEof));

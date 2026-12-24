@@ -182,6 +182,13 @@ impl Piece {
         );
     }
 
+    fn pause(&mut self, peers: &mut Peers) {
+        for block in std::mem::take(&mut self.pending).into_values() {
+            block.cancel(peers);
+            self.retry.push_back(block.chunk);
+        }
+    }
+
     /// Release storage and wire requests as one operation under the torrent lock.
     fn discard(
         &self,
@@ -235,6 +242,7 @@ impl Piece {
 #[derive(Default)]
 pub(super) struct StreamRequests {
     windows: Option<Vec<Range<u32>>>,
+    pub(super) partial_header: Option<ValidPieceIndex>,
     peers: Peers,
     pieces: HashMap<ValidPieceIndex, Piece>,
     retry_alone: HashSet<ValidPieceIndex>,
@@ -341,12 +349,16 @@ impl Batch {
         piece: &mut Piece,
         peers: &mut Peers,
         credit: &mut u64,
+        waiting: Option<u32>,
     ) -> crate::Result<Option<Fill>> {
-        for block in piece.pending.values_mut() {
+        let range = waiting.map_or(0..=u32::MAX, |index| index..=index);
+        for (_, block) in piece.pending.range_mut(range) {
             let Some(action) = block.rescue(self.addr, self.now, peers, *credit) else {
                 continue;
             };
-            if piece.exclusive.is_some() && matches!(action, Rescue::Duplicate) {
+            if (waiting.is_some() || piece.exclusive.is_some())
+                && matches!(action, Rescue::Duplicate)
+            {
                 continue;
             }
             let size = block.chunk.size;
@@ -561,6 +573,18 @@ impl StreamRequests {
                 };
             }
 
+            // A large piece may have thousands of unassigned blocks. If a
+            // player is waiting for one overdue block, transfer that request
+            // first. Speculative duplicates still wait for spare capacity.
+            if preceding.is_empty()
+                && self.peers.len() > 1
+                && !piece.pending.is_empty()
+                && let Some(chunk) = state.streams.waiting_start_block(index, lengths)
+                && let Some(result) =
+                    batch.rescue(piece, &mut self.peers, &mut self.credit, Some(chunk))?
+            {
+                return Ok(result);
+            }
             let peer = self.peers.get_mut(&addr).unwrap();
             if let Some(result) = batch.fill_available(piece, index, peer, tracker)? {
                 return Ok(result);
@@ -572,13 +596,14 @@ impl StreamRequests {
             if self.peers.len() > 1
                 && !piece.pending.is_empty()
                 && tracker.chunks().get_have_pieces().as_slice()[preceding].all()
-                && let Some(result) = batch.rescue(piece, &mut self.peers, &mut self.credit)?
+                && let Some(result) =
+                    batch.rescue(piece, &mut self.peers, &mut self.credit, None)?
             {
                 return Ok(result);
             }
         }
 
-        if self.pieces.is_empty() || self.peers.len() == 1 {
+        if self.pieces.is_empty() || self.peers.len() == 1 || self.partial_header.is_some() {
             Ok(Fill::Wait)
         } else {
             Ok(Fill::Retry)
@@ -655,10 +680,19 @@ impl StreamRequests {
     pub(super) fn prune(&mut self, state: &TorrentStateLive, tracker: &mut PieceTracker) {
         self.prune_after_write = false;
         let windows = self.windows.insert(state.streams.windows(&state.lengths));
+        // While idle, retain at most the single piece used for a header probe.
+        // The next window takes precedence even with a one-piece cache.
+        if windows.iter().any(|window| !window.is_empty()) {
+            self.partial_header = None;
+        }
         let wanted = |index: &ValidPieceIndex| windows.iter().any(|w| w.contains(&index.get()));
         self.retry_alone.retain(wanted);
         self.pieces.retain(|index, piece| {
             if wanted(index) {
+                return true;
+            }
+            if self.partial_header == Some(*index) {
+                piece.pause(&mut self.peers);
                 return true;
             }
             match piece.discard(*index, state, tracker, &mut self.peers) {

@@ -182,6 +182,19 @@ pub struct Args {
     #[arg(long, requires_all = ["ssl", "sslcert"])]
     pub sslkey: Option<PathBuf>,
 
+    /// Renew the local self-signed certificate and reload external TLS files automatically.
+    #[arg(
+        long,
+        env = "CRAB_AUTO_RELOAD_CERTS",
+        requires = "ssl",
+        action = clap::ArgAction::Set,
+        num_args = 0..=1,
+        require_equals = true,
+        default_value_t = true,
+        default_missing_value = "true"
+    )]
+    pub auto_reload_certs: bool,
+
     /// Redirect HTTP to HTTPS.
     #[arg(long, requires = "ssl", conflicts_with = "https_only")]
     pub force_https: bool,
@@ -520,6 +533,7 @@ pub struct Settings {
     pub reader_read_a_head: u32,
     pub preload_cache: u32,
     pub adaptive_preload: bool,
+    pub smart_start: bool,
     pub use_disk: bool,
     pub torrents_save_path: PathBuf,
     pub remove_cache_on_drop: bool,
@@ -594,6 +608,7 @@ impl Default for Settings {
             reader_read_a_head: 95,
             preload_cache: 50,
             adaptive_preload: cfg!(target_os = "android"),
+            smart_start: false,
             use_disk: false,
             torrents_save_path: PathBuf::new(),
             remove_cache_on_drop: true,

@@ -76,7 +76,16 @@ function playerStatus(session) {
   if (method?.startsWith('copy-')) parts.push(tr('Исходное видео · ') + method.slice(5).toUpperCase())
   else if (method) parts.push('H.264 · ' + method)
   if (toneMap) parts.push(tr('HDR в SDR'))
-  if (!session.ready) parts.push(tr('Подготовка потока…'))
+  if (!session.ready) {
+    const probing = session.mode === 'hls' && !session.id
+    parts.push(probing ? tr('Проверка дорожек…') : tr('Подготовка потока…'))
+  } else if (session.waiting) {
+    parts.push(tr('Буферизация…'))
+  }
+  if ((!session.ready || session.waiting) && current?.hash === session.hash) {
+    parts.push('↓ ' + bytes(current.download_speed) + tr('/с'))
+    parts.push(tr('Пиров: ') + (current.active_peers || 0))
+  }
   $('playback-status').textContent = parts.join(' · ')
 }
 
@@ -240,9 +249,13 @@ function observeVideo(session) {
   on(video, 'pause', () => savePosition(session, true))
   on(video, 'ended', () => savePosition(session, true))
   on(video, 'waiting', () => {
-    if (session.ready && !session.failed) $('playback-status').textContent = tr('Буферизация…')
+    session.waiting = true
+    playerStatus(session)
   })
-  on(video, 'playing', () => playerStatus(session))
+  on(video, 'playing', () => {
+    session.waiting = false
+    playerStatus(session)
+  })
 
   // Wait for the restored frame before play(). WebKit can otherwise
   // acknowledge playback while the clock is still stuck on the first seek.
@@ -250,6 +263,7 @@ function observeVideo(session) {
     if (session.ready || session.failed || video.readyState < 2 || video.seeking) return
     if (session.position > 0 && Math.abs(video.currentTime - session.position) > 0.5) return
     session.ready = true
+    session.waiting = false
     viewed.set(session.file.id, Math.floor(video.currentTime))
     drawFiles()
     playerStatus(session)
@@ -314,7 +328,7 @@ async function play(file, url, options = {}) {
   $('send-cast').hidden = !server.cast || !window.isSecureContext || !window.BroadcastChannel
   $('copy-playback').disabled = mode === 'hls'
   $('playing').textContent = file.path.split('/').pop()
-  $('playback-status').textContent = mode === 'hls' ? tr('Проверка дорожек…') : tr('Подготовка потока…')
+  playerStatus(session)
   if (session.resume) {
     $('player').scrollIntoView({ block: 'start' })
     video.focus({ preventScroll: true })

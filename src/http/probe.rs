@@ -46,11 +46,7 @@ pub async fn probe(
     Path((hash, id)): Path<(String, String)>,
 ) -> Result<Json<Value>> {
     let hash = hash_id(&hash).map_err(ApiError::bad)?;
-    let active = app
-        .library
-        .acquire(&hash)
-        .await
-        .map_err(|_| ApiError::missing())?;
+    let active = app.acquire(&hash).await?;
     let meta = active.metadata().await.map_err(ApiError::timeout)?;
     let id = media::file_id(&meta, Some(&id))?;
     let file = meta.file(id).cloned().ok_or_else(ApiError::missing)?;
@@ -88,18 +84,18 @@ impl Input {
         );
         let app = app.clone();
         let file = file.clone();
-        let route =
-            Router::new().route(
-                &path,
-                get(move |method: Method, headers: HeaderMap| {
-                    let app = app.clone();
-                    let file = file.clone();
-                    let active = active.clone();
-                    async move {
-                        media::serve_file(&app, active, &file, &method, &headers, playback).await
-                    }
-                }),
-            );
+        let route = Router::new().route(
+            &path,
+            get(move |method: Method, headers: HeaderMap| {
+                let app = app.clone();
+                let file = file.clone();
+                let active = active.clone();
+                async move {
+                    let usage = playback.map_or(media::FileUse::Probe, media::FileUse::Player);
+                    media::serve_file(&app, active, &file, &method, &headers, usage).await
+                }
+            }),
+        );
         let task = tokio::spawn(async move { axum::serve(server, route).await });
         Ok(Self {
             url,

@@ -206,11 +206,7 @@ pub async fn single(
             .ok_or_else(|| ApiError::bad("hash is required"))?,
     )
     .map_err(ApiError::bad)?;
-    let active = app
-        .library
-        .acquire(&hash)
-        .await
-        .map_err(|_| ApiError::missing())?;
+    let active = app.acquire(&hash).await?;
     let meta = active.metadata().await.map_err(ApiError::timeout)?;
     render(&app, &meta, &params, &uri, &headers, &method)
 }

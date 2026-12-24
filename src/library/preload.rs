@@ -17,6 +17,7 @@ use crate::{
 // External players buffer at their own resume position after probing the
 // container. Warm only the header and index before handing them the URL.
 const EXTERNAL_PRELOAD_LIMIT: u64 = 8 * MIB;
+const SMART_START_PRELOAD: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(super) struct Preload {
@@ -31,6 +32,11 @@ pub(super) struct Preload {
 }
 
 impl Preload {
+    fn can_hand_off(&self) -> bool {
+        !self.parked.is_empty()
+            && (self.loaded > 0 || self.parked.iter().any(Reader::has_partial_data))
+    }
+
     fn stop(&mut self, keep_progress: bool) {
         self.cancel.cancel();
         self.parked.clear();
@@ -48,21 +54,28 @@ impl Active {
         self.preload.lock().stop(false);
     }
 
-    /// Keep a warm next episode through seeks and HLS segment requests
-    /// only when it leaves enough space for foreground reads.
-    pub fn prepare_reader(&self, live: &Live, playing: Option<usize>) {
+    /// Pass matching windows to the new reader. Keep a warm next episode
+    /// through seeks only if it leaves enough room for foreground reads.
+    pub fn prepare_reader(&self, live: &Live, playing: Option<usize>) -> Vec<Reader> {
         let mut state = self.preload.lock();
-        let same = playing == Some(state.index);
-        let slots = live.cache.capacity / live.cache.piece_length;
-        if same || state.pieces > slots / 2 || state.pieces + live.playback_pieces() >= slots {
-            state.stop(same);
+        if playing == Some(state.index) {
+            // Removing the last scheduling window discards unfinished pieces.
+            // Transfer its ownership to the player before cancelling the wait.
+            let parked = std::mem::take(&mut state.parked);
+            state.stop(true);
+            return parked;
         }
+        let slots = live.cache.capacity / live.cache.piece_length;
+        if state.pieces > slots / 2 || state.pieces + live.playback_pieces() >= slots {
+            state.stop(false);
+        }
+        Vec::new()
     }
 }
 
 impl Library {
     pub async fn preload(self: &Arc<Self>, active: &Arc<Active>, file: File) -> Result<()> {
-        self.preload_for_player(active, file, false).await
+        self.preload_for_player(active, file, false, false).await
     }
 
     pub(crate) async fn preload_for_player(
@@ -70,11 +83,14 @@ impl Library {
         active: &Arc<Active>,
         file: File,
         external: bool,
+        video: bool,
     ) -> Result<()> {
         let settings = self.settings();
+        let smart_start = video && settings.smart_start;
+        let adaptive = settings.adaptive_preload || smart_start;
         let mut wanted = (settings.capacity(&self.args) * u64::from(settings.preload_cache) / 100)
             .min(file.length);
-        if external && settings.adaptive_preload {
+        if external && adaptive {
             wanted = wanted.min(EXTERNAL_PRELOAD_LIMIT);
         }
         if wanted == 0 {
@@ -118,28 +134,36 @@ impl Library {
                 ..Default::default()
             };
         }
+        let wait = if smart_start {
+            settings.timeout().min(SMART_START_PRELOAD)
+        } else {
+            settings.timeout()
+        };
         let active = active.clone();
         tokio::spawn(async move {
+            let warming = warm(&active, &live, &file, head, tail, adaptive, &cancel);
             let result = tokio::select! {
                 _ = cancel.cancelled() => return,
-                result = timeout(
-                    settings.timeout(),
-                    warm(&active, &live, &file, head, tail, settings.adaptive_preload, &cancel),
-                ) => result,
+                result = timeout(wait, warming) => result,
             };
             let mut state = active.preload.lock();
-            if !cancel.is_cancelled() {
-                state.busy = false;
-                active.touch();
-                match result {
-                    Ok(Ok(readers)) => state.parked = readers,
-                    _ => {
-                        // PRISMA stops waiting for a stalled preload only when
-                        // stat is working and preload_size has returned to zero.
-                        state.stop(false);
-                        tracing::debug!("preload stopped before reaching target");
-                    }
-                }
+            if cancel.is_cancelled() {
+                return;
+            }
+            state.busy = false;
+            active.touch();
+            if matches!(result, Ok(Ok(()))) {
+                return;
+            }
+            if result.is_err() && state.can_hand_off() {
+                // Keep downloading through the handoff. Report verified bytes
+                // only, including zero when the first piece is partial.
+                state.target = state.loaded;
+            } else {
+                // PRISMA stops waiting for a stalled preload only when
+                // stat is working and preload_size has returned to zero.
+                state.stop(false);
+                tracing::debug!("preload stopped before reaching target");
             }
         });
         Ok(())
@@ -189,7 +213,7 @@ async fn warm(
     tail: u64,
     adaptive: bool,
     cancel: &CancellationToken,
-) -> Result<Vec<Reader>> {
+) -> Result<()> {
     // Park both windows through the handoff to the player. Advancing a reader
     // releases the verified pieces behind it to the progressive scheduler.
     let tail_offset = file.offset + file.length - tail;
@@ -200,9 +224,16 @@ async fn warm(
         0
     };
     let started = Instant::now();
-    let mut readers = vec![live.park(file, 0, head).await?];
-    if tail > 0 {
-        readers.push(live.park(file, file.length - tail, tail).await?);
+    for (offset, length) in [(0, head), (file.length - tail, tail)] {
+        if length == 0 {
+            continue;
+        }
+        let reader = live.park(file, offset, length).await?;
+        let mut state = active.preload.lock();
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        state.parked.push(reader);
     }
     loop {
         let changed = live.cache.changed.notified();
@@ -218,7 +249,7 @@ async fn warm(
         {
             let mut state = active.preload.lock();
             if cancel.is_cancelled() {
-                return Ok(Vec::new());
+                return Ok(());
             }
             state.loaded = loaded;
             if ready {
@@ -226,7 +257,7 @@ async fn warm(
             }
         }
         if ready {
-            return Ok(readers);
+            return Ok(());
         }
         changed.await;
     }

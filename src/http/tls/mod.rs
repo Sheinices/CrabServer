@@ -1,4 +1,6 @@
 mod certificate;
+#[cfg(test)]
+mod tests;
 
 use std::{
     net::SocketAddr,
@@ -67,25 +69,34 @@ impl Source {
         }
     }
 
-    async fn load(&self, app: &App, regenerate: bool) -> anyhow::Result<Validated> {
+    async fn load(&self, app: &App) -> anyhow::Result<Validated> {
         let args = &app.library.args;
         let paths = self.paths(args);
-        if matches!(self, Self::SelfSigned) && (regenerate || !paths.cert.try_exists()?) {
-            ensure!(
-                !args.rdb,
-                "read-only mode requires an existing certificate and key"
-            );
-            let pair = Pair::generate(&app.addresses)?;
-            let valid = pair.verify(self.clone()).await?;
-            pair.save(paths.cert.clone(), valid.public.chain.clone())
-                .await?;
-            warn!(path = %paths.cert.display(), "generated a local self-signed certificate");
-            return Ok(valid);
+        let pair = Pair::read(&paths.cert, &paths.key).await?;
+        if matches!(self, Self::SelfSigned) && args.auto_reload_certs && !args.rdb {
+            return pair.verify_or_renew(app, &paths.cert).await;
         }
-        Pair::read(&paths.cert, &paths.key)
-            .await?
-            .verify(self.clone())
-            .await
+        pair.verify(self.clone()).await
+    }
+
+    async fn load_or_create(&self, app: &App) -> anyhow::Result<Validated> {
+        let args = &app.library.args;
+        if matches!(self, Self::SelfSigned) {
+            let path = self.paths(args).cert;
+            if let Err(error) = tokio::fs::symlink_metadata(&path).await {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(error.into());
+                }
+                ensure!(
+                    !args.rdb,
+                    "read-only mode requires an existing certificate and key"
+                );
+                let valid = Pair::issue(app, &path, None).await?;
+                warn!(path = %path.display(), "generated a local self-signed certificate");
+                return Ok(valid);
+            }
+        }
+        self.load(app).await
     }
 }
 
@@ -106,7 +117,7 @@ pub async fn start(app: &App) -> anyhow::Result<RustlsConfig> {
         app.library.store.load("tls_source")?
     };
     let valid = source
-        .load(app, false)
+        .load_or_create(app)
         .await
         .context("load TLS certificate and key")?;
     let manager = Manager {
@@ -125,9 +136,13 @@ impl Manager {
         *current = valid.public;
     }
 
-    /// Keep serving the last valid pair while external files are replaced.
+    /// Keep serving the last valid pair during renewal or replacement.
     /// The lock also prevents an old refresh from reverting an API update.
     pub async fn refresh(&self, app: &App) {
+        let args = &app.library.args;
+        if !args.auto_reload_certs {
+            return;
+        }
         let Ok(mut last) = self.edit.try_lock() else {
             return;
         };
@@ -135,13 +150,18 @@ impl Manager {
             return;
         }
         *last = Instant::now();
-        let source = self.public.read().source.clone();
-        if let Source::User(_) = source {
-            match source.load(app, false).await {
-                Ok(new) if new.public.chain != self.public.read().chain => self.activate(new),
-                Ok(_) => {}
-                Err(error) => warn!(%error, "could not reload the TLS files"),
+        let source = {
+            let current = self.public.read();
+            match &current.source {
+                Source::User(_) => current.source.clone(),
+                Source::SelfSigned if !args.rdb && current.renewal_due() => Source::SelfSigned,
+                _ => return,
             }
+        };
+        match source.load(app).await {
+            Ok(new) if new.public.chain != self.public.read().chain => self.activate(new),
+            Ok(_) => {}
+            Err(error) => warn!(%error, "could not reload the TLS files"),
         }
     }
 }
@@ -153,9 +173,12 @@ pub async fn status(
     let args = &app.library.args;
     let local = peer.ip().to_canonical().is_loopback();
     let editable = args.ssl && !args.rdb && args.sslcert.is_none();
-    let cert = match app.tls.get() {
-        Some(tls) => tls.public.read().info.clone(),
-        None => json!({"source": "none", "trusted": false}),
+    let (cert, automation) = match app.tls.get() {
+        Some(tls) => {
+            let current = tls.public.read();
+            (current.info.clone(), current.automation(args))
+        }
+        None => (json!({"source": "none", "trusted": false}), "off"),
     };
     Json(json!({
         "enabled": args.ssl,
@@ -167,6 +190,7 @@ pub async fn status(
         "http_media": args.http_media,
         "read_only": args.rdb,
         "cert_from_flags": args.sslcert.is_some(),
+        "cert_update": automation,
         "can_set_paths": editable && local,
         "can_upload": editable && (local || app.secure),
         "cert": cert
@@ -245,13 +269,13 @@ pub async fn change(
                 ));
             }
             Source::User(paths)
-                .load(&app, false)
+                .load(&app)
                 .await
                 .map_err(ApiError::bad)?
         }
-        "/ssl/selfsigned" => Source::SelfSigned.load(&app, false).await?,
+        "/ssl/selfsigned" => Source::SelfSigned.load_or_create(&app).await?,
         "/ssl/regenerate" if previous == Source::SelfSigned => {
-            Source::SelfSigned.load(&app, true).await?
+            Pair::issue(&app, &previous.paths(args).cert, None).await?
         }
         _ => {
             return Err(conflict(

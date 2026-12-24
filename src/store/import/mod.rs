@@ -138,6 +138,7 @@ fn import(
                 settings.lpd_ipv6 = false;
                 settings.force_encrypt = false;
                 settings.responsive_mode = false;
+                settings.smart_start = false;
                 settings.enable_debug = false;
                 settings.disable_upnp = true;
                 settings.trackers_list_url.clear();

@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     net::Ipv4Addr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -248,6 +248,7 @@ async fn maintenance(app: App) {
 async fn import_folder(library: Arc<Library>, path: PathBuf) {
     let mut known = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_secs(5));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
         if let Err(error) = read_directory(&library, &path, &mut known).await {
@@ -256,13 +257,20 @@ async fn import_folder(library: Arc<Library>, path: PathBuf) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TorrentFile {
+    Checked { modified: SystemTime, size: u64 },
+    Retry,
+}
+
 async fn read_directory(
-    library: &Arc<Library>,
-    path: &std::path::Path,
-    known: &mut HashMap<PathBuf, SystemTime>,
+    library: &Library,
+    path: &Path,
+    known: &mut HashMap<PathBuf, TorrentFile>,
 ) -> Result<()> {
     let mut entries = tokio::fs::read_dir(path).await?;
     let mut current = HashMap::with_capacity(known.len());
+    let mut retry = Vec::new();
     while let Some(entry) = entries.next_entry().await? {
         let path = entry.path();
         if !path
@@ -271,26 +279,131 @@ async fn read_directory(
         {
             continue;
         }
-        let info = entry.metadata().await?;
-        if !info.is_file() || info.len() > MAX_META as u64 {
+        let previous = known.get(&path).copied();
+        if previous == Some(TorrentFile::Retry) {
+            retry.push(path);
             continue;
         }
-        let modified = info.modified()?;
-        current.insert(path.clone(), modified);
-        if known.get(&path) == Some(&modified) {
-            continue;
+        match import_candidate(library, &path, previous).await {
+            Ok(Some(state)) => {
+                current.insert(path, state);
+            }
+            Ok(None) => {}
+            Err(_) => retry.push(path),
         }
-        let mut data = Vec::with_capacity(info.len() as usize);
-        tokio::fs::File::open(&path)
-            .await?
-            .take(MAX_META as u64 + 1)
-            .read_to_end(&mut data)
-            .await?;
-        match Metadata::parse(data.into()) {
-            Ok(meta) => library.import_file(meta).await?,
-            Err(error) => warn!(%error, path = %path.display(), "invalid torrent file"),
+    }
+
+    // Retry once after healthy files. Permission changes need not change mtime.
+    for path in retry {
+        match import_candidate(library, &path, Some(TorrentFile::Retry)).await {
+            Ok(Some(state)) => {
+                current.insert(path, state);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                if known.get(&path) != Some(&TorrentFile::Retry) {
+                    warn!(%error, path = %path.display(), "cannot import torrent, will retry");
+                }
+                current.insert(path, TorrentFile::Retry);
+            }
         }
     }
     *known = current;
     Ok(())
+}
+
+async fn import_candidate(
+    library: &Library,
+    path: &Path,
+    previous: Option<TorrentFile>,
+) -> Result<Option<TorrentFile>> {
+    let info = tokio::fs::symlink_metadata(path).await?;
+    if !info.is_file() || info.len() > MAX_META as u64 {
+        return Ok(None);
+    }
+    let state = TorrentFile::Checked {
+        modified: info.modified()?,
+        size: info.len(),
+    };
+    if previous == Some(state) {
+        return Ok(Some(state));
+    }
+    let mut data = Vec::with_capacity(info.len() as usize);
+    tokio::fs::File::open(path)
+        .await?
+        .take(MAX_META as u64 + 1)
+        .read_to_end(&mut data)
+        .await?;
+    match Metadata::parse(data.into()) {
+        Ok(meta) => library.import_file(meta).await?,
+        Err(error) if previous == Some(TorrentFile::Retry) => {
+            // Avoid reparsing the same corrupt data on every scan.
+            warn!(%error, path = %path.display(), "invalid torrent file");
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(Some(state))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::HashMap, fs};
+
+    use super::{Args, Library, Result, TorrentFile, read_directory};
+
+    #[tokio::test]
+    async fn watched_folder_imports_healthy_files_and_retries_unreadable_ones() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let watched = dir.path().join("watched");
+        fs::create_dir(&watched)?;
+        for index in 100..108 {
+            let torrent = format!(
+                "d4:infod6:lengthi5e4:name7:{index}.mp412:piece lengthi16384e6:pieces20:12345678901234567890ee"
+            );
+            fs::write(watched.join(format!("{index}.torrent")), torrent)?;
+        }
+        let blocked = fs::read_dir(&watched)?.nth(2).unwrap()?.path();
+        let original = fs::metadata(&blocked)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000))?;
+        }
+        #[cfg(windows)]
+        let lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&blocked)?
+        };
+        // A privileged test runner may retain read access despite mode 000.
+        let denied = fs::File::open(&blocked).is_err();
+        let broken = watched.join("broken.torrent");
+        fs::write(&broken, b"not a torrent")?;
+        let library = Library::open(Args::local(0, dir.path().join("data"))?)?;
+        let mut known = HashMap::new();
+        for _ in 0..2 {
+            read_directory(&library, &watched, &mut known).await?;
+            assert_eq!(library.list().len(), if denied { 7 } else { 8 });
+            assert_eq!(known.get(&blocked) == Some(&TorrentFile::Retry), denied);
+            assert!(matches!(
+                known.get(&broken),
+                Some(TorrentFile::Checked { .. })
+            ));
+        }
+        #[cfg(unix)]
+        fs::set_permissions(&blocked, original.permissions())?;
+        #[cfg(windows)]
+        drop(lock);
+        assert_eq!(fs::metadata(&blocked)?.modified()?, original.modified()?);
+        read_directory(&library, &watched, &mut known).await?;
+        assert_eq!(library.list().len(), 8);
+        assert!(library.list().iter().all(|item| item.in_database()));
+        fs::remove_file(&broken)?;
+        read_directory(&library, &watched, &mut known).await?;
+        assert!(!known.contains_key(&broken));
+        library.shutdown().await;
+        Ok(())
+    }
 }

@@ -134,7 +134,8 @@ async function run(directory) {
   const url = 'wss://127.0.0.1:' + https.address().port + '/announce'
   const { file, hash } = torrent(url)
   const binary = process.env.CRAB_TEST_BIN || resolve(__dirname, '../target/debug/crabserver')
-  const child = spawn(binary, ['--path', directory, '--port', '0', '--allow-local-sources'], {
+  const args = ['--ip', '127.0.0.1', '--path', directory, '--port', '0', '--allow-local-sources']
+  const child = spawn(binary, args, {
     env: { ...process.env, SSL_CERT_FILE: cert, RUST_LOG: 'crabserver=info' },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -181,9 +182,21 @@ async function run(directory) {
     assert.match(log, base)
     const address = log.match(base)[0]
     const request = async (path, body) => {
+      // Identify local panel requests and let fetch set the multipart boundary.
+      const headers = {}
+      let payload = body
+      if (body !== undefined) {
+        headers.Origin = address
+        if (!(body instanceof FormData)) {
+          headers['Content-Type'] = 'application/json'
+          payload = JSON.stringify(body)
+        }
+      }
+
       const response = await fetch(address + path, {
-        method: body ? 'POST' : 'GET',
-        body: body instanceof FormData ? body : body && JSON.stringify(body),
+        method: body === undefined ? 'GET' : 'POST',
+        headers,
+        body: payload,
         signal: AbortSignal.timeout(20000),
       })
       if (!response.ok) throw new Error(path + ' ' + response.status + ' ' + await response.text())

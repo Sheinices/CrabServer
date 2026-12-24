@@ -103,18 +103,15 @@ pub async fn torrents(
             let active = library
                 .add(source, req.labels, req.save_to_db)
                 .await
-                .map_err(ApiError::bad)?;
+                .map_err(ApiError::add_torrent)?;
             let status = library.status(&active.hash).ok_or_else(ApiError::missing)?;
             return selected(status);
         }
         "get" => {
             app.ensure_enabled()?;
             let hash = req.hash()?;
-            library
-                .acquire(&hash)
-                .await
-                .map_err(|_| ApiError::missing())?;
-            let status = library.status(&hash).ok_or_else(ApiError::missing)?;
+            let active = app.acquire(&hash).await?;
+            let status = library.status(&active.hash).ok_or_else(ApiError::missing)?;
             return selected(status);
         }
         "playlink" => {
@@ -211,7 +208,7 @@ pub async fn upload(State(app): State<App>, mut form: Multipart) -> Result<Respo
             .library
             .add(source, labels.clone(), save)
             .await
-            .map_err(ApiError::bad)?;
+            .map_err(ApiError::add_torrent)?;
         statuses.push(
             app.library
                 .status(&active.hash)

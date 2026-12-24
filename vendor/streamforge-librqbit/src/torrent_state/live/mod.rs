@@ -707,6 +707,13 @@ impl TorrentStateLive {
     pub fn get_uploaded_bytes(&self) -> u64 {
         self.stats.uploaded_bytes.load(Ordering::Relaxed)
     }
+
+    pub(super) fn retain_partial_header(&self, index: ValidPieceIndex) {
+        self.lock_write("retain partial header")
+            .stream_requests
+            .partial_header = Some(index);
+    }
+
     pub(crate) fn notify_progressive_reader_changed(&self) {
         if self.is_progressive_mode() {
             let mut state = self.lock_write("prune stream requests");
@@ -2331,6 +2338,7 @@ impl PeerHandler {
                     }
                 }
                 false => {
+                    state.streams.note_hash_failure();
                     warn!(
                         id = state.shared.id,
                         info_hash = ?state.shared.info_hash,

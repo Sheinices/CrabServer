@@ -62,6 +62,49 @@ async function checkStartup(page, { address, request }) {
   assert.deepEqual(saved.MDNSInterfaces, [])
 }
 
+async function checkSmartStart(page, { address, request }) {
+  const before = await request('/settings', { action: 'get' })
+  assert.equal(before.SmartStart, false)
+  await page.goto(address + '/#settings/general')
+  const toggle = page.locator('[name=SmartStart]')
+  await toggle.waitFor()
+  assert.equal(await toggle.isChecked(), false)
+  await toggle.check()
+  await save(page, 'config')
+  const saved = await request('/settings', { action: 'get' })
+  assert.equal(saved.SmartStart, true)
+  assert.equal(saved.AdaptivePreload, before.AdaptivePreload)
+  assert.equal(saved.ResponsiveMode, false)
+
+  await page.reload()
+  await toggle.waitFor()
+  assert.ok(await toggle.isChecked())
+  await toggle.uncheck()
+  await save(page, 'config')
+  assert.equal((await request('/settings', { action: 'get' })).SmartStart, false)
+}
+
+async function checkBatchUpload(page, { address, request }) {
+  const file = (id, valid) => {
+    const torrent = 'd4:infod6:lengthi5e4:name7:' + id +
+      '.mp412:piece lengthi16384e6:pieces20:01234567890123456789ee'
+    return {
+      name: id + '.torrent',
+      mimeType: 'application/x-bittorrent',
+      buffer: Buffer.from(valid ? torrent : 'invalid'),
+    }
+  }
+  await page.goto(address + '/#add')
+  await page.locator('#choose').waitFor()
+  await page.locator('#files').setInputFiles([file('100', true), file('101', false), file('102', true)])
+  const notice = page.locator('#notice')
+  await notice.waitFor()
+  assert.match(await notice.textContent(), /101\.torrent/)
+  const list = await request('/torrents', { action: 'list' })
+  assert.deepEqual(list.map(item => item.name).sort(), ['100.mp4', '102.mp4'])
+  assert.ok(await page.locator('#choose').isEnabled())
+}
+
 async function checkMovento(page, { address }) {
   const name = 'Кино & 100% #1.mkv'
   const torrent = 'd4:infod6:lengthi1e4:name' + Buffer.byteLength(name) + ':' +
@@ -98,12 +141,14 @@ async function main() {
       page.on('pageerror', error => errors.push(error.message))
       await withServer(['--offline', '--lan'], async server => {
         await checkBonjour(page, server)
+        await checkSmartStart(page, server)
+        await checkBatchUpload(page, server)
         await checkMovento(page, server)
       })
       const args = ['--offline', '--lan', '--mdns-hostname', 'Cinema.local', '--mdns-interface', 'en0']
       await withServer(args, server => checkStartup(page, server))
       assert.deepEqual(errors, [])
-      console.log(engine.name(), 'Bonjour settings, startup overrides and Movento link OK')
+      console.log(engine.name(), 'Bonjour, startup overrides, Smart start, batch uploads and Movento link OK')
     } finally {
       await browser.close()
     }

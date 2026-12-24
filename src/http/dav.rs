@@ -184,10 +184,14 @@ pub async fn handle(
     let (Some(file), Some(hash)) = (node.file, node.hash) else {
         return Ok((StatusCode::METHOD_NOT_ALLOWED, DAV).into_response());
     };
-    let active = app
-        .library
-        .acquire(&hash)
-        .await
-        .map_err(|_| ApiError::missing())?;
-    media::serve_file(&app, active, &file, &method, &headers, Some(access)).await
+    let active = app.acquire(&hash).await?;
+    media::serve_file(
+        &app,
+        active,
+        &file,
+        &method,
+        &headers,
+        media::FileUse::WebDav(access),
+    )
+    .await
 }
