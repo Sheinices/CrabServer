@@ -72,6 +72,7 @@ impl Entry {
 pub struct Active {
     pub hash: String,
     metadata: OnceLock<Result<Arc<Metadata>, String>>,
+    metadata_leases: Arc<()>,
     metadata_from_peers: bool,
     ready: Notify,
     touched: Mutex<Instant>,
@@ -104,6 +105,7 @@ impl Active {
         Self {
             hash,
             metadata,
+            metadata_leases: Arc::new(()),
             metadata_from_peers,
             ready: Notify::new(),
             touched: Mutex::new(Instant::now()),
@@ -115,6 +117,16 @@ impl Active {
 
     pub fn touch(&self) {
         *self.touched.lock() = Instant::now();
+    }
+
+    /// Keep the file list through idle cleanup without pinning a cache, peers
+    /// or the torrent itself after an explicit drop.
+    pub(crate) fn retain_metadata(&self) -> Arc<()> {
+        self.metadata_leases.clone()
+    }
+
+    fn metadata_in_use(&self) -> bool {
+        Arc::strong_count(&self.metadata_leases) > 1
     }
 
     pub(crate) fn has_file(&self, index: usize) -> bool {
@@ -159,11 +171,14 @@ impl Active {
             .is_none_or(|live| Arc::strong_count(live) == 1 + parked)
     }
 
+    fn take_live(&self) -> Option<Arc<Live>> {
+        self.stop_preload();
+        self.live.write().take()
+    }
+
     async fn close(&self) {
         self.cancel.cancel();
-        self.stop_preload();
-        let live = self.live.write().take();
-        if let Some(live) = live {
+        if let Some(live) = self.take_live() {
             live.close().await;
         }
     }
@@ -581,9 +596,7 @@ impl Library {
                 if self.engine.reserved_bytes() + needed <= budget {
                     break;
                 }
-                other.stop_preload();
-                let live = other.live.write().take();
-                if let Some(live) = live {
+                if let Some(live) = other.take_live() {
                     live.close().await;
                 }
             }
@@ -642,7 +655,13 @@ impl Library {
             }
             // Only our reference and the library entry may remain.
             if closing.idle() && Arc::strong_count(closing) == 2 {
-                self.detach(Some(&closing.hash), true).await;
+                if closing.metadata_in_use() {
+                    if let Some(live) = closing.take_live() {
+                        live.close().await;
+                    }
+                } else {
+                    self.detach(Some(&closing.hash), true).await;
+                }
                 self.changed();
                 return;
             }
@@ -756,8 +775,7 @@ impl Library {
                         // Retry lazily with the new sources, never on every poll.
                         active.cancel.cancel();
                     }
-                    active.stop_preload();
-                    active.live.write().take()
+                    active.take_live()
                 })
                 .collect();
             for live in lives {
@@ -793,19 +811,27 @@ impl Library {
         self.engine.expire_peers();
         let timeout = self.settings().timeout();
         let mut closing = Vec::new();
+        let mut disconnected = Vec::new();
         self.entries.write().retain(|_, entry| {
             if let Some(active) = entry.active.as_ref() {
                 if Arc::strong_count(active) > 1 || !active.idle() {
                     active.touch();
                 } else if active.touched.lock().elapsed() >= timeout {
+                    if active.metadata_in_use() {
+                        disconnected.extend(active.take_live());
+                        return true;
+                    }
                     closing.extend(entry.deactivate());
                     return entry.saved;
                 }
             }
             true
         });
-        if !closing.is_empty() {
+        if !closing.is_empty() || !disconnected.is_empty() {
             self.changed();
+            for live in disconnected {
+                live.close().await;
+            }
             for active in closing {
                 active.close().await;
             }

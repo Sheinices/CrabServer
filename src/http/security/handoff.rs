@@ -126,7 +126,7 @@ impl Source {
         let ticket = sessions::secret_token()?;
         let mut state = app.security.state.lock();
         let grants = self.grants(&mut state).ok_or_else(sessions::forbidden)?;
-        grants.tickets.retain(|_, entry| entry.grant.live());
+        grants.expire_tickets();
         if grants.tickets.len() >= MAX_TICKETS {
             return Err(ApiError::busy("too many active playback links"));
         }
@@ -135,6 +135,7 @@ impl Source {
             Ticket {
                 ip,
                 grant: Grant::new(&active, app.secure, None, Some(index)),
+                _metadata: active.retain_metadata(),
             },
         );
         Ok(Link {
@@ -147,6 +148,7 @@ impl Source {
 struct Ticket {
     ip: IpAddr,
     grant: Grant,
+    _metadata: Arc<()>,
 }
 
 #[derive(Default)]
@@ -156,6 +158,10 @@ pub(super) struct Grants {
 }
 
 impl Grants {
+    pub(super) fn expire_tickets(&mut self) {
+        self.tickets.retain(|_, entry| entry.grant.live());
+    }
+
     fn select(
         &mut self,
         active: &Arc<Active>,

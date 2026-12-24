@@ -105,8 +105,21 @@ pub(super) fn request(path: &str) -> Option<Value> {
         "/torrents" => object(
             &["action"],
             json!({
-                "action": actions(&["summary", "list", "get", "magnet", "add", "set", "drop", "rem", "drop_active", "wipe"]),
+                "action": actions(&[
+                    "summary", "list", "get", "playlink", "magnet", "add", "set",
+                    "drop", "rem", "drop_active", "wipe",
+                ]),
                 "hash": hash(),
+                "file_index": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Для playlink укажите id файла из file_stats."
+                },
+                "player_ip": {
+                    "type": "string",
+                    "description": "Для playlink укажите IPv4 или IPv6 плеера.",
+                    "example": "198.51.100.11"
+                },
                 "link": {"type": "string", "description": "Для add укажите magnet, info hash или URL .torrent."},
                 "save_to_db": flag,
                 "title": text,

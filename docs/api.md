@@ -98,7 +98,7 @@ curl -fsS -D - -H 'Range: bytes=0-4095' "$url&play" -o /dev/null
 | `POST /cast/close/{id}` | Отзывает разрешение и закрывает соответствующий HLS-сеанс |
 | `GET /version` | Имя, версия, адреса, возможности, права клиента и состояние кэша |
 | `GET /mediabase` | Поле `base` для построения ссылок плеера с учётом `--public-url` и `--http-media` |
-| `POST /torrents` | `list`, `summary`, `add`, `get`, `magnet`, `set`, `drop`, `drop_active`, `rem`, `wipe` |
+| `POST /torrents` | `list`, `summary`, `add`, `get`, `playlink`, `magnet`, `set`, `drop`, `drop_active`, `rem`, `wipe` |
 | `POST /torrent/upload` | Multipart с одним или несколькими файлами `file`, полями `save`, `title`, `poster`, `category` и `data`. До 8 МиБ на файл, до 32 файлов и около 16 МиБ суммарно |
 | `POST /cache` | `{"action":"stats","hash":"…"}` возвращает карту кэша и позиции чтения. Не запускает раздачу и не продлевает время простоя. При `"peers":true` добавляет список соединений, только для администратора |
 | `POST /cache` | `{"action":"get","hash":"…"}` возвращает `Capacity`, `Filled`, `Pieces`, `Readers` и `Torrent`. Для неактивного кэша возможен ответ `{}` |
@@ -168,6 +168,19 @@ curl -fsS "$base/torrents" --json "{\"action\":\"drop\",\"hash\":\"$hash\"}"
 - `GET /gst/settings` возвращает активный движок, `config` и `defaults`. В нативном режиме администратору также доступны версия и путь к модулю в `runtime`. [Список параметров](gstreamer.md#параметры-gstreamer) включает настройки видео, звука, сеанса и источника.
 - В `POST /gst/settings` можно менять отдельные поля, например `{"action":"set","config":{"TranscodeH265":false,"HDRToSDR":false}}`. Неверный тип или значение вне диапазона отклоняет весь запрос с HTTP 400. Новый запрос `master.m3u8` применит сохранённые значения. При `Source=play` неизвестная раздача вернёт 404. При `Source=stream` допускается открытие по info hash без сохранения, кроме режима `--rdb`.
 - Для нативного режима заголовок `X-CrabServer-Video` в ответе `master.m3u8` показывает фактический выбор между `copy-h264`, `copy-h265`, `copy-av1`, `copy-vp9`, `x264` и `videotoolbox`. При передаче оригинала в плейлисте указано исходное разрешение, если оно известно.
+
+### Временная ссылка на файл
+
+При наличии заголовка `X-CrabServer-Playback: ticket-v1` в ответе на `add`
+или `get` можно запросить временное разрешение на просмотр. Отправьте
+`POST /torrents` с действием `playlink` по HTTPS с правами пользователя.
+Укажите `hash` активной раздачи, `file_index` из `file_stats` и `player_ip`
+в формате IPv4 или IPv6. Передайте полученный `ticket` в запросе
+`/stream?link=<hash>&index=<file_index>&play&ticket=<ticket>`.
+
+На запуск отводится 120 секунд. Чтение и перемотка продлевают доступ.
+Ссылка действует для одного файла и IP. Режим `strict_playback` отключает
+временные ссылки. Исключите `ticket` из журналов и общих кэшей.
 
 ## Устройства и каталог
 

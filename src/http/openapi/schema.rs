@@ -110,7 +110,10 @@ fn operation(method: &str, path: &str, tag: &str, summary: &str) -> Value {
         }
         ("get", "/shutdown") => "Запрос останавливает процесс. Доступен только администратору.",
         ("post", "/torrents") => {
-            "Для add требуется link. Для get, magnet, set, drop и rem требуется hash. Команда drop освобождает кэш, rem удаляет запись, wipe очищает всю библиотеку."
+            "Для add требуется link. Для get, magnet, set, drop и rem требуется hash. \
+             Команда playlink принимает hash, file_index и player_ip и возвращает ticket и expires_in в секундах. \
+             Для неё нужны HTTPS и права пользователя или администратора. \
+             Команда drop освобождает кэш, rem удаляет запись, wipe очищает всю библиотеку."
         }
         ("post", "/settings") => {
             "Команда defaults только возвращает исходные значения. Команда def сбрасывает настройки. Через set передайте изменённые поля в sets. Команда discovery возвращает администратору доступные интерфейсы Bonjour, автоматическое имя и параметры запуска."
@@ -174,6 +177,14 @@ fn parameters(method: &str, path: &str) -> Vec<Value> {
         "/stream" => {
             query("link", true, &text);
             query("index", false, &index);
+            query(
+                "ticket",
+                false,
+                &json!({
+                    "type": "string",
+                    "description": "Временное разрешение от playlink для одного файла и IP. Передайте вместе с play."
+                }),
+            );
             query(
                 "preload",
                 false,
@@ -332,6 +343,14 @@ fn responses(method: &str, path: &str) -> Value {
     if path == "/echo" {
         success["headers"] = json!({"X-CrabServer-Version": {"schema": {"type": "string"}}});
         success["content"]["text/plain"]["example"] = json!(crate::VERSION);
+    }
+    if path == "/torrents" {
+        success["headers"] = json!({
+            "X-CrabServer-Playback": {
+                "description": "В ответе на add или get сообщает о поддержке playlink.",
+                "schema": {"type": "string", "enum": ["ticket-v1"]}
+            }
+        });
     }
     if path == "/stream" {
         success["content"]["audio/x-mpegurl"] = json!({"schema": {"type": "string"}});

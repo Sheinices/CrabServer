@@ -5356,7 +5356,7 @@ curl -fsS -D - -H 'Range: bytes=0-4095' &quot;$url&amp;play&quot; -o /dev/null
 </tr>
 <tr>
 <td><code>POST /torrents</code></td>
-<td><code>list</code>, <code>summary</code>, <code>add</code>, <code>get</code>, <code>magnet</code>, <code>set</code>, <code>drop</code>, <code>drop_active</code>, <code>rem</code>, <code>wipe</code></td>
+<td><code>list</code>, <code>summary</code>, <code>add</code>, <code>get</code>, <code>playlink</code>, <code>magnet</code>, <code>set</code>, <code>drop</code>, <code>drop_active</code>, <code>rem</code>, <code>wipe</code></td>
 </tr>
 <tr>
 <td><code>POST /torrent/upload</code></td>
@@ -5450,6 +5450,16 @@ curl -fsS &quot;$base/torrents&quot; --json &quot;{\&quot;action\&quot;:\&quot;d
 <li>В <code>POST /gst/settings</code> можно менять отдельные поля, например <code>{&quot;action&quot;:&quot;set&quot;,&quot;config&quot;:{&quot;TranscodeH265&quot;:false,&quot;HDRToSDR&quot;:false}}</code>. Неверный тип или значение вне диапазона отклоняет весь запрос с HTTP 400. Новый запрос <code>master.m3u8</code> применит сохранённые значения. При <code>Source=play</code> неизвестная раздача вернёт 404. При <code>Source=stream</code> допускается открытие по info hash без сохранения, кроме режима <code>--rdb</code>.</li>
 <li>Для нативного режима заголовок <code>X-CrabServer-Video</code> в ответе <code>master.m3u8</code> показывает фактический выбор между <code>copy-h264</code>, <code>copy-h265</code>, <code>copy-av1</code>, <code>copy-vp9</code>, <code>x264</code> и <code>videotoolbox</code>. При передаче оригинала в плейлисте указано исходное разрешение, если оно известно.</li>
 </ul>
+<h3 id="api--временная-ссылка-на-файл">Временная ссылка на файл</h3>
+<p>При наличии заголовка <code>X-CrabServer-Playback: ticket-v1</code> в ответе на <code>add</code>
+или <code>get</code> можно запросить временное разрешение на просмотр. Отправьте
+<code>POST /torrents</code> с действием <code>playlink</code> по HTTPS с правами пользователя.
+Укажите <code>hash</code> активной раздачи, <code>file_index</code> из <code>file_stats</code> и <code>player_ip</code>
+в формате IPv4 или IPv6. Передайте полученный <code>ticket</code> в запросе
+<code>/stream?link=&lt;hash&gt;&amp;index=&lt;file_index&gt;&amp;play&amp;ticket=&lt;ticket&gt;</code>.</p>
+<p>На запуск отводится 120 секунд. Чтение и перемотка продлевают доступ.
+Ссылка действует для одного файла и IP. Режим <code>strict_playback</code> отключает
+временные ссылки. Исключите <code>ticket</code> из журналов и общих кэшей.</p>
 <h2 id="api--устройства-и-каталог">Устройства и каталог</h2>
 <p>Для <a href="#usage--найти-сервер-без-ввода-ip">настройки Bonjour</a> администратор
 может отправить в <code>POST /settings</code> запрос <code>{&quot;action&quot;:&quot;discovery&quot;}</code>. Ответ

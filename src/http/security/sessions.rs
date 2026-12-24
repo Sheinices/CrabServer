@@ -138,6 +138,7 @@ impl State {
                 visit.identity.revoked.cancel();
                 return false;
             }
+            visit.handoffs.expire_tickets();
             true
         });
     }

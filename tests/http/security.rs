@@ -476,6 +476,11 @@ async fn backend_can_issue_a_private_stream_for_a_different_player_ip() -> Resul
             .header("X-Real-IP", backend)
             .basic_auth(OWNER, Some(PASSWORD))
     };
+    post("/settings")
+        .json(&json!({"action": "set", "sets": {"TorrentDisconnectTimeout": 1}}))
+        .send()
+        .await?
+        .error_for_status()?;
     let form = Form::new().part(
         "file",
         Part::bytes(seed.torrent.to_vec()).file_name("sample.torrent"),
@@ -507,7 +512,10 @@ async fn backend_can_issue_a_private_stream_for_a_different_player_ip() -> Resul
 
     let issue = |ip: &str, index: usize| {
         post("/torrents").json(&json!({
-            "action": "playlink", "hash": hash, "file_index": index, "player_ip": ip,
+            "action": "playlink",
+            "hash": hash,
+            "file_index": index,
+            "player_ip": ip,
         }))
     };
     let response = issue(viewer, 1).send().await?.error_for_status()?;
@@ -539,6 +547,24 @@ async fn backend_can_issue_a_private_stream_for_a_different_player_ip() -> Resul
     let part = read(&url, viewer).send().await?;
     assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(part.bytes().await?[..], data(123, 256));
+
+    // A short peer timeout can free the cache before the next player request.
+    // The same link must still work without another add or metadata lookup.
+    assert!(server.app.library.engine.reserved_bytes() > 0);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    server.app.maintain().await;
+    assert_eq!(server.app.library.engine.reserved_bytes(), 0);
+    let resumed = read(&url, viewer).send().await?;
+    assert_eq!(resumed.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(resumed.bytes().await?[..], data(123, 256));
+
+    // Closing a separate HLS session may also release the idle cache.
+    let library = &server.app.library;
+    let active = library.active(hash).unwrap();
+    library.release_idle(&active).await;
+    drop(active);
+    assert_eq!(library.engine.reserved_bytes(), 0);
+    assert!(library.active(hash).is_some());
 
     // Independent viewers use the same backend account. The ordinary picker
     // only retains four selections and must not evict their links.
@@ -590,6 +616,135 @@ async fn backend_can_issue_a_private_stream_for_a_different_player_ip() -> Resul
         }
         assert_eq!(read(&url, viewer).send().await?.status(), denied);
     }
+    // Revoking the links also releases the last metadata lease.
+    let active = library.active(hash).unwrap();
+    library.release_idle(&active).await;
+    assert!(library.active(hash).is_none());
+    drop(active);
+    server.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backend_links_share_range_slots_and_follow_device_revocation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let seed = Seeder::new(16 * MIB as usize + 457).await?;
+    let peer = seed.addr.to_string();
+    let args = [
+        "--memory-mib",
+        "2",
+        "--peer",
+        &peer,
+        "--trusted-proxy",
+        "127.0.0.1",
+        "--public-url",
+        "https://media.example.org",
+    ];
+    let server = protected(&dir, &args).await?;
+    let form = Form::new().part(
+        "file",
+        Part::bytes(seed.torrent.to_vec()).file_name("sample.torrent"),
+    );
+    let uploaded: Value = server
+        .client
+        .post(server.url("/torrent/upload"))
+        .basic_auth(OWNER, Some(PASSWORD))
+        .multipart(form)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let hash = uploaded["hash"].as_str().unwrap();
+    change(
+        &server,
+        json!({
+            "action": "create",
+            "name": "backend",
+            "password": NEW,
+            "role": "user",
+            "max_streams": 1,
+        }),
+    )
+    .await?;
+    let device = change(
+        &server,
+        json!({
+            "action": "issue",
+            "name": "backend",
+            "label": "Media service",
+            "role": "user",
+        }),
+    )
+    .await?;
+    let viewer = change(
+        &server,
+        json!({
+            "action": "issue",
+            "name": "backend",
+            "label": "TV",
+            "role": "viewer",
+        }),
+    )
+    .await?;
+    let issue = |device: &Value, ip: &str| {
+        server
+            .client
+            .post(server.url("/torrents"))
+            .header("X-Real-IP", "192.0.2.10")
+            .bearer_auth(device["token"].as_str().unwrap())
+            .json(&json!({
+                "action": "playlink",
+                "hash": hash,
+                "file_index": 1,
+                "player_ip": ip,
+            }))
+    };
+    let a = "2001:db8::11";
+    let b = "198.51.100.12";
+    assert_eq!(
+        issue(&viewer, a).send().await?.status(),
+        StatusCode::FORBIDDEN
+    );
+    let one: Value = issue(&device, a)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let two: Value = issue(&device, b)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let read = |ip: &str, item: &Value| {
+        let token = item["ticket"].as_str().unwrap();
+        let url = server.url(&format!("/stream?link={hash}&index=1&play&ticket={token}"));
+        server.client.get(url).header("X-Real-IP", ip)
+    };
+    let first = read(a, &one).send().await?.error_for_status()?;
+    let part = read(a, &one).header("Range", "bytes=0-31").send().await?;
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        read(b, &two).send().await?.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    change(
+        &server,
+        json!({
+            "action": "revoke", "name": "backend", "id": device["id"],
+        }),
+    )
+    .await?;
+    assert_eq!(
+        read(a, &one).send().await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        read(b, &two).send().await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    drop(first);
     server.stop().await
 }
 

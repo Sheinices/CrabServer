@@ -463,6 +463,7 @@ const englishStrings = Object.freeze({
   'Остановка активных раздач': 'Stop active torrents',
   'Очистка библиотеки': 'Clear library',
   'Получение magnet-ссылки': 'Get magnet link',
+  'Выдача ссылки для плеера': 'Issue a playback link',
   'Управление раздачами': 'Manage torrents',
   'Проверка сервера': 'Server check',
   'Сброс настроек': 'Reset settings',
