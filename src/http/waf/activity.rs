@@ -3,7 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    net::{IpAddr, SocketAddr},
+    net::IpAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -11,15 +11,15 @@ use std::{
 use axum::{
     Extension, Json,
     body::Bytes,
-    extract::{ConnectInfo, Query, State},
+    extract::{Query, State},
     http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    Action, ApiError, App, Result, Site, agents::Client, decode, protection::Mode,
-    request::playback,
+    Action, ApiError, App, RequestClient, Result, Site, agents::Client, current_ip, decode,
+    protection::Mode, request::playback,
 };
 
 const CAPACITY: usize = 2048;
@@ -223,7 +223,7 @@ impl<'a> Group<'a> {
 
 pub(in crate::http) async fn activity(
     State(app): State<App>,
-    ConnectInfo(remote): ConnectInfo<SocketAddr>,
+    Extension(client): Extension<RequestClient>,
     Query(mut filters): Query<Filters>,
 ) -> Result<Json<Value>> {
     let limit = filters.limit.unwrap_or(60);
@@ -245,7 +245,7 @@ pub(in crate::http) async fn activity(
     }
     filters.q = filters.q.trim().to_lowercase();
     let now = Instant::now();
-    let current = remote.ip().to_canonical();
+    let current = current_ip(client)?;
     let mode = app.filter.active.read().config.protection.journal;
     let bans = app.filter.defense.lock().list(now);
     let events: Vec<_> = {
@@ -351,7 +351,7 @@ enum Command {
 
 pub(in crate::http) async fn control(
     State(app): State<App>,
-    ConnectInfo(remote): ConnectInfo<SocketAddr>,
+    Extension(client): Extension<RequestClient>,
     Extension(action): Extension<Action>,
     body: Bytes,
 ) -> Result<Json<Value>> {
@@ -364,7 +364,7 @@ pub(in crate::http) async fn control(
         Command::Ban { ip, minutes } => {
             let ip = ip.to_canonical();
             action.block(ip, Some(minutes));
-            if !can_ban(ip, remote.ip().to_canonical()) || !(1..=1440).contains(&minutes) {
+            if !can_ban(ip, current_ip(client)?) || !(1..=1440).contains(&minutes) {
                 return Err(ApiError::bad(
                     "Нужен другой удалённый IP и срок от 1 до 1440 минут.",
                 ));

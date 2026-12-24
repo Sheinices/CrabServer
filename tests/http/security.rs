@@ -67,19 +67,31 @@ async fn only_a_configured_proxy_can_supply_a_single_client_address() -> Result<
         let options = ["--trusted-proxy", local];
         let server = protected(&dir, if trusted { &options } else { &[] }).await?;
         for (addresses, expected) in [
+            (vec![], local),
             (vec![remote], if trusted { remote } else { local }),
+            (
+                vec!["::ffff:192.0.2.42"],
+                if trusted { remote } else { local },
+            ),
+            (
+                vec!["2001:db8::1"],
+                if trusted { "2001:db8::1" } else { local },
+            ),
             (vec![remote, "192.0.2.18"], local),
             (vec!["192.0.2.42,192.0.2.18"], local),
             (vec!["::1"], local),
         ] {
-            let mut request = server
-                .client
-                .get(server.url("/security"))
-                .basic_auth(OWNER, Some(PASSWORD));
-            for address in addresses {
-                request = request.header("X-Real-IP", address);
-            }
-            let response = request.send().await?.error_for_status()?;
+            let get = |path: &str| {
+                let mut request = server
+                    .client
+                    .get(server.url(path))
+                    .basic_auth(OWNER, Some(PASSWORD));
+                for &address in &addresses {
+                    request = request.header("X-Real-IP", address);
+                }
+                request
+            };
+            let response = get("/security").send().await?.error_for_status()?;
             let report: Value = response.json().await?;
             let current = report["sessions"]
                 .as_array()
@@ -88,10 +100,74 @@ async fn only_a_configured_proxy_can_supply_a_single_client_address() -> Result<
                 .find(|entry| entry["current"] == true)
                 .unwrap();
             assert_eq!(current["ip"], expected);
+            let response = get("/waf/activity").send().await?.error_for_status()?;
+            let journal: Value = response.json().await?;
+            assert_eq!(journal["current_ip"], expected);
         }
         server.stop().await?;
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn waf_protects_the_current_administrator_behind_a_trusted_proxy() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let server = protected(&dir, &["--trusted-proxy", "127.0.0.1"]).await?;
+    let admin = "192.0.2.42";
+    let other = "192.0.2.43";
+    for ip in [admin, other] {
+        server
+            .client
+            .get(server.url("/echo"))
+            .header("X-Real-IP", ip)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+
+    let journal: Value = server
+        .client
+        .get(server.url("/waf/activity"))
+        .basic_auth(OWNER, Some(PASSWORD))
+        .header("X-Real-IP", admin)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let clients = journal["clients"].as_array().unwrap();
+    for (ip, can_ban) in [(admin, false), (other, true)] {
+        let visitor = clients.iter().find(|row| row["ip"] == ip).unwrap();
+        assert_eq!(visitor["can_ban"], can_ban);
+    }
+
+    let post = |path: &str| {
+        server
+            .client
+            .post(server.url(path))
+            .basic_auth(OWNER, Some(PASSWORD))
+            .header("X-Real-IP", admin)
+    };
+    for ip in [admin, "::ffff:192.0.2.42"] {
+        let response = post("/waf/control")
+            .json(&json!({"action": "ban", "ip": ip, "minutes": 5}))
+            .send()
+            .await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    let response = post("/waf?checked=true")
+        .json(&json!({"whitelist": "", "blacklist": admin, "referers": ""}))
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(response.text().await?.contains(admin));
+    post("/waf?checked=true")
+        .json(&json!({"whitelist": admin, "blacklist": "", "referers": ""}))
+        .send()
+        .await?
+        .error_for_status()?;
+    server.stop().await
 }
 
 #[tokio::test]

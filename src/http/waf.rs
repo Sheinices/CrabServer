@@ -3,17 +3,12 @@ mod agents;
 mod protection;
 mod request;
 
-use std::{
-    collections::HashSet,
-    net::{IpAddr, SocketAddr},
-    sync::Arc,
-    time::Instant,
-};
+use std::{collections::HashSet, net::IpAddr, sync::Arc, time::Instant};
 
 use axum::{
-    Json,
+    Extension, Json,
     body::Bytes,
-    extract::{ConnectInfo, Query, State},
+    extract::{Query, State},
     http::HeaderMap,
 };
 use ipnet::IpNet;
@@ -28,7 +23,7 @@ use protection::{Defense, Protection, TRAPS};
 pub(super) use activity::{activity, control};
 pub(super) use request::{Action, Trace};
 
-use super::{ApiError, App, Result, decode};
+use super::{ApiError, App, Result, decode, security::sessions::Client as RequestClient};
 use crate::{
     config::{Args, parse_player_origin},
     store::Store,
@@ -502,9 +497,16 @@ pub struct Options {
     checked: bool,
 }
 
-pub async fn update(
+// Use the same address the security guard resolved for the journal and access rules.
+fn current_ip(client: RequestClient) -> Result<IpAddr> {
+    client
+        .ip
+        .ok_or_else(|| ApiError::bad("Не удалось определить IP-адрес клиента."))
+}
+
+pub(super) async fn update(
     State(app): State<App>,
-    ConnectInfo(remote): ConnectInfo<SocketAddr>,
+    Extension(client): Extension<RequestClient>,
     Query(options): Query<Options>,
     headers: HeaderMap,
     body: Bytes,
@@ -530,7 +532,7 @@ pub async fn update(
                 warning.line
             )));
         }
-        let ip = remote.ip().to_canonical();
+        let ip = current_ip(client)?;
         if !next.permits(Some(ip), &headers) {
             return Err(ApiError::bad(format!(
                 "Правила закроют доступ к панели с вашего адреса {ip}. Проверьте IP, домены и правила User-Agent."
