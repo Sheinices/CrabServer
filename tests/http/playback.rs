@@ -27,6 +27,7 @@ async fn streaming_api_seek_parallel_and_restart() -> Result<()> {
     let status = server.upload(seed.torrent.clone()).await?;
     let hash = status["hash"].as_str().unwrap().to_owned();
     assert_eq!(status["title"], "Тест №1");
+    assert_eq!(status["category"], "movie");
     assert_eq!(status["file_stats"][0]["id"], 1);
     assert_eq!(status["bytes_read"], 0, "uploaded metainfo is local");
     let url = server.url(&format!("/play/{hash}/1"));
@@ -218,6 +219,7 @@ async fn magnet_reports_peer_metadata_before_crabindex_opens_a_file() -> Result<
     let info_len = meta.info_bytes().len() as u64;
     for _ in 0..2 {
         let status = get().await?;
+        assert_eq!(status["category"], "crabindex");
         assert_eq!(status["file_stats"][0]["id"], 1);
         assert_eq!(status["bytes_read"], info_len);
         assert_eq!(status["bytes_read_data"], 0);
@@ -527,8 +529,9 @@ async fn multiple_episodes_webdav_subtitles_and_disk_cache() -> Result<()> {
     };
     let categories = dav("/dav/").send().await?;
     assert_eq!(categories.status(), StatusCode::MULTI_STATUS);
-    assert!(categories.text().await?.contains("/dav/other/"));
-    let folder = "/dav/other/Тест%20№1/Season/";
+    assert_eq!(torrent["category"], "tv");
+    assert!(categories.text().await?.contains("/dav/tv/"));
+    let folder = "/dav/tv/Тест%20№1/Season/";
     let listing = dav(folder).send().await?;
     assert_eq!(listing.status(), StatusCode::MULTI_STATUS);
     let xml = listing.text().await?;

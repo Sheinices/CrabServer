@@ -41,11 +41,22 @@ struct Request {
     #[serde(default)]
     timecode: f64,
     sets: Option<Value>,
-    #[serde(flatten)]
-    labels: Labels,
+    title: Option<String>,
+    category: Option<String>,
+    poster: Option<String>,
+    data: Option<String>,
 }
 
 impl Request {
+    fn into_labels(self) -> Labels {
+        Labels {
+            title: self.title.unwrap_or_default(),
+            category: self.category.unwrap_or_default(),
+            poster: self.poster.unwrap_or_default(),
+            data: self.data.unwrap_or_default(),
+        }
+    }
+
     fn hash(&self) -> Result<String> {
         hash_id(&self.hash).map_err(ApiError::bad)
     }
@@ -100,8 +111,9 @@ pub async fn torrents(
             app.ensure_enabled()?;
             let _slot = app.imports.try_acquire().map_err(ApiError::busy)?;
             let source = app.resolve_link(&req.link).await.map_err(ApiError::bad)?;
+            let save = req.save_to_db;
             let active = library
-                .add(source, req.labels, req.save_to_db)
+                .add(source, req.into_labels(), save)
                 .await
                 .map_err(ApiError::add_torrent)?;
             let status = library.status(&active.hash).ok_or_else(ApiError::missing)?;
@@ -130,11 +142,14 @@ pub async fn torrents(
         "set" => {
             app.writable()?;
             let hash = req.hash()?;
-            req.labels.validate().map_err(ApiError::bad)?;
+            // Editing a title alone must not switch a manual category to auto.
+            let keep_category = req.category.is_none();
+            let labels = req.into_labels();
+            labels.validate().map_err(ApiError::bad)?;
             if !library.contains(&hash) {
                 return Err(ApiError::missing());
             }
-            library.set(&hash, req.labels).await?;
+            library.set_labels(&hash, labels, keep_category).await?;
         }
         "rem" | "drop" => {
             if req.action == "rem" {

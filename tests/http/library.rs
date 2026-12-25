@@ -1,6 +1,135 @@
 use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn temporary_magnet_updates_its_category_when_episode_files_arrive() -> Result<()> {
+    use crabserver::metainfo::Metadata;
+
+    let seed = Seeder::from_files(vec![
+        ("S01E01.mkv", data(0, 4096)),
+        ("S01E02.mkv", data(1, 4096)),
+    ])
+    .await?;
+    let hash = Metadata::parse(seed.torrent.clone())?.hash;
+    let dir = tempfile::tempdir()?;
+    let server = Server::start(dir.path(), &["--peer", &seed.addr.to_string()]).await?;
+    let added = server
+        .query(
+            "/torrents",
+            json!({
+                "action": "add",
+                "link": format!("magnet:?xt=urn:btih:{hash}&dn=Demo.1080p"),
+                "category": null,
+                "save_to_db": false
+            }),
+        )
+        .await?;
+    assert_eq!(added["saved"], false);
+    let active = server.app.library.active(&hash).unwrap();
+    tokio::time::timeout(Duration::from_secs(8), active.metadata()).await??;
+    assert!(active.live().is_none());
+    drop(active);
+
+    let item = server
+        .query("/torrents", json!({"action": "get", "hash": hash}))
+        .await?;
+    assert_eq!(item["category"], "tv");
+    assert_eq!(item["category_auto"], true);
+    let summary = server
+        .query("/torrents", json!({"action": "summary"}))
+        .await?;
+    assert_eq!(summary[0]["category"], "tv");
+    assert!(summary[0].get("file_stats").is_none());
+    for category in ["tv", "movie", "uncategorized"] {
+        let playlist = server
+            .client
+            .get(server.url(&format!("/playlistall/all.m3u?category={category}")))
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?;
+        assert_eq!(playlist.contains(&hash), category == "tv");
+    }
+    assert!(server.app.library.store.records()?.is_empty());
+    server.stop().await?;
+    seed.session.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_categories_survive_edits_and_upgrade_without_activation() -> Result<()> {
+    use crabserver::{
+        metainfo::{Metadata, Record, torrent_envelope},
+        store::Store,
+    };
+
+    let dir = tempfile::tempdir()?;
+    let info = b"d5:filesld6:lengthi5e4:pathl7:01.flaceee4:name5:Album12:piece lengthi16384e6:pieces20:12345678901234567890e";
+    let meta = Metadata::parse(torrent_envelope(info, &[]))?;
+    let hash = meta.hash;
+    let mut old = Record::new(hash.clone());
+    old.name = meta.name;
+    old.torrent_size = meta.total;
+    old.labels.title = "Альбом".into();
+    old.labels.data = "original data".into();
+    let store = Store::open(dir.path(), false)?;
+    store.put(&old, Some(meta.bytes)).await?;
+    drop(store);
+
+    for read_only in [true, false] {
+        let args: &[&str] = if read_only { &["--rdb"] } else { &[] };
+        let server = Server::start(dir.path(), args).await?;
+        for action in ["list", "summary"] {
+            let items = server.query("/torrents", json!({"action": action})).await?;
+            assert_eq!(items[0]["category"], "music");
+            assert_eq!(items[0]["category_auto"], true);
+            assert_eq!(items[0]["stat"], 5);
+            if action == "list" {
+                assert_eq!(items[0]["data"], old.labels.data);
+            }
+        }
+        assert!(server.app.library.active(&hash).is_none());
+        let stored = &server.app.library.store.records()?[0];
+        assert_eq!(stored.media_kind.is_none(), read_only);
+        assert_eq!(stored.labels, old.labels);
+        server.stop().await?;
+    }
+
+    for (category, expected) in [("custom", "custom"), ("uncategorized", ""), ("", "music")] {
+        let server = Server::start(dir.path(), &[]).await?;
+        server
+            .post(
+                "/torrents",
+                json!({"action": "set", "hash": hash, "category": category}),
+            )
+            .await?
+            .error_for_status()?;
+        server
+            .post(
+                "/torrents",
+                json!({"action": "set", "hash": hash, "title": "Новое имя"}),
+            )
+            .await?
+            .error_for_status()?;
+        assert!(server.app.library.active(&hash).is_none());
+        server.stop().await?;
+
+        let server = Server::start(dir.path(), &[]).await?;
+        let list = server.query("/torrents", json!({"action": "list"})).await?;
+        assert_eq!(list[0]["title"], "Новое имя");
+        assert_eq!(list[0]["category"], expected);
+        assert_eq!(list[0]["category_auto"], category.is_empty());
+        assert_eq!(list[0]["data"], old.labels.data);
+        let item = server
+            .query("/torrents", json!({"action": "get", "hash": hash}))
+            .await?;
+        assert_eq!(item["category"], expected);
+        server.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scanning_more_than_64_saved_torrents_keeps_playback_and_reopens_idle_entries() -> Result<()>
 {
     use crabserver::metainfo::{Metadata, torrent_envelope};

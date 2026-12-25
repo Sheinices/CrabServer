@@ -358,6 +358,7 @@ mod tests {
                 category: "movie".into(),
                 ..Default::default()
             },
+            media_kind: None,
             trackers: vec!["udp://tracker.example:90/announce".into()],
             peers: vec![],
             private: false,

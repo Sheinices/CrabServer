@@ -1,3 +1,5 @@
+mod category;
+
 use std::{cmp::Ordering, net::SocketAddr, sync::Arc};
 
 use anyhow::{Context, Result, ensure};
@@ -5,6 +7,9 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{MAX_META, MAX_TRACKERS, MIB};
+
+pub use category::MediaKind;
+pub(crate) use category::mime_name;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -27,6 +32,10 @@ fn nullable_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Er
 }
 
 impl Labels {
+    pub(crate) fn category_auto(&self) -> bool {
+        self.category.trim().is_empty()
+    }
+
     pub fn fallback(&mut self, default: &Labels) {
         if self.title.is_empty() {
             self.title.clone_from(&default.title);
@@ -34,7 +43,7 @@ impl Labels {
         if self.poster.is_empty() {
             self.poster.clone_from(&default.poster);
         }
-        if self.category.is_empty() {
+        if self.category_auto() {
             self.category.clone_from(&default.category);
         }
         if self.data.is_empty() {
@@ -59,6 +68,9 @@ pub struct Record {
     pub torrent_size: u64,
     #[serde(flatten)]
     pub labels: Labels,
+    /// File-derived information, independent of the user's editable category.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<MediaKind>,
     #[serde(default)]
     pub trackers: Vec<String>,
     #[serde(default)]
@@ -78,6 +90,7 @@ impl Record {
             name: String::new(),
             torrent_size: 0,
             labels: Labels::default(),
+            media_kind: None,
             trackers: Vec::new(),
             peers: Vec::new(),
             private: false,

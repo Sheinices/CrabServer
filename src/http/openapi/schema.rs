@@ -202,9 +202,9 @@ fn parameters(method: &str, path: &str) -> Vec<Value> {
             for flag in ["play", "stat", "m3u", "save"] {
                 query(flag, false, &json!({"type": "string", "enum": ["1"]}));
             }
-            for field in ["title", "category", "poster"] {
-                query(field, false, &text);
-            }
+            query("title", false, &text);
+            query("category", false, &body::category());
+            query("poster", false, &text);
         }
         "/playlist" => {
             query("hash", true, &body::hash());

@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{Entry, Library};
-use crate::metainfo::{File, Record};
+use crate::metainfo::File;
 
 #[derive(Debug)]
 pub(crate) enum LookupError {
@@ -42,8 +42,8 @@ fn clean(name: &str, fallback: &str) -> String {
     }
 }
 
-fn category(item: &Record) -> String {
-    clean(&item.labels.category, "other")
+fn category(entry: &Entry) -> String {
+    clean(entry.category(), "other")
 }
 
 fn children(items: &HashMap<String, Entry>, category_name: &str, active_only: bool) -> Vec<Node> {
@@ -58,8 +58,8 @@ fn children(items: &HashMap<String, Entry>, category_name: &str, active_only: bo
                     .and_then(|active| active.metadata.get())
                     .is_some_and(Result::is_ok)
         })
+        .filter(|entry| category(entry) == category_name)
         .map(|entry| &entry.record)
-        .filter(|item| category(item) == category_name)
         .map(|item| {
             let name = clean(&item.labels.title, &item.hash);
             *duplicates.entry(name.clone()).or_insert(0_u32) += 1;
@@ -94,7 +94,7 @@ fn directory(library: &Library, path: &[String]) -> Result<(Node, Vec<Node>), Lo
         let categories: BTreeMap<_, _> = items
             .values()
             .map(|entry| {
-                let name = category(&entry.record);
+                let name = category(entry);
                 (name.clone(), Node::folder(name))
             })
             .collect();
@@ -103,7 +103,7 @@ fn directory(library: &Library, path: &[String]) -> Result<(Node, Vec<Node>), Lo
             categories.into_values().collect(),
         ));
     };
-    if !items.values().any(|entry| category(&entry.record) == *cat) {
+    if !items.values().any(|entry| category(entry) == *cat) {
         return Err(LookupError::Missing);
     }
     let titles = children(&items, cat, active_only);

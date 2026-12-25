@@ -217,6 +217,7 @@ fn import(
                 timestamp: old.timestamp,
                 torrent_size: old.size,
                 labels: old.labels,
+                media_kind: None,
                 trackers,
                 private: false,
                 peers: Vec::new(),
@@ -225,6 +226,7 @@ fn import(
                 let bytes = STANDARD.decode(info)?;
                 let meta = Metadata::parse(torrent_envelope(&bytes, &record.trackers))?;
                 ensure!(meta.hash == hash, "info hash mismatch");
+                record.media_kind = Some(meta.media_kind());
                 record.name = meta.name;
                 record.torrent_size = meta.total;
                 record.private = meta.private;

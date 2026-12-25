@@ -28,6 +28,8 @@ use crate::{
     store::Viewed,
 };
 
+pub(super) use crate::metainfo::mime_name;
+
 pub type Params = HashMap<String, String>;
 
 const BUFFER: usize = 64 * 1024;
@@ -44,31 +46,6 @@ pub fn file_id(meta: &Metadata, index: Option<&str>) -> Result<usize> {
 
 pub fn mime(file: &File) -> &'static str {
     mime_name(file.basename())
-}
-
-pub(super) fn mime_name(name: &str) -> &'static str {
-    let ext = name
-        .rsplit('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match ext.as_str() {
-        "mkv" => "video/x-matroska",
-        "mka" => "audio/x-matroska",
-        "ts" | "m2ts" | "mts" => "video/mp2t",
-        "avi" => "video/x-msvideo",
-        "m4v" => "video/mp4",
-        "m4a" => "audio/mp4",
-        "flac" => "audio/flac",
-        "ac3" => "audio/ac3",
-        "dts" => "audio/vnd.dts",
-        "vtt" => "text/vtt",
-        "srt" => "application/x-subrip",
-        _ => mime_guess::from_ext(&ext)
-            .first_raw()
-            .filter(|s| s.starts_with("video/") || s.starts_with("audio/"))
-            .unwrap_or("application/octet-stream"),
-    }
 }
 
 pub fn check_size(app: &App, file: &File) -> Result<()> {

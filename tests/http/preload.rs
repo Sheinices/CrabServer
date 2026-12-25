@@ -61,7 +61,7 @@ async fn smart_start_waits_for_a_stall_and_stops_after_a_bad_hash() -> Result<()
         let first = range(&url);
         let mut peer = request_first_piece(&bad, 53).await?;
         send_block(&mut peer, 0, 0).await?;
-        let mut dav = range(&server.url("/dav/other/Тест%20№1/Demo.mp4"));
+        let mut dav = range(&server.url("/dav/movie/Тест%20№1/Demo.mp4"));
         let mut response = first.await??.error_for_status()?;
         assert!(started.elapsed() >= Duration::from_secs(1));
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);

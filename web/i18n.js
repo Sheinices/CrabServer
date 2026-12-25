@@ -97,6 +97,7 @@ const englishStrings = Object.freeze({
   'Название (необязательно)': 'Title (optional)',
   'Заполнится автоматически': 'Filled in automatically',
   'Категория': 'Category',
+  'Автоматически': 'Automatic',
   'Ссылка на постер (необязательно)': 'Poster URL (optional)',
   'Сохранить в библиотеке': 'Save to library',
   'Отмена': 'Cancel',

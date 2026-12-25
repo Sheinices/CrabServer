@@ -9,6 +9,7 @@ use crate::metainfo::{File, Labels};
 pub struct Status {
     #[serde(flatten)]
     pub labels: Labels,
+    pub category_auto: bool,
     pub hash: String,
     pub name: String,
     pub timestamp: u64,
@@ -110,8 +111,11 @@ impl Entry {
         } else {
             (5, "Torrent in db")
         };
+        let mut labels = self.record.labels.clone();
+        self.category().clone_into(&mut labels.category);
         Status {
-            labels: self.record.labels.clone(),
+            labels,
+            category_auto: self.inferred_category.is_some(),
             hash: self.record.hash.clone(),
             name: self.record.name.clone(),
             timestamp: self.record.timestamp,

@@ -42,6 +42,7 @@ impl std::error::Error for CapacityError {}
 
 struct Entry {
     record: Record,
+    inferred_category: Option<&'static str>,
     saved: bool,
     token: OnceLock<Option<Arc<str>>>,
     active: Option<Arc<Active>>,
@@ -52,12 +53,27 @@ impl Entry {
         if saved && active.is_none() {
             record.compact();
         }
+        // Resolve once per edit, not on every status poll. Keep the original
+        // labels for edits, shared links and later magnet metadata.
+        let inferred_category = record
+            .labels
+            .category_auto()
+            .then(|| record.inferred_category());
         Self {
             record,
+            inferred_category,
             saved,
             token: OnceLock::new(),
             active,
         }
+    }
+
+    fn category(&self) -> &str {
+        let category = self.record.labels.category.as_str();
+        if category == "uncategorized" {
+            return "";
+        }
+        self.inferred_category.unwrap_or(category)
     }
 
     fn deactivate(&mut self) -> Option<Arc<Active>> {
@@ -672,6 +688,15 @@ impl Library {
     }
 
     pub async fn set(&self, hash: &str, labels: Labels) -> Result<()> {
+        self.set_labels(hash, labels, false).await
+    }
+
+    pub(crate) async fn set_labels(
+        &self,
+        hash: &str,
+        labels: Labels,
+        keep_category: bool,
+    ) -> Result<()> {
         ensure!(!self.args.rdb, "read-only database");
         labels.validate()?;
         let _edit = self.edits.lock().await;
@@ -687,6 +712,9 @@ impl Library {
         let mut next = labels;
         if next.title.is_empty() {
             next.title.clone_from(&record.name);
+        }
+        if keep_category {
+            next.category = record.labels.category;
         }
         if next.data.is_empty() {
             next.data = record.labels.data;
@@ -911,6 +939,9 @@ impl Library {
 fn fill_record(record: &mut Record, metadata: &Metadata) {
     record.name.clone_from(&metadata.name);
     record.torrent_size = metadata.total;
+    record
+        .media_kind
+        .get_or_insert_with(|| metadata.media_kind());
     record.private = metadata.private;
     if record.trackers.is_empty() || metadata.private {
         record.trackers.clone_from(&metadata.trackers);

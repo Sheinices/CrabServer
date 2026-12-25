@@ -171,6 +171,7 @@ async fn secure_tracker_and_data_channel_deliver_verified_pieces_without_tcp_pee
         timestamp: 0,
         torrent_size: meta.total,
         labels: Labels::default(),
+        media_kind: None,
         trackers: vec![url],
         peers: vec![],
         private: false,

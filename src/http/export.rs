@@ -62,11 +62,14 @@ impl Export {
                     status.torrs_hash = None;
                     status.labels.data.clear();
                 } else if status.in_database() {
-                    status.labels = self
+                    // Only data was dropped by Record::compact. Keep the
+                    // category resolved for the same snapshot as the summary.
+                    status.labels.data = self
                         .records
                         .record(&status.hash)?
                         .context("missing library record")?
-                        .labels;
+                        .labels
+                        .data;
                 }
                 if !self.first {
                     out.push(b',');

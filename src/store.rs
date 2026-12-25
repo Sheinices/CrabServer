@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     config::{MIB, Settings},
-    metainfo::Record,
+    metainfo::{Metadata, Record},
 };
 
 const RECORDS: TableDefinition<&str, &[u8]> = TableDefinition::new("library");
@@ -193,18 +193,40 @@ impl Store {
     }
 
     fn load_records(&self, compact: bool) -> Result<Vec<Record>> {
-        let table = self.read()?.open_table(RECORDS)?;
-        table
-            .iter()?
-            .map(|entry| {
-                let (_, bytes) = entry?;
-                let mut record: Record = serde_json::from_slice(bytes.value())?;
-                if compact {
-                    record.compact();
+        // While building the startup index, upgrade older entries from local
+        // metainfo one at a time. A read-only server keeps the result in memory.
+        let upgrade = match self.backend.as_ref() {
+            Backend::Writable(db) if compact => Some(db.begin_write()?),
+            _ => None,
+        };
+        let read = self.read()?;
+        let table = read.open_table(RECORDS)?;
+        let blobs = read.open_table(BLOBS)?;
+        let mut records = Vec::new();
+        for entry in table.iter()? {
+            let (key, bytes) = entry?;
+            let mut record: Record = serde_json::from_slice(bytes.value())?;
+            if compact
+                && record.media_kind.is_none()
+                && let Some(blob) = blobs.get(key.value())?
+                && let Ok(meta) = Metadata::parse(Bytes::copy_from_slice(blob.value()))
+                && meta.hash == record.hash
+            {
+                record.media_kind = Some(meta.media_kind());
+                if let Some(tx) = &upgrade {
+                    tx.open_table(RECORDS)?
+                        .insert(key.value(), serde_json::to_vec(&record)?.as_slice())?;
                 }
-                Ok(record)
-            })
-            .collect()
+            }
+            if compact {
+                record.compact();
+            }
+            records.push(record);
+        }
+        if let Some(tx) = upgrade {
+            tx.commit()?;
+        }
+        Ok(records)
     }
 
     pub async fn blob(&self, hash: String) -> Result<Option<Bytes>> {

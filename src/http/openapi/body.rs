@@ -20,6 +20,14 @@ pub(super) fn hash() -> Value {
     json!({"type": "string", "description": "Info hash раздачи", "example": HASH})
 }
 
+pub(super) fn category() -> Value {
+    json!({
+        "type": "string",
+        "description": "Пустая строка включает автоматическое определение. \
+            Можно указать movie, tv, music, other, свою категорию или uncategorized для раздачи без категории."
+    })
+}
+
 fn binary() -> Value {
     json!({"type": "string", "format": "binary"})
 }
@@ -124,7 +132,7 @@ pub(super) fn request(path: &str) -> Option<Value> {
                 "save_to_db": flag,
                 "title": text,
                 "poster": text,
-                "category": text,
+                "category": category(),
                 "data": text
             }),
         ),
@@ -254,7 +262,7 @@ pub(super) fn request(path: &str) -> Option<Value> {
                 json!({
                     "file": {"type": "array", "items": binary(), "minItems": 1, "maxItems": 32},
                     "title": text,
-                    "category": text,
+                    "category": category(),
                     "poster": text,
                     "data": text,
                     "save": flag

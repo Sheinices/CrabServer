@@ -813,13 +813,14 @@ function createTorrentCard(item) {
   titleBtn.onclick = () => {
     location.hash = item.hash
   }
-  const badges = node('div', 'card-badges')
-  const catPill = node('span', 'pill cat-pill')
   const tempPill = node('span', 'pill warn-pill temp-pill', tr('Временная'))
-  badges.append(catPill, tempPill)
-  top.append(titleBtn, badges)
+  top.append(titleBtn, tempPill)
 
+  const badges = node('div', 'card-badges')
   const statusLine = node('div', 'card-status')
+  const catPill = node('span', 'pill cat-pill')
+  badges.append(statusLine, catPill)
+
   const stats = node('div', 'card-stats')
   const progress = document.createElement('progress')
   progress.className = 'card-progress'
@@ -827,7 +828,7 @@ function createTorrentCard(item) {
   progress.value = 0
   progress.hidden = true
 
-  body.append(top, statusLine, stats, progress)
+  body.append(top, badges, stats, progress)
   main.append(poster, body)
 
   const actions = node('div', 'card-actions')
@@ -1399,12 +1400,12 @@ function openEditForm() {
   edit.elements.title.value = current.title || ''
   const select = edit.elements.category
   for (const option of Array.from(select.options)) {
-    if (!['', 'movie', 'tv', 'music', 'other'].includes(option.value)) option.remove()
+    if (!Object.hasOwn(categories, option.value)) option.remove()
   }
   if (current.category && !Array.from(select.options).some(opt => opt.value === current.category)) {
     select.add(new Option(current.category, current.category))
   }
-  select.value = current.category || ''
+  select.value = current.category_auto ? '' : categoryOf(current)
   edit.elements.poster.value = current.poster || ''
   posterPickers.edit?.reset()
   posterPickers.edit?.schedule()
@@ -1765,7 +1766,7 @@ function navigate() {
   }
   if (routeState.view === 'add') {
     const preCat = lastLibraryRoute.startsWith('cat/') ? lastLibraryRoute.slice(4) : ''
-    $('add-category').value = ['movie', 'tv', 'music', 'other'].includes(preCat) ? preCat : ''
+    $('add-category').value = Object.hasOwn(categories, preCat) ? preCat : ''
   }
   if (routeState.view === 'settings') {
     $('view-settings').setAttribute('aria-busy', 'true')

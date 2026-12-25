@@ -1466,6 +1466,15 @@ tail -n 2 verified-256.jsonl
 раздачи в библиотеке. Для magnet серверу сначала нужно найти пиров
 и получить от них список файлов. В самом <code>.torrent</code> этот список уже есть.</li>
 </ol>
+<p>По умолчанию в поле <strong>Категория</strong> выбрано <strong>Автоматически</strong>. Сервер
+проверяет название и имена файлов. Например, <code>S01</code>, <code>S02E03</code> или <code>2 сезон</code>
+указывают на сериал. Остальные видео попадают в <strong>Фильмы</strong>, аудиозаписи
+в <strong>Музыку</strong>, прочие файлы в <strong>Другое</strong>. Для magnet без названия запись
+может оставаться в <strong>Без категорий</strong>, пока сервер не получит список файлов.
+Это работает и для временных раздач.</p>
+<p>Чтобы исправить категорию, нажмите на карандаш в карточке раздачи.
+Выбранную вручную категорию сервер сохранит. Можно также выбрать
+<strong>Без категорий</strong> или вернуть <strong>Автоматически</strong>.</p>
 <p>Если один из выбранных файлов повреждён или недоступен для чтения,
 панель продолжит загрузку остальных и покажет, что пришлось пропустить.</p>
 <p>Для автоматического импорта укажите папку через <code>--torrentsdir /путь/к/папке</code>.
@@ -5500,6 +5509,16 @@ curl -fsS -D - -H 'Range: bytes=0-4095' &quot;$url&amp;play&quot; -o /dev/null
 Это действует и для разрешённых сайтов. Команда <code>drop</code> для одной раздачи
 сохраняет запись в базе. Команда <code>set</code> в <code>/viewed</code> сохраняет позицию просмотра.</p>
 <p><strong>Сохранение и остановка.</strong> Команды <code>get</code> и <code>magnet</code> принимают <code>hash</code>. При <code>add</code> доступны <code>link</code>, <code>save_to_db</code>, <code>title</code>, <code>category</code>, <code>poster</code> и <code>data</code>. Команда <code>set</code> обновляет подписи по хешу. Полный <code>list</code> возвращает записи потоком в виде JSON-массива. Для быстрого списка без метаданных фильмов и файлов есть <code>summary</code>. Команда <code>drop</code> останавливает раздачу и сохраняет запись, если она была записана в базу. Команда <code>rem</code> удаляет запись. Команда <code>wipe</code> удаляет библиотеку и требует прав администратора. История просмотров хранится отдельно.</p>
+<p><strong>Категории.</strong> Если при добавлении раздачи не указать <code>category</code> или передать
+пустую строку, сервер определит категорию по названию и списку файлов.
+Для magnet результат может измениться после получения метаданных.
+В ответах <code>add</code>, <code>get</code>, <code>list</code> и <code>summary</code> поле <code>category</code> содержит текущую
+категорию, а <code>category_auto</code> указывает, определяет ли её сервер.
+Вручную можно задать <code>movie</code>, <code>tv</code>, <code>music</code>, <code>other</code> или свою категорию.
+Значение <code>uncategorized</code> оставляет раздачу без категории
+(<code>&quot;category&quot;:&quot;&quot;</code>, <code>&quot;category_auto&quot;:false</code> в ответе). Чтобы вернуть
+автоматическое определение, передайте <code>&quot;category&quot;:&quot;&quot;</code> в команде <code>set</code>.
+Если пропустить поле <code>category</code> в <code>set</code>, сервер сохранит прежний выбор.</p>
 <p><strong>Статистика для плеера.</strong> В ответе с <code>playback_file</code> проверьте <code>Hash</code>, <code>FileId</code> и <code>FileLength</code>.
 <code>Server</code> содержит название и версию. В <code>Torrent</code> передаются счётчики пиров и скорость
 <code>download_speed</code> в байтах в секунду. <code>Capacity</code>, <code>Filled</code> и <code>Verified</code> обозначают лимит,
