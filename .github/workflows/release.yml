@@ -194,10 +194,21 @@ jobs:
           path: ${{ runner.temp }}/sources
       - name: Unpack the release archive
         run: tar -xzf "$RUNNER_TEMP/sources/CrabServer-source.tar.gz" --strip-components=1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Sheinices/CrabPlay
+          ref: ${{ needs.sources.outputs.client }}
+          path: client
+          persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            client/**/*.gradle
+            client/gradle.properties
+            client/gradle/wrapper/gradle-wrapper.properties
       - name: Install Android and Rust targets
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
@@ -220,25 +231,44 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Sheinices/CrabPlay
-          ref: ${{ needs.sources.outputs.client }}
-          path: client
-          persist-credentials: false
       - name: Package the new server and ffprobe for each ABI
         env:
           SERVER_VERSION: ${{ needs.version.outputs.number }}
           SERVER_CODE: ${{ needs.version.outputs.android_code }}
         run: |
+          set -euo pipefail
           cp dist/CrabServerKit.aar dist/CrabServerKit.aar.sha256 client/app/libs/
           # Use the JNI bridge from the same revision as the native libraries.
           cp mobile/android/org/crabserver/CrabServerKit.java client/serverkit/src/main/java/org/crabserver/
           cd client
           python3 scripts/build-ffprobe.py --verify-only
-          ./gradlew --no-daemon --max-workers=3 \
-            "-PserverVersion=$SERVER_VERSION" "-PserverVersionCode=$SERVER_CODE" \
+          gradle_args=(
+            --no-daemon --max-workers=3 --console=plain
+            "-PserverVersion=$SERVER_VERSION" "-PserverVersionCode=$SERVER_CODE"
             :serverkit:assembleRelease :probe:assembleRelease
+          )
+          log="$RUNNER_TEMP/modules-gradle.log"
+          if ! ./gradlew "${gradle_args[@]}" 2>&1 | tee "$log"; then
+            # The Gradle Plugin Portal can redirect back to the same rate-limited Central host.
+            if ! grep -Eq 'https://repo\.maven\.apache\.org/maven2/.*Received status code 429 ' "$log"; then
+              exit 1
+            fi
+            echo "::warning::Maven Central returned 429. Retrying Android packaging once with Google's Central mirror."
+            mirror="$RUNNER_TEMP/central-mirror.gradle"
+            cat > "$mirror" <<'GRADLE'
+          settingsEvaluated { settings ->
+              def useMirror = { repository ->
+                  if (repository.url.host == 'repo.maven.apache.org') {
+                      repository.url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+                  }
+              }
+              settings.pluginManagement.repositories.withType(MavenArtifactRepository).all(useMirror)
+              settings.dependencyResolutionManagement.repositories.withType(MavenArtifactRepository).all(useMirror)
+          }
+          GRADLE
+            ./gradlew --init-script "$mirror" "${gradle_args[@]}"
+          fi
+
           mkdir unsigned
           cp {serverkit,probe}/build/outputs/apk/release/*-unsigned.apk unsigned/
           python3 - <<'PY'
