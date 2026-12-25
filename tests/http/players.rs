@@ -130,6 +130,8 @@ async fn web_players_negotiate_their_api_without_changing_server_identity() -> R
         "prisma.kim",
         "prisma.rip",
         "babarga.ru",
+        "bylampa.online",
+        "torrstream.online:8090",
         "mirror.player.example:8099",
     ] {
         for scheme in ["http", "https"] {
@@ -198,7 +200,7 @@ async fn web_players_negotiate_their_api_without_changing_server_identity() -> R
     for origin in [
         "https://lampa.click",
         "https://mirror.lampa.click",
-        "http://torrstream.online:8090",
+        "http://siaivo.tv:8090",
         "https://player.example/path",
         "https://user@player.example",
         "http://*.example",

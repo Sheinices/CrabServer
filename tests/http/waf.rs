@@ -26,7 +26,7 @@ async fn permanent_sites_and_tenant_boundaries_apply_before_player_access() -> R
     config["whitelist"] = json!("127.0.0.1");
     let saved = server.query("/waf?checked=true", config).await?;
     let builtins = saved["builtin_domains"].as_array().unwrap();
-    assert_eq!(builtins.len(), 35);
+    assert_eq!(builtins.len(), 33);
     assert!(
         builtins
             .windows(2)
@@ -53,7 +53,7 @@ async fn permanent_sites_and_tenant_boundaries_apply_before_player_access() -> R
         }
     }
     for raw in [
-        "torrstream.online",
+        "lampa.click",
         "//lampa-alex.ru/index.html",
         "https://a.siaivo.tv:8040/a?b=1",
         "https://zorya-tv.duckdns.org",
@@ -69,6 +69,8 @@ async fn permanent_sites_and_tenant_boundaries_apply_before_player_access() -> R
     }
     for allowed in [
         "jac.red",
+        "bylampa.online",
+        "torrstream.online",
         "pages.dev",
         "host.pages.dev",
         "other.duckdns.org",

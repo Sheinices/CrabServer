@@ -873,7 +873,7 @@ async fn authenticated_picker_can_delegate_one_video_without_opening_the_api() -
     );
     assert_eq!(
         no_auth()
-            .header("Origin", "https://torrstream.online")
+            .header("Origin", "https://lampa.click")
             .send()
             .await?
             .status(),

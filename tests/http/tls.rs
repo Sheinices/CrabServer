@@ -143,7 +143,7 @@ async fn one_port_serves_authenticated_players_and_an_https_only_panel() -> Resu
         }
         let denied = client
             .get(&version)
-            .header(header::ORIGIN, "https://torrstream.online")
+            .header(header::ORIGIN, "https://lampa.click")
             .send()
             .await?;
         assert_eq!(denied.status(), StatusCode::FORBIDDEN);

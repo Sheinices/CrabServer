@@ -316,7 +316,8 @@ mod tests {
                 request(port, "waf", origin, auth, 403);
                 request(port, "dav/", origin, auth, 403);
             }
-            http(port, "echo", "https://mirror.torrstream.online", 403);
+            http(port, "echo", "https://mirror.lampa.click", 403);
+            http(port, "echo", "https://mirror.torrstream.online", 200);
             http(port, "echo", "https://lampa.mx", 200);
             assert_eq!(stop(), Ok(0));
         }
