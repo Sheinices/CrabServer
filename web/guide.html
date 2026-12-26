@@ -6239,7 +6239,7 @@ python3 scripts/check_gst_memory.py --loops 2 --hdr --sequential --gpu-tone
 или в плеере с поддержкой TorrServer, например в <strong>PRISMA</strong>, <strong>Lampa</strong>
 или <strong>VoKino</strong>. При перемотке CrabServer в первую очередь запрашивает
 части файла с новой позиции.</p>
-<p><a href="#project--скачать">Скачать</a> · <a href="#project--linux-и-docker">Linux и Docker</a> · <a href="#project--первый-просмотр">Первый просмотр</a> ·
+<p><a href="#project--скачать">Скачать</a> · <a href="#project--openwrt">OpenWrt</a> · <a href="#project--linux-и-docker">Linux и Docker</a> · <a href="#project--первый-просмотр">Первый просмотр</a> ·
 <a href="#project--обновление">Обновление</a> · <a href="#project--сравнение-с-torrserver">Сравнение</a> · <a href="#project--руководства">Руководства</a></p>
 <h2 id="project--скачать">Скачать</h2>
 <table>
@@ -6272,6 +6272,11 @@ python3 scripts/check_gst_memory.py --loops 2 --hdr --sequential --gpu-tone
 <td><a href="#project--linux-и-docker">Мастер</a> · <a href="#linux">Вручную</a></td>
 </tr>
 <tr>
+<td>Роутеры OpenWrt</td>
+<td><a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/LITE.md" target="_blank" rel="noopener noreferrer">Lite</a> · <a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/OPENWRT.md" target="_blank" rel="noopener noreferrer">Полная версия</a></td>
+<td><a href="#project--openwrt">Мастер и LuCI</a></td>
+</tr>
+<tr>
 <td>iOS, iPadOS и tvOS</td>
 <td><a href="https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-CrabServerKit.xcframework.zip" target="_blank" rel="noopener noreferrer">CrabServerKit</a></td>
 <td><a href="#apple">Встроить в приложение</a></td>
@@ -6294,6 +6299,18 @@ python3 scripts/check_gst_memory.py --loops 2 --hdr --sequential --gpu-tone
 <li>Linux ARMv7 — <code>CrabServer-linux-arm7.tar.gz</code></li>
 <li>Android x86 — модуль с окончанием <code>-x86.apk</code> и <a href="#crabplay--установка">CrabPlay с поддержкой x86</a></li>
 </ul>
+<h3 id="project--openwrt">OpenWrt</h3>
+<p>Подключитесь к роутеру по SSH под <code>root</code>. Для выпуска с файлом
+<code>CrabServer-install-openwrt.sh</code> в <strong>Assets</strong> выполните на роутере одну команду.</p>
+<pre><code class="language-sh">wget -O- https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-install-openwrt.sh | sh
+</code></pre>
+<p>Мастер определит архитектуру, предложит папку, HTTPS, порт и лимиты памяти,
+проверит SHA-256 архива и спросит о запуске. Для роутера с 128 МиБ ОЗУ начните
+с <strong>Lite</strong>, кэша 4 МиБ и одного чтения. Сохраните оба ключа Lite при установке.</p>
+<p>Адрес появится в терминале и в разделе <strong>Службы → CrabServer</strong> после повторного
+входа в LuCI. Там можно запустить службу и открыть панель. Установка из
+локального архива и обновление описаны в <a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/LITE.md" target="_blank" rel="noopener noreferrer">инструкции Lite</a>.
+Сборки для роутеров экспериментальные.</p>
 <h3 id="project--linux-и-docker">Linux и Docker</h3>
 <p>Запустите мастер в терминале сервера. Нужны Python 3.9 или новее,
 <code>curl</code>, <code>sha256sum</code>, корневые сертификаты и права <code>sudo</code> или root.</p>

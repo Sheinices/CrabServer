@@ -7,6 +7,10 @@ on:
         description: Rebuild a tag that predates the additional architectures
         type: boolean
         default: false
+      openwrt:
+        description: Build router packages when the sources include the OpenWrt installer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -84,7 +88,8 @@ jobs:
           pattern: gst-*
           path: workers
 
-      - name: Verify and install Zig and cargo-zigbuild
+      - &install-zig
+        name: Verify and install Zig and cargo-zigbuild
         working-directory: ${{ runner.temp }}
         env:
           ZIG_VERSION: '0.16.0'
@@ -144,6 +149,93 @@ jobs:
             dist/CrabServer-install.py.sha256
           if-no-files-found: error
           compression-level: 0
+
+  openwrt:
+    name: OpenWrt and OpenWrt Lite for ${{ matrix.arch }}
+    if: inputs.openwrt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64, arm7, mipsel, mips]
+    env:
+      ARCH: ${{ matrix.arch }}
+      RUSTUP_TOOLCHAIN: ${{ startsWith(matrix.arch, 'mips') && 'nightly-2026-03-03' || '1.95.0' }}
+    steps:
+      - *download-sources
+      - *unpack-sources
+      - *install-zig
+      - name: Prepare the Rust target, ELF tools and emulator
+        run: |
+          set -euo pipefail
+          case "$ARCH" in
+            amd64)  options=(--target x86_64-unknown-linux-musl) ;;
+            arm64)  options=(--target aarch64-unknown-linux-musl) ;;
+            arm7)   options=(--target armv7-unknown-linux-musleabihf) ;;
+            mips*)  options=(--component rust-src) ;;
+          esac
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal "${options[@]}"
+          cargo fetch --locked
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm qemu-user
+
+      - name: Check the installer, LuCI and Lite server
+        if: matrix.arch == 'amd64'
+        run: |
+          for file in scripts/openwrt/{*.sh,crabserver.init,luci/install.sh}; do
+            sh -n "$file"
+          done
+          node --check scripts/openwrt/luci/crabserver.js
+          node --check web/lite/app.js
+          python3 -m unittest discover -s scripts -p 'test_openwrt.py'
+          cargo test --locked --no-default-features --features router-lite --lib --bin crabserver --test router_lite
+
+      - name: Build and verify both router profiles
+        run: |
+          set -euo pipefail
+          python3 scripts/package-openwrt.py --arch "$ARCH"
+          python3 scripts/package-openwrt.py --arch "$ARCH" --lite
+          case "$ARCH" in
+            amd64)  emulator=() ;;
+            arm64)  emulator=(qemu-aarch64) ;;
+            arm7)   emulator=(qemu-arm -cpu cortex-a7) ;;
+            mips*)  emulator=("qemu-$ARCH" -cpu 24Kc) ;;
+          esac
+          cd dist
+          sha256sum --check CrabServer-install-openwrt.{sh,command}.sha256
+          for name in CrabServer CrabServer-Lite; do
+            archive="$name-openwrt-$ARCH.tar.gz"
+            sha256sum --check "$archive.sha256"
+            mkdir "$name"
+            tar -xzf "$archive" -C "$name"
+            for file in setup.sh install.sh crabserver.init luci/{install.sh,crabserver.js,acl.json,menu.json}; do
+              test -s "$name/$file"
+            done
+            version=$("${emulator[@]}" "./$name/CrabServer" --version)
+            echo "$version"
+            if [[ "$name" == CrabServer-Lite ]]; then
+              [[ "$version" == *-lite ]]
+            else
+              [[ "$version" == "CrabServer "* && "$version" != *-lite ]]
+            fi
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-openwrt-${{ matrix.arch }}
+          path: |
+            dist/CrabServer-openwrt-${{ matrix.arch }}.tar.gz*
+            dist/CrabServer-Lite-openwrt-${{ matrix.arch }}.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.arch == 'amd64'
+        with:
+          name: packages-openwrt-installer
+          path: dist/CrabServer-install-openwrt.*
+          if-no-files-found: error
 
   windows:
     name: Windows ${{ matrix.arch }}

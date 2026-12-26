@@ -16,13 +16,10 @@
 или **VoKino**. При перемотке CrabServer в первую очередь запрашивает
 части файла с новой позиции.
 
-[Скачать](#скачать) · [Linux и Docker](#linux-и-docker) · [Первый просмотр](#первый-просмотр) ·
+[Скачать](#скачать) · [OpenWrt](#openwrt) · [Linux и Docker](#linux-и-docker) · [Первый просмотр](#первый-просмотр) ·
 [Обновление](#обновление) · [Сравнение](#сравнение-с-torrserver) · [Руководства](#руководства)
 
 ## Скачать
-
-Для роутеров доступна экспериментальная [сборка OpenWrt Lite](scripts/openwrt/LITE.md).
-Команда сборки и проверка MIPSel описаны в [руководстве по сборке](scripts/README.md#crabserver-lite).
 
 | Платформа | Загрузка | Как запустить |
 | --- | --- | --- |
@@ -30,6 +27,7 @@
 | Windows | [ZIP для x64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-windows-amd64.zip) | [Из папки](docs/windows.md) · [PowerShell](docs/install.md#windows) |
 | macOS | [ZIP для Apple Silicon](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-macos-arm64.zip) | [Finder](docs/macos.md) · [Терминал](docs/install.md#macos) |
 | Linux и NAS | [x86-64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-amd64.tar.gz) · [ARM64](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-linux-arm64.tar.gz) | [Мастер](#linux-и-docker) · [Вручную](docs/linux.md) |
+| Роутеры OpenWrt | [Lite](https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/LITE.md) · [Полная версия](https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/OPENWRT.md) | [Мастер и LuCI](#openwrt) |
 | iOS, iPadOS и tvOS | [CrabServerKit](https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-CrabServerKit.xcframework.zip) | [Встроить в приложение](docs/apple.md) |
 
 [Все версии, модули Android и контрольные суммы SHA-256](https://github.com/Sheinices/CrabServer/releases)
@@ -51,6 +49,24 @@
 - Mac Intel — `CrabServer-macos-x86_64.zip`
 - Linux ARMv7 — `CrabServer-linux-arm7.tar.gz`
 - Android x86 — модуль с окончанием `-x86.apk` и [CrabPlay с поддержкой x86](docs/crabplay.md#установка)
+
+### OpenWrt
+
+Подключитесь к роутеру по SSH под `root`. Для выпуска с файлом
+`CrabServer-install-openwrt.sh` в **Assets** выполните на роутере одну команду.
+
+```sh
+wget -O- https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-install-openwrt.sh | sh
+```
+
+Мастер определит архитектуру, предложит папку, HTTPS, порт и лимиты памяти,
+проверит SHA-256 архива и спросит о запуске. Для роутера с 128 МиБ ОЗУ начните
+с **Lite**, кэша 4 МиБ и одного чтения. Сохраните оба ключа Lite при установке.
+
+Адрес появится в терминале и в разделе **Службы → CrabServer** после повторного
+входа в LuCI. Там можно запустить службу и открыть панель. Установка из
+локального архива и обновление описаны в [инструкции Lite](https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/LITE.md).
+Сборки для роутеров экспериментальные.
 
 ### Linux и Docker
 

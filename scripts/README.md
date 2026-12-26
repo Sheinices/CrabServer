@@ -31,6 +31,10 @@ branch**. В этом режиме Actions берёт исходники из в
 
 В новых выпусках собираются Windows x64 и x86, macOS для Apple Silicon и Intel,
 Linux x86-64, ARM64 и ARMv7. Модуль GStreamer включён в 64-битные архивы.
+Для OpenWrt собираются обычная и Lite-версии под ARM64, ARMv7, x86-64,
+MIPSel и MIPS. В выпуск попадают десять архивов, мастер
+`CrabServer-install-openwrt.sh`, файл запуска с Mac и контрольные суммы. При пересборке
+старого тега без мастера задания OpenWrt пропускаются.
 Контрольные суммы MinGW-библиотек для линковки лежат в `scripts/windows-gst.sha256`.
 В Windows устанавливайте библиотеки GStreamer отдельно.
 
@@ -78,6 +82,12 @@ GStreamer в трёх `Cargo.toml` и трёх `Cargo.lock`. Он также о�
 
 ## Сборка для OpenWrt
 
+Задание `openwrt` в `packages.yml` выполняется как при полном выпуске,
+так и при **Build all packages from the selected branch**. Для каждого
+варианта проверяются архитектура ELF, статическая линковка, файлы LuCI,
+SHA-256 и запуск `CrabServer --version` на x86-64 или через QEMU.
+Режим предварительного просмотра исходников пропускает сборку пакетов.
+
 Для кросс-компиляции на macOS или Linux нужны Python 3, Rust с Cargo,
 Zig, cargo-zigbuild и `llvm-readelf` или `readelf` в PATH. Проверено
 с Rust 1.94.0, Zig 0.16.0, cargo-zigbuild 0.22.3 и LLVM 21.1.8.
@@ -94,6 +104,19 @@ python3 scripts/package-openwrt.py
 `CrabServer-openwrt-*.tar.gz` и контрольные суммы SHA-256. Если в окружении
 нет `CARGO_TARGET_DIR`, промежуточные файлы попадут в `target/openwrt/`.
 В каждом архиве есть [инструкция по установке](openwrt/OPENWRT.md).
+При упаковке в `dist/` также появятся мастер `CrabServer-install-openwrt.sh`,
+файл `CrabServer-install-openwrt.command` и их SHA-256. Для запуска с Mac
+положите в отдельную папку оба скрипта, один архив и соответствующие суммы.
+В ней выполните `sh ./CrabServer-install-openwrt.command 192.168.2.1`,
+подставив адрес своего роутера.
+
+Оба профиля включают раздел **Службы → CrabServer** для LuCI. При установке
+мастер печатает адрес из настроек LAN, а `setup.sh` устанавливает файлы из
+[`openwrt/luci/`](openwrt/luci/), если LuCI доступна. Команда
+`/etc/init.d/crabserver address` выводит адрес для следующего запуска,
+а `webinfo` сообщает LuCI состояние службы и действующий адрес из procd.
+Проверки можно выполнить командой
+`python3 -m unittest discover -s scripts -p 'test_openwrt.py'`.
 
 Для MIPS32r2 нужны Git, Zig, `llvm-ar` и Rust nightly с исходниками
 стандартной библиотеки. Варианты MIPS собираются отдельно
@@ -121,8 +144,9 @@ RUSTUP_TOOLCHAIN=nightly-2026-03-03 python3 scripts/package-openwrt.py --arch mi
 ```
 
 Файл `dist/CrabServer-Lite-openwrt-mipsel.tar.gz` содержит статическую программу,
-службу procd и [инструкцию](openwrt/LITE.md). В обычных сборках этот профиль
-выключен. Для проверки Lite на машине разработчика выполните
+службу procd и [инструкцию](openwrt/LITE.md). В локальную команду для любой
+из пяти архитектур добавьте `--lite`, чтобы выбрать этот профиль. Для проверки
+Lite на машине разработчика выполните
 
 ```sh
 cargo test --locked --no-default-features --features router-lite --lib --bin crabserver --test router_lite

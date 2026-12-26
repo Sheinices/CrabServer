@@ -94,6 +94,7 @@ jobs:
     outputs:
       legacy: ${{ steps.targets.outputs.legacy }}
       client: ${{ steps.targets.outputs.client }}
+      openwrt: ${{ steps.targets.outputs.openwrt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,6 +103,12 @@ jobs:
       - name: Match the packaging and signing tools to the source ABI list
         id: targets
         run: |
+          # Rebuilding a tag from before the router installer must still work.
+          if [[ -f scripts/openwrt/install.sh && -f scripts/package-openwrt.py ]]; then
+            echo "openwrt=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "openwrt=false" >> "$GITHUB_OUTPUT"
+          fi
           if grep -Fq 'i686-linux-android' scripts/package-android.py; then
             echo "legacy=false" >> "$GITHUB_OUTPUT"
             echo "client=$CRABPLAY_COMMIT" >> "$GITHUB_OUTPUT"
@@ -176,6 +183,7 @@ jobs:
     uses: ./.github/workflows/packages.yml
     with:
       legacy: ${{ needs.sources.outputs.legacy == 'true' }}
+      openwrt: ${{ needs.sources.outputs.openwrt == 'true' }}
 
   android:
     name: Android AAR and unsigned modules
@@ -338,6 +346,7 @@ jobs:
         working-directory: release
         env:
           LEGACY: ${{ needs.sources.outputs.legacy }}
+          OPENWRT: ${{ needs.sources.outputs.openwrt }}
         run: |
           set -euo pipefail
           files=(
@@ -350,6 +359,12 @@ jobs:
           if [[ "$LEGACY" != true ]]; then
             files+=(CrabServer-linux-arm7.tar.gz CrabServer-windows-386.zip CrabServer-macos-x86_64.zip)
             expected_modules=8
+          fi
+          if [[ "$OPENWRT" == true ]]; then
+            files+=(
+              CrabServer-install-openwrt.{sh,command}
+              CrabServer{,-Lite}-openwrt-{amd64,arm64,arm7,mipsel,mips}.tar.gz
+            )
           fi
           for file in "${files[@]}"; do
             test -s "$file"

@@ -9,23 +9,81 @@ USE_PROCD=1
 
 . /lib/functions/network.sh
 
-start_service() {
-    local directory port memory readers https address uid gid lite credentials
+extra_command address "Print the configured LAN URL"
+extra_command webinfo "Show the service state and LAN URL for LuCI"
 
-    config_load crabserver
-    config_get directory main directory
+# The listener, installer and LuCI must agree about the LAN and protocol.
+load_connection() {
+    local scheme=http
+
+    config_load crabserver || return 1
     config_get port main port 8090
     config_get_bool lite main lite 0
+    config_get_bool https main https_only "$lite"
+    [ "$https" = 1 ] && scheme=https
+
+    lan_ip=
+    url=
+    network_get_ipaddr lan_ip lan || return 0
+    case "$lan_ip" in
+        10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*) ;;
+        *)
+            lan_ip=
+            return 0
+            ;;
+    esac
+
+    # Keep HTTP port 0 (OS-assigned) working without advertising an invalid URL.
+    case "$port" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    if [ "$port" -gt 0 ] && [ "$port" -le 65535 ]; then
+        url="$scheme://$lan_ip:$port"
+    fi
+}
+
+address() {
+    local port lite https lan_ip url
+
+    load_connection && [ -n "$url" ] || return 1
+    echo "$url"
+}
+
+webinfo() {
+    local port lite https lan_ip url state active running=0 autostart=0
+
+    load_connection || return 1
+    state=$(ubus call service list '{"name":"crabserver"}') || return 1
+    active=$url
+    if [ "$(jsonfilter -s "$state" -e '@.crabserver.instances.*.running')" = true ]; then
+        running=1
+        # A UCI change takes effect only after procd reloads the listener.
+        active=$(jsonfilter -s "$state" -e '@.crabserver.instances.*.data.address')
+    fi
+    enabled && autostart=1
+
+    json_init
+    json_add_boolean running "$running"
+    json_add_boolean autostart "$autostart"
+    json_add_boolean lite "$lite"
+    json_add_string address "$active"
+    json_add_string configured "$url"
+    json_dump
+}
+
+start_service() {
+    local directory port memory readers https lan_ip url uid gid lite credentials
+
+    load_connection || return 1
+    config_get directory main directory
     if [ "$lite" = 1 ]; then
         credentials=lite.keys
         config_get memory main memory_mib 8
         config_get readers main max_readers 2
-        config_get_bool https main https_only 1
     else
         credentials=accs.db
         config_get memory main memory_mib 16
         config_get readers main max_readers 4
-        config_get_bool https main https_only 0
     fi
 
     # A missing USB disk must not cause a new database on internal flash.
@@ -53,17 +111,13 @@ start_service() {
     else
         procd_append_param command --port="$port"
     fi
-    if network_get_ipaddr address lan; then
-        case "$address" in
-            10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*)
-                procd_append_param command --ip "$address"
-                ;;
-            *)
-                logger -t crabserver "Non-private LAN address, listening on loopback only"
-                ;;
-        esac
+    if [ -n "$lan_ip" ]; then
+        procd_append_param command --ip "$lan_ip"
+    else
+        logger -t crabserver "No private LAN address, listening on loopback only"
     fi
 
+    procd_set_param data "address=$url"
     procd_set_param user crabserver
     procd_set_param group crabserver
     if [ -x /sbin/ujail ]; then

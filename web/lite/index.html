@@ -31,6 +31,12 @@
         <span>Чтения <strong id="readers">—</strong></span>
       </section>
 
+      <section class="connection" aria-label="Подключение">
+        <label for="address">Адрес подключения</label>
+        <input id="address" type="text" readonly spellcheck="false" />
+        <button type="button" class="quiet" id="copy" aria-live="polite">Скопировать</button>
+      </section>
+
       <div class="heading">
         <h1>Библиотека <span id="count"></span></h1>
         <button type="button" class="quiet" id="refresh" title="Обновить список" aria-label="Обновить список">

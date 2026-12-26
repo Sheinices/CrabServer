@@ -104,12 +104,16 @@ def package(arch, target_dir, readelf, source=ROOT, *, lite=False):
             default_features=False,
         )
         shutil.copy(binary, tree / "CrabServer")
-        for name in ("crabserver.init", "setup.sh", "COPYRIGHT-musl"):
+        for name in ("crabserver.init", "setup.sh", "install.sh", "COPYRIGHT-musl"):
             shutil.copy(FILES / name, tree / name)
+        (tree / "luci").mkdir()
+        for name in ("acl.json", "crabserver.js", "install.sh", "menu.json"):
+            shutil.copy(FILES / "luci" / name, tree / "luci" / name)
         if lite:
             shutil.copy(FILES / "LITE.md", tree / "README.md")
         else:
             shutil.copy(FILES / "OPENWRT.md", tree / "OPENWRT.md")
+            shutil.copy(FILES / "LITE.md", tree / "LITE.md")
         sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
         rust_notice = Path(sysroot) / "share/doc/rust/COPYRIGHT-library.html"
         if rust_notice.is_file():
@@ -121,6 +125,14 @@ def package(arch, target_dir, readelf, source=ROOT, *, lite=False):
         with tarfile.open(archive, "w:gz", format=tarfile.GNU_FORMAT) as output:
             output.add(tree, arcname=".", filter=portable)
         publish(archive)
+
+
+def publish_installers():
+    with tempfile.TemporaryDirectory(dir=DIST) as temp:
+        for source, suffix in (("install.sh", "sh"), ("install-from-mac.sh", "command")):
+            installer = Path(temp) / f"CrabServer-install-openwrt.{suffix}"
+            shutil.copy(FILES / source, installer)
+            publish(installer)
 
 
 def main():
@@ -145,6 +157,7 @@ def main():
         build(architectures, target_dir, ROOT, lite=options.lite)
         for arch in architectures:
             package(arch, target_dir, readelf, lite=options.lite)
+    publish_installers()
 
 
 if __name__ == "__main__":

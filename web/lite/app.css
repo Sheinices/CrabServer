@@ -130,6 +130,34 @@ progress::-moz-progress-bar {
   background: var(--accent);
 }
 
+.connection {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px 6px 18px;
+  margin-top: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.connection label {
+  color: var(--muted);
+  font-size: .88rem;
+}
+
+#address {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+#copy {
+  color: var(--accent);
+}
+
 .heading {
   margin: 30px 0 20px;
   justify-content: space-between;
@@ -333,6 +361,23 @@ footer {
 
   .health {
     padding-block: 16px;
+  }
+
+  .connection {
+    grid-template-columns: 1fr auto;
+    gap: 0;
+    padding: 3px 6px 6px 14px;
+    margin-top: 16px;
+  }
+
+  #address {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-height: 36px;
+  }
+
+  #copy {
+    padding-inline: 8px;
   }
 
   .heading {

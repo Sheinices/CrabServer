@@ -1,0 +1,13 @@
+{
+    "admin/services/crabserver": {
+        "title": "CrabServer",
+        "action": {
+            "type": "view",
+            "path": "crabserver"
+        },
+        "depends": {
+            "acl": [ "luci-app-crabserver" ],
+            "uci": { "crabserver": true }
+        }
+    }
+}

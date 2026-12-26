@@ -208,6 +208,33 @@ async function execute(task, button) {
   }
 }
 
+const address = byId('address')
+const copy = byId('copy')
+let copyTimer
+
+address.value = location.origin
+address.onclick = () => address.select()
+copy.onclick = async () => {
+  clearTimeout(copyTimer)
+  let copied = false
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(address.value)
+      copied = true
+    } else {
+      address.select()
+      copied = document.execCommand('copy')
+    }
+  } catch {
+    // The browser may block access to the clipboard.
+  }
+  if (!copied) address.select()
+  copy.textContent = copied ? 'Скопировано' : 'Адрес выделен'
+  copyTimer = setTimeout(() => {
+    copy.textContent = 'Скопировать'
+  }, 2500)
+}
+
 byId('add').onsubmit = event => {
   event.preventDefault()
   const link = byId('link').value.trim()

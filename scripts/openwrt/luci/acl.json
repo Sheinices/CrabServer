@@ -1,0 +1,21 @@
+{
+    "luci-app-crabserver": {
+        "description": "CrabServer service status and control",
+        "read": {
+            "ubus": { "file": [ "exec" ] },
+            "file": {
+                "/etc/init.d/crabserver webinfo": [ "exec" ]
+            }
+        },
+        "write": {
+            "ubus": { "file": [ "exec" ] },
+            "file": {
+                "/etc/init.d/crabserver start": [ "exec" ],
+                "/etc/init.d/crabserver stop": [ "exec" ],
+                "/etc/init.d/crabserver restart": [ "exec" ],
+                "/etc/init.d/crabserver enable": [ "exec" ],
+                "/etc/init.d/crabserver disable": [ "exec" ]
+            }
+        }
+    }
+}

@@ -14,6 +14,10 @@ fail() {
 . /lib/functions.sh
 
 cd -P "$(dirname "$0")"
+if [ "$#" = 0 ] && [ -t 0 ]; then
+    exec sh ./install.sh --unpacked
+fi
+
 directory=$(pwd -P)
 config=/etc/config/crabserver
 service=/etc/init.d/crabserver
@@ -36,6 +40,7 @@ done
 version=$(./CrabServer --version) || fail "Проверьте архитектуру и право запуска с этого диска."
 echo "$version"
 
+port=8090
 if [ "${version%-lite}" != "$version" ]; then
     lite=1
     memory=8
@@ -48,6 +53,33 @@ else
     readers=4
     https=0
     credentials=data/accs.db
+fi
+
+case "${1:---defaults}" in
+    --defaults) ;;
+    --configured)
+        [ "$#" = 5 ] || fail "Проверьте параметры мастера установки."
+        port=$2
+        https=$3
+        memory=$4
+        readers=$5
+        case "$port" in
+            ''|0*|*[!0-9]*|??????*) fail "Недопустимый порт." ;;
+        esac
+        [ "$port" -le 65535 ] || fail "Недопустимый порт."
+        case "$https" in
+            0|1) ;;
+            *) fail "Недопустимый режим HTTPS." ;;
+        esac
+        case "$lite/$memory/$readers" in
+            1/4/1|1/8/2|0/8/2|0/16/4) ;;
+            *) fail "Неверные лимиты кэша и чтений." ;;
+        esac
+        ;;
+    *) fail "Используйте sh ./setup.sh или sh ./setup.sh --defaults." ;;
+esac
+
+if [ "$lite" = 0 ]; then
     # Argon2 0.5 uses a 19 MiB arena. MemAvailable is only an estimate.
     available=$(awk '$1 == "MemAvailable:" { print $2 }' /proc/meminfo)
     if [ -n "$available" ] && [ "$available" -lt $((19 * 1024)) ]; then
@@ -100,7 +132,7 @@ chown crabserver:crabserver "$credentials" data
 touch "$config"
 uci set crabserver.main=server
 uci set "crabserver.main.directory=$directory"
-uci set crabserver.main.port=8090
+uci set "crabserver.main.port=$port"
 uci set "crabserver.main.memory_mib=$memory"
 uci set "crabserver.main.max_readers=$readers"
 uci set "crabserver.main.https_only=$https"
@@ -112,6 +144,22 @@ uci commit crabserver
 cp crabserver.init "$service"
 chmod 755 "$service"
 trap - EXIT
+
+if ! sh ./luci/install.sh; then
+    echo "Установка службы завершена. Для повторной установки раздела LuCI выполните sh ./luci/install.sh." >&2
+fi
+
+if [ "${1:-}" = --configured ]; then
+    # The wizard asks about start and autostart, then prints the final address.
+    exit 0
+fi
+
+if url=$("$service" address); then
+    printf '\nАдрес подключения после запуска\n%s\n\n' "$url"
+else
+    echo "У LAN пока нет частного IPv4. Когда сеть поднимется, выполните $service address."
+fi
+
 if [ "$lite" = 1 ]; then
     echo "CrabServer Lite установлен. Для пробного запуска выполните $service start."
     echo "По умолчанию используется HTTPS на порту 8090. Автозапуск выключен."
