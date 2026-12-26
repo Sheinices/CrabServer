@@ -21,6 +21,9 @@
 
 ## Скачать
 
+Для роутеров доступна экспериментальная [сборка OpenWrt Lite](scripts/openwrt/LITE.md).
+Команда сборки и проверка MIPSel описаны в [руководстве по сборке](scripts/README.md#crabserver-lite).
+
 | Платформа | Загрузка | Как запустить |
 | --- | --- | --- |
 | Android и Android TV | [CrabPlay][play] | [Установить APK](docs/crabplay.md#установка) |

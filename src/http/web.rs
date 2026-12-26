@@ -18,7 +18,11 @@ pub(super) fn asset(media: &'static str, body: &'static [u8]) -> Response {
 pub async fn index() -> Response {
     asset(
         "text/html; charset=utf-8",
-        include_bytes!("../../web/index.html"),
+        if crate::ROUTER_LITE {
+            include_bytes!("../../web/lite/index.html")
+        } else {
+            include_bytes!("../../web/index.html")
+        },
     )
 }
 
@@ -72,7 +76,11 @@ pub async fn guide() -> Response {
 pub async fn css() -> Response {
     asset(
         "text/css; charset=utf-8",
-        include_bytes!("../../web/app.css"),
+        if crate::ROUTER_LITE {
+            include_bytes!("../../web/lite/app.css")
+        } else {
+            include_bytes!("../../web/app.css")
+        },
     )
 }
 
@@ -86,7 +94,11 @@ pub async fn i18n() -> Response {
 pub async fn js() -> Response {
     asset(
         "text/javascript; charset=utf-8",
-        include_bytes!("../../web/app.js"),
+        if crate::ROUTER_LITE {
+            include_bytes!("../../web/lite/app.js")
+        } else {
+            include_bytes!("../../web/app.js")
+        },
     )
 }
 

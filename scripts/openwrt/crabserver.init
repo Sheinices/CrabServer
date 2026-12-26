@@ -1,0 +1,96 @@
+#!/bin/sh /etc/rc.common
+# shellcheck shell=busybox
+# rc.common reads the service flags and supplies the OpenWrt helper functions.
+# shellcheck disable=SC2034,SC1091
+
+START=99
+STOP=10
+USE_PROCD=1
+
+. /lib/functions/network.sh
+
+start_service() {
+    local directory port memory readers https address uid gid lite credentials
+
+    config_load crabserver
+    config_get directory main directory
+    config_get port main port 8090
+    config_get_bool lite main lite 0
+    if [ "$lite" = 1 ]; then
+        credentials=lite.keys
+        config_get memory main memory_mib 8
+        config_get readers main max_readers 2
+        config_get_bool https main https_only 1
+    else
+        credentials=accs.db
+        config_get memory main memory_mib 16
+        config_get readers main max_readers 4
+        config_get_bool https main https_only 0
+    fi
+
+    # A missing USB disk must not cause a new database on internal flash.
+    if [ -z "$directory" ] || [ ! -x "$directory/CrabServer" ] ||
+        [ ! -s "$directory/data/$credentials" ]; then
+        logger -t crabserver "Check storage, executable and $credentials in $directory"
+        return 1
+    fi
+
+    uid=$(id -u crabserver 2>/dev/null)
+    gid=$(id -g crabserver 2>/dev/null)
+    if [ -z "$uid" ] || [ "$uid" = 0 ] || [ -z "$gid" ] || [ "$gid" = 0 ]; then
+        logger -t crabserver "Missing unprivileged crabserver account"
+        return 1
+    fi
+
+    # Explicit addresses override --lan's default-route lookup on a gateway.
+    procd_open_instance
+    procd_set_param command "$directory/CrabServer" \
+        --path "$directory/data" --httpauth \
+        --memory-mib="$memory" --max-readers="$readers" \
+        --lan --ip 127.0.0.1
+    if [ "$https" = 1 ]; then
+        procd_append_param command --ssl --https-only --sslport="$port"
+    else
+        procd_append_param command --port="$port"
+    fi
+    if network_get_ipaddr address lan; then
+        case "$address" in
+            10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*)
+                procd_append_param command --ip "$address"
+                ;;
+            *)
+                logger -t crabserver "Non-private LAN address, listening on loopback only"
+                ;;
+        esac
+    fi
+
+    procd_set_param user crabserver
+    procd_set_param group crabserver
+    if [ -x /sbin/ujail ]; then
+        procd_set_param no_new_privs 1
+        procd_add_jail crabserver log procfs
+        procd_add_jail_mount /etc/hosts /etc/resolv.conf /tmp/resolv.conf
+        procd_add_jail_mount /etc/ssl/certs /etc/passwd /etc/group
+        procd_add_jail_mount_rw "$directory/data"
+    fi
+    # Avoid a crash/restart loop on routers running low on free memory.
+    if [ "$lite" = 0 ]; then
+        procd_set_param respawn 3600 5 3
+    fi
+    procd_set_param term_timeout 20
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+
+service_triggers() {
+    local directory
+
+    procd_add_reload_trigger crabserver
+    procd_add_reload_interface_trigger lan
+    config_load crabserver
+    config_get directory main directory
+    if [ -n "$directory" ] && [ -f /etc/config/fstab ]; then
+        procd_add_reload_mount_trigger "$directory"
+    fi
+}

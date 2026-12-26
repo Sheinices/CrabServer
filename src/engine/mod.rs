@@ -84,7 +84,7 @@ impl Engine {
             readers: reader::ReaderLimits::new(args.max_readers),
             args,
             session: Mutex::new(None),
-            resolvers: Semaphore::new(4),
+            resolvers: Semaphore::new(if crate::ROUTER_LITE { 1 } else { 4 }),
         }
     }
 
@@ -117,13 +117,17 @@ impl Engine {
                 ipv4_only: !settings.enable_ipv6,
                 mode,
                 enable_upnp_port_forwarding: !settings.disable_upnp && !self.args.offline,
-                max_pending_incoming_handshake_checks: 32,
+                max_pending_incoming_handshake_checks: if crate::ROUTER_LITE { 4 } else { 32 },
                 ..Default::default()
             });
         let options = SessionOptions {
             dht: dht_config(&self.args, settings),
             disable_trackers: self.args.offline,
-            webtorrent: webtorrent::adapter(&self.args, settings),
+            webtorrent: if crate::ROUTER_LITE {
+                None
+            } else {
+                webtorrent::adapter(&self.args, settings)
+            },
             disable_local_service_discovery: self.args.offline || !settings.enable_lpd,
             local_discovery_ipv4_only: !settings.lpd_ipv6,
             prefer_encryption: !self.args.offline,
@@ -139,7 +143,7 @@ impl Engine {
                 peer_opts: Some(PeerConnectionOptions {
                     // The engine starts at 48 blocks and grows the queue
                     // only for peers that deliver them fast enough.
-                    max_request_window: Some(256),
+                    max_request_window: Some(if crate::ROUTER_LITE { 32 } else { 256 }),
                     connect_timeout: Some(Duration::from_secs(8)),
                     read_write_timeout: Some(Duration::from_secs(30)),
                     // A player can stop reading for tens of seconds once its

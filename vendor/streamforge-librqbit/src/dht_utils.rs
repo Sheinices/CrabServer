@@ -43,13 +43,15 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
     client_name_and_version: String,
     pex_filter: Option<fn(IpAddr) -> bool>,
 ) -> ReadMetainfoResult<A> {
-    const MAX_PEX_PEERS: usize = 128;
+    const LITE: bool = cfg!(feature = "router-lite");
+    const MAX_PEX_PEERS: usize = if LITE { 16 } else { 128 };
+    const MAX_PENDING: usize = if LITE { 12 } else { usize::MAX };
     let mut seen = HashSet::<SocketAddr>::new();
     let mut addrs = addrs_stream;
 
-    let semaphore = tokio::sync::Semaphore::new(128);
+    let semaphore = tokio::sync::Semaphore::new(if LITE { 3 } else { 128 });
     // Keep room for the original sources even when a peer sends a full list.
-    let pex_slots = tokio::sync::Semaphore::new(16);
+    let pex_slots = tokio::sync::Semaphore::new(if LITE { 1 } else { 16 });
     let (pex_tx, mut pex_rx) = tokio::sync::mpsc::channel(MAX_PEX_PEERS);
     let mut pex_count = 0;
 
@@ -91,7 +93,7 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
 
     let mut unordered = FuturesUnordered::new();
 
-    for a in initial_addrs {
+    for a in initial_addrs.into_iter().take(MAX_PENDING) {
         if seen.insert(a) {
             unordered.push(read_info_guarded(a, false));
         }
@@ -125,7 +127,7 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
                 }
             }
 
-            next_addr = addrs.next(), if !addrs_completed => {
+            next_addr = addrs.next(), if !addrs_completed && unordered.len() < MAX_PENDING => {
                 match next_addr {
                     Some(addr) => {
                         if seen.insert(addr) {
@@ -139,7 +141,8 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
                 }
             }
 
-            Some(addr) = pex_rx.recv(), if pex_filter.is_some() && pex_count < MAX_PEX_PEERS => {
+            Some(addr) = pex_rx.recv(), if pex_filter.is_some()
+                && pex_count < MAX_PEX_PEERS && unordered.len() < MAX_PENDING => {
                 if seen.insert(addr) {
                     unordered.push(read_info_guarded(addr, true));
                     pex_count += 1;

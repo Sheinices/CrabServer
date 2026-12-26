@@ -13,6 +13,7 @@ default = ["external-media", "msx-files", "desktop-updates"]
 desktop-updates = ["dep:semver", "dep:tar", "dep:zip", "dep:self-replace"]
 external-media = []
 msx-files = ["dep:cap-std"]
+router-lite = ["librqbit/router-lite"]
 
 [dependencies]
 anyhow = "1"

@@ -48,7 +48,11 @@ impl CrabServer {
             "maintenance commands cannot start a server"
         );
         let app = open_app(args).await?;
-        let mount = Mount::attach(app.library.clone(), app.shutdown.clone()).await?;
+        let mount = if crate::ROUTER_LITE {
+            None
+        } else {
+            Mount::attach(app.library.clone(), app.shutdown.clone()).await?
+        };
         let servers = match Servers::start(&app).await {
             Ok(servers) => servers,
             Err(error) => {
@@ -164,23 +168,26 @@ async fn supervise(
     listener: Option<JoinHandle<()>>,
 ) -> Result<()> {
     let library = &app.library;
-    let discovery = tokio::spawn(discovery::run_bound(
-        library.clone(),
-        servers.http_port,
-        app.shutdown.clone(),
-        app.listening_addresses().to_vec(),
-    ));
+    let discovery = (!crate::ROUTER_LITE).then(|| {
+        tokio::spawn(discovery::run_bound(
+            library.clone(),
+            servers.http_port,
+            app.shutdown.clone(),
+            app.listening_addresses().to_vec(),
+        ))
+    });
     let mut workers = JoinSet::new();
     workers.spawn(maintenance(app.clone()));
-    workers.spawn(app.clone().watch_rutor());
-    workers.spawn(app.clone().run_telegram());
-    workers.spawn({
+    if !crate::ROUTER_LITE {
+        workers.spawn(app.clone().watch_rutor());
+        workers.spawn(app.clone().run_telegram());
         let library = library.clone();
-        async move {
+        workers.spawn(async move {
             library.engine.watch_trackers(library.subscribe()).await;
-        }
-    });
-    if let Some(dir) = &library.args.torrentsdir
+        });
+    }
+    if !crate::ROUTER_LITE
+        && let Some(dir) = &library.args.torrentsdir
         && !library.args.rdb
     {
         workers.spawn(import_folder(library.clone(), dir.clone()));
@@ -227,7 +234,9 @@ async fn supervise(
         }
     };
     app.flush_login_history().await;
-    discovery.await?;
+    if let Some(discovery) = discovery {
+        discovery.await?;
+    }
     result.and(drained).and(unmounted)
 }
 

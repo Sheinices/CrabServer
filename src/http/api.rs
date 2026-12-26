@@ -76,6 +76,9 @@ pub async fn torrents(
     let req: Request = decode(&body)?;
     action.record(&req.action);
     let library = &app.library;
+    if crate::ROUTER_LITE && matches!(req.action.as_str(), "rem" | "set" | "drop_active") {
+        access.require_admin()?;
+    }
     match req.action.as_str() {
         "list" | "summary" | "get" | "magnet" => {}
         // A web player may finish one playback with drop, which keeps saved entries.
@@ -186,7 +189,8 @@ pub async fn upload(State(app): State<App>, mut form: Multipart) -> Result<Respo
         let name = field.name().unwrap_or_default().to_owned();
         if field.file_name().is_some() || name == "file" {
             let bytes = field.bytes().await.map_err(ApiError::bad)?;
-            if files.len() == 32 || bytes.len() > MAX_META {
+            let max_files = if crate::ROUTER_LITE { 1 } else { 32 };
+            if files.len() == max_files || bytes.len() > MAX_META {
                 return Err(ApiError(
                     StatusCode::PAYLOAD_TOO_LARGE,
                     "too many files or file too large".into(),
@@ -294,6 +298,12 @@ pub async fn settings(
 ) -> Result<Response> {
     let req: Request = decode(&body)?;
     action.record(&req.action);
+    if crate::ROUTER_LITE && !matches!(req.action.as_str(), "get" | "defaults") {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Lite settings are controlled by OpenWrt".into(),
+        ));
+    }
     if (access.player_only
         || matches!(
             access.role,
@@ -321,7 +331,7 @@ pub async fn settings(
             .into_response());
         }
         "get" | "defaults" => {
-            let values = if req.action == "defaults" {
+            let values = if req.action == "defaults" && !crate::ROUTER_LITE {
                 serde_json::to_value(crate::config::Settings::default())
             } else {
                 serde_json::to_value(app.library.settings())

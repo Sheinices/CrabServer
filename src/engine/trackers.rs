@@ -382,7 +382,7 @@ mod tests {
         let mut settings = Settings::default();
         let engine = Engine::new(Arc::new(args.clone()));
         let public = engine.trackers(&[], false, &settings);
-        assert_eq!(public.len(), 12);
+        assert_eq!(public.len(), 12.min(MAX_TRACKERS));
         assert!(
             public
                 .iter()
@@ -399,8 +399,12 @@ mod tests {
         settings.enable_webtorrent = true;
         let engine = Engine::new(Arc::new(args));
         let all = engine.trackers(&[], false, &settings);
-        assert_eq!(all.len(), 15);
-        assert_eq!(all.join("\n"), settings.default_trackers);
+        assert_eq!(all.len(), 15.min(MAX_TRACKERS));
+        assert!(
+            all.iter()
+                .map(String::as_str)
+                .eq(settings.default_trackers.lines().take(MAX_TRACKERS))
+        );
         assert!(engine.trackers(&[], true, &settings).is_empty());
         Ok(())
     }

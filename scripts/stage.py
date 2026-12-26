@@ -14,7 +14,7 @@ DHT = VENDOR / "librqbit-dht"
 ENGINE = VENDOR / "streamforge-librqbit"
 
 
-def crates(target, manifest="Cargo.toml", features=None):
+def crates(target, manifest="Cargo.toml", features=None, *, default_features=True):
     command = [
         "cargo",
         "metadata",
@@ -27,6 +27,8 @@ def crates(target, manifest="Cargo.toml", features=None):
         "--filter-platform",
         target,
     ]
+    if not default_features:
+        command.append("--no-default-features")
     if features:
         command.extend(["--features", features])
     metadata = json.loads(subprocess.check_output(command, cwd=ROOT))
@@ -68,8 +70,16 @@ def license_files(package, asn1, str0m):
     return [extra]
 
 
-def write_notices(target, directory, worker_target=None, *, manifest="Cargo.toml", features=None):
-    dependencies = crates(target, manifest, features)
+def write_notices(
+    target,
+    directory,
+    worker_target=None,
+    *,
+    manifest="Cargo.toml",
+    features=None,
+    default_features=True,
+):
+    dependencies = crates(target, manifest, features, default_features=default_features)
     if worker_target:
         dependencies.update(crates(worker_target, "gst/Cargo.toml"))
     asn1 = next(
@@ -127,8 +137,12 @@ def stage_markdown(directory):
         shutil.copyfile(source, charts / source.name)
 
 
-def stage_documents(directory):
-    stage_markdown(directory)
+def stage_documents(directory, *, guides=True):
+    if guides:
+        stage_markdown(directory)
+    else:
+        directory.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "LICENSE", directory / "LICENSE")
     for name in ("NOTICE", "LICENSE-APACHE"):
         shutil.copyfile(DHT / name, directory / name)
     for source in (

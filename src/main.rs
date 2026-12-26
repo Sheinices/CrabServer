@@ -25,12 +25,20 @@ enum Exit {
 fn main() -> Result<()> {
     // Avoid competing for the same cores on small servers. Keep the existing
     // ceiling on larger hosts and the multi-thread runtime for blocking I/O.
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
-    let exit = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(workers)
-        .enable_all()
-        .build()?
-        .block_on(run())?;
+    let workers = if crabserver::ROUTER_LITE {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(2, |n| n.get().min(4))
+    };
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    runtime.worker_threads(workers).enable_all();
+    if crabserver::ROUTER_LITE {
+        // DNS lookups can outlive a closed torrent. Limit their thread pool
+        // while leaving room for the engine's six blocking I/O operations.
+        runtime.max_blocking_threads(10);
+        runtime.thread_keep_alive(std::time::Duration::from_secs(3));
+    }
+    let exit = runtime.build()?.block_on(run())?;
     match exit {
         Exit::Done => Ok(()),
         #[cfg(feature = "desktop-updates")]
@@ -80,7 +88,13 @@ fn startup_args(matches: &ArgMatches, desktop: bool) -> clap::error::Result<Args
 async fn run() -> Result<Exit> {
     let matches = Args::command().get_matches();
     let args = startup_args(&matches, desktop_session()).unwrap_or_else(|error| error.exit());
+    #[cfg(feature = "router-lite")]
+    if let Some(path) = &args.init_lite {
+        crabserver::http::init_lite(path)?;
+        return Ok(Exit::Done);
+    }
     if args.hash_password {
+        anyhow::ensure!(!crabserver::ROUTER_LITE, "use --init-lite DIRECTORY");
         use std::io::Read;
         let mut password = zeroize::Zeroizing::new(Vec::new());
         std::io::stdin().take(4097).read_to_end(&mut password)?;

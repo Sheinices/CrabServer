@@ -87,7 +87,12 @@ impl Store {
         let path = dir.join("crabserver.redb");
         let json_dir = dir.join("crabserver-json");
         let mut builder = Database::builder();
-        builder.set_cache_size(4 * MIB as usize);
+        let cache_bytes = if crate::ROUTER_LITE {
+            256 * 1024
+        } else {
+            4 * MIB as usize
+        };
+        builder.set_cache_size(cache_bytes);
         let backend = if read_only {
             Backend::ReadOnly(builder.open_read_only(&path)?)
         } else {

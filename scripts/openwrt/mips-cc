@@ -1,0 +1,14 @@
+#!/bin/sh
+# cc-rs can pass a Clang triple that would override Zig's soft-float ABI.
+set -eu
+
+for argument do
+    shift
+    case "$argument" in
+        --target=*) ;;
+        *) set -- "$@" "$argument" ;;
+    esac
+done
+
+exec zig cc -target "$CRAB_MIPS_ARCH-linux-musleabi" \
+    -mcpu=mips32r2 -msoft-float -fno-sanitize=all "$@"

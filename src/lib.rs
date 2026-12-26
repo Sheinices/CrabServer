@@ -11,5 +11,8 @@ pub mod store;
 
 pub use server::CrabServer;
 
+/// Fixed resource limits and a smaller HTTP interface for OpenWrt.
+pub const ROUTER_LITE: bool = cfg!(feature = "router-lite");
+
 pub const VERSION: &str = concat!("CrabServer ", env!("CARGO_PKG_VERSION"));
 pub const API_VERSION: &str = "CrabServer/1";

@@ -2,6 +2,8 @@ mod accounts;
 pub(super) mod control;
 mod factor;
 pub(super) mod handoff;
+#[cfg(feature = "router-lite")]
+mod lite;
 pub(super) mod sessions;
 mod streams;
 
@@ -17,6 +19,8 @@ use axum::{
 use super::{App, body, waf::Trace};
 pub(super) use accounts::Role;
 pub(super) use accounts::hash_password;
+#[cfg(feature = "router-lite")]
+pub use lite::init_lite;
 pub(super) use sessions::Security;
 use sessions::{Client, Kind};
 

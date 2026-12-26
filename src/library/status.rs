@@ -14,6 +14,9 @@ pub struct Status {
     pub name: String,
     pub timestamp: u64,
     pub torrent_size: u64,
+    #[cfg(feature = "router-lite")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piece_length: Option<u64>,
     pub stat: u8,
     pub stat_string: &'static str,
     pub saved: bool,
@@ -120,6 +123,13 @@ impl Entry {
             name: self.record.name.clone(),
             timestamp: self.record.timestamp,
             torrent_size: self.record.torrent_size,
+            #[cfg(feature = "router-lite")]
+            piece_length: self
+                .active
+                .as_ref()
+                .and_then(|active| active.metadata.get())
+                .and_then(|result| result.as_ref().ok())
+                .map(|meta| meta.piece_length),
             stat,
             stat_string,
             saved: self.saved,

@@ -178,7 +178,11 @@ impl Metadata {
     }
 
     pub fn parse(bytes: Bytes) -> Result<Self> {
-        ensure!(bytes.len() <= MAX_META, "metainfo exceeds 8 MiB");
+        ensure!(
+            bytes.len() <= MAX_META,
+            "metainfo exceeds {} MiB",
+            MAX_META / MIB as usize
+        );
         check_structure(&bytes)?;
         let meta = librqbit::torrent_from_bytes(&bytes).context("invalid torrent file")?;
         let hash = meta.info_hash.as_string();
@@ -201,7 +205,8 @@ impl Metadata {
 
         // Validate arithmetic before the engine builds its bitfields.
         let total = if let Some(files) = &fields.files {
-            ensure!(files.len() <= 20_000, "too many files in torrent");
+            let max_files = if crate::ROUTER_LITE { 1024 } else { 20_000 };
+            ensure!(files.len() <= max_files, "too many files in torrent");
             files
                 .iter()
                 .try_fold(0_u64, |sum, f| sum.checked_add(f.length))
@@ -305,7 +310,8 @@ fn check_structure(mut input: &[u8]) -> Result<()> {
     );
     while let Some((&tag, rest)) = input.split_first() {
         tokens += 1;
-        ensure!(tokens <= 500_000, "too many metainfo elements");
+        let max_tokens = if crate::ROUTER_LITE { 32_768 } else { 500_000 };
+        ensure!(tokens <= max_tokens, "too many metainfo elements");
         match tag {
             b'd' | b'l' => {
                 depth += 1;

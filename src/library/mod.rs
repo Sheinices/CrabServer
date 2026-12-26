@@ -24,8 +24,8 @@ use crate::{
 use preload::Preload;
 pub use status::Status;
 
-const MAX_ACTIVE_TORRENTS: usize = 64;
-const MAX_ACTIVE_META: usize = 64 * MIB as usize;
+const MAX_ACTIVE_TORRENTS: usize = if crate::ROUTER_LITE { 2 } else { 64 };
+const MAX_ACTIVE_META: usize = if crate::ROUTER_LITE { 2 } else { 64 } * MIB as usize;
 pub(crate) const ACTIVE_LIMIT: &str = "too many active torrents";
 pub(crate) const METADATA_LIMIT: &str = "active metainfo budget exhausted";
 
@@ -239,7 +239,8 @@ pub struct Library {
 }
 
 impl Library {
-    pub fn open(args: Args) -> Result<Arc<Self>> {
+    pub fn open(mut args: Args) -> Result<Arc<Self>> {
+        args.apply_router_limits();
         args.validate_media()?;
         let args = Arc::new(args);
         let store = Store::open(&args.path, args.rdb)?;

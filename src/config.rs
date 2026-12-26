@@ -10,8 +10,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const MIB: u64 = 1024 * 1024;
-pub const MAX_META: usize = 8 * MIB as usize;
-pub(crate) const MAX_TRACKERS: usize = 64;
+pub const MAX_META: usize = if crate::ROUTER_LITE { 1 } else { 8 } * MIB as usize;
+pub(crate) const MAX_TRACKERS: usize = if crate::ROUTER_LITE { 8 } else { 64 };
+pub const LITE_CACHE_MIB: u32 = 8;
+pub const LITE_READERS: u16 = 2;
+pub const LITE_PEERS: usize = 6;
+
+const CLI_VERSION: &str = if crate::ROUTER_LITE {
+    concat!(env!("CARGO_PKG_VERSION"), "-lite")
+} else {
+    env!("CARGO_PKG_VERSION")
+};
 
 // HTTP and UDP work without first fetching a list. WebTorrent and local
 // hosts have separate access controls.
@@ -69,7 +78,7 @@ impl std::fmt::Debug for EmbeddedAccount {
 }
 
 #[derive(Clone, Debug, Parser)]
-#[command(name = "CrabServer", version, about)]
+#[command(name = "CrabServer", version = CLI_VERSION, about)]
 pub struct Args {
     #[arg(skip)]
     pub embedded: Option<Embedded>,
@@ -226,6 +235,11 @@ pub struct Args {
     #[arg(short = 'a', long, env = "CRAB_HTTPAUTH")]
     pub httpauth: bool,
 
+    /// Create Lite credentials in a new or empty data directory, then exit.
+    #[cfg(feature = "router-lite")]
+    #[arg(long, exclusive = true, value_name = "DIRECTORY")]
+    pub init_lite: Option<PathBuf>,
+
     /// Hash a password from standard input with Argon2id and exit.
     #[arg(long, exclusive = true)]
     pub hash_password: bool,
@@ -281,14 +295,19 @@ pub struct Args {
     pub proxyurl: Option<String>,
 
     /// Total budget for all in-memory piece caches, in MiB.
-    #[arg(long, env = "CRAB_MEMORY_MIB", default_value_t = 128, value_parser = clap::value_parser!(u32).range(1..=32768))]
+    #[arg(
+        long,
+        env = "CRAB_MEMORY_MIB",
+        default_value_t = if crate::ROUTER_LITE { LITE_CACHE_MIB } else { 128 },
+        value_parser = clap::value_parser!(u32).range(1..=32768)
+    )]
     pub memory_mib: u32,
 
     /// Concurrent foreground torrent reads across all players, including parallel ranges.
     #[arg(
         long,
         env = "CRAB_MAX_READERS",
-        default_value_t = 16,
+        default_value_t = if crate::ROUTER_LITE { LITE_READERS } else { 16 },
         value_parser = clap::value_parser!(u16).range(1..=128)
     )]
     pub max_readers: u16,
@@ -335,6 +354,14 @@ pub struct Args {
 }
 
 impl Args {
+    pub(crate) fn apply_router_limits(&mut self) {
+        if crate::ROUTER_LITE {
+            self.httpauth = true;
+            self.memory_mib = self.memory_mib.min(LITE_CACHE_MIB);
+            self.max_readers = self.max_readers.min(LITE_READERS);
+        }
+    }
+
     /// Keep a host-provided account in memory, outside accs.db and command-line arguments.
     pub fn set_embedded_account(&mut self, user: &str, password: &str) -> Result<()> {
         ensure!(self.embedded.is_some(), "embedded server required");
@@ -662,6 +689,37 @@ impl Default for Settings {
 
 impl Settings {
     pub(crate) fn apply_host_limits(&mut self, args: &Args) {
+        if crate::ROUTER_LITE {
+            self.use_disk = false;
+            self.cache_size = self.capacity(args);
+            self.connections_limit = self.connections_limit.min(LITE_PEERS);
+            self.disable_tcp = false;
+            self.disable_utp = true;
+            self.disable_upload = true;
+            self.disable_upnp = true;
+            self.enable_webtorrent = false;
+            self.enable_lpd = false;
+            self.enable_dlna = false;
+            self.enable_bonjour = false;
+            self.enable_rutor_search = false;
+            self.rutor_auto_update = false;
+            self.enable_torznab_search = false;
+            self.use_tracker_mirrors = false;
+            self.trackers_list_url.clear();
+            // Avoid resolving the entire desktop fallback list on each magnet.
+            let trackers = self.default_trackers.lines();
+            self.default_trackers = trackers
+                .clone()
+                .filter(|url| url.starts_with("udp://"))
+                .take(2)
+                .chain(
+                    trackers
+                        .filter(|url| url.starts_with("http") && !url.contains(".local/"))
+                        .take(2),
+                )
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
         let Some(host) = args.embedded else {
             return;
         };
@@ -829,6 +887,40 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "router-lite")]
+    #[test]
+    fn lite_limits_override_larger_saved_and_launch_values() -> Result<()> {
+        let mut args = Args::local(0, "data")?;
+        assert_eq!((args.memory_mib, args.max_readers), (8, 2));
+        args.memory_mib = 128;
+        args.max_readers = 32;
+        args.apply_router_limits();
+        assert!(args.httpauth);
+        assert_eq!((args.memory_mib, args.max_readers), (8, 2));
+        let mut settings = Settings {
+            use_disk: true,
+            enable_webtorrent: true,
+            enable_bonjour: true,
+            enable_dlna: true,
+            enable_lpd: true,
+            ..Default::default()
+        };
+        settings.apply_host_limits(&args);
+        assert_eq!(settings.cache_size, 8 * MIB);
+        assert_eq!(settings.connections_limit, 6);
+        assert_eq!(settings.default_trackers.lines().count(), 4);
+        assert!(settings.disable_utp && settings.disable_upload && settings.disable_upnp);
+        assert!(!settings.disable_tcp && !settings.use_disk && !settings.enable_webtorrent);
+        assert!(!settings.enable_lpd && !settings.enable_dlna && !settings.enable_bonjour);
+        args.memory_mib = 4;
+        args.max_readers = 1;
+        args.apply_router_limits();
+        settings.apply_host_limits(&args);
+        assert_eq!(settings.capacity(&args), 4 * MIB);
+        assert_eq!(args.max_readers, 1);
+        Ok(())
+    }
 
     #[test]
     fn playback_reader_limit_is_bounded() {

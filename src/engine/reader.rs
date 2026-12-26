@@ -40,16 +40,26 @@ pub(super) struct ReaderLimits {
 impl ReaderLimits {
     pub fn new(max_readers: u16) -> Arc<Self> {
         let max_playback = usize::from(max_readers);
+        let playback = Arc::new(Semaphore::new(max_playback));
+        // On the router a preload consumes one of the same two reader slots.
+        let preload = if crate::ROUTER_LITE {
+            playback.clone()
+        } else {
+            Arc::new(Semaphore::new((max_playback / 2).max(8)))
+        };
         Arc::new(Self {
             max_playback,
-            playback: Arc::new(Semaphore::new(max_playback)),
-            preload: Arc::new(Semaphore::new((max_playback / 2).max(8))),
+            playback,
+            preload,
         })
     }
 
     // Every FileStream holds a blocking-I/O permit until it closes. Keep
     // at least a quarter available for peers, even with parked preloads.
     pub fn io_slots(&self) -> usize {
+        if crate::ROUTER_LITE {
+            return self.max_playback + 4;
+        }
         (self.max_playback * 2).max(32)
     }
 
@@ -60,7 +70,11 @@ impl ReaderLimits {
     fn torrent_slots(&self, capacity: u64, total: u64, piece_length: u64) -> usize {
         // A partial cache needs room for at least one piece per reader.
         // Preserve the usual eight slots on small installations.
-        let limit = (self.max_playback / 2).max(8);
+        let limit = if crate::ROUTER_LITE {
+            self.max_playback
+        } else {
+            (self.max_playback / 2).max(8)
+        };
         if capacity == total {
             return limit;
         }
@@ -186,12 +200,13 @@ impl Live {
     ) -> Result<Reader> {
         // Even a one-piece cache can hand off its slot. Keep the old streams
         // registered until the new window protects overlapping partial pieces.
-        let slot = parked
+        let handoff = parked
             .first_mut()
-            .filter(|reader| Arc::ptr_eq(self, &reader.live))
-            .and_then(|reader| reader.slot.split(1));
+            .filter(|reader| Arc::ptr_eq(self, &reader.live));
         let ahead = self.read_ahead.min(length.max(1));
-        let mut reader = self.open(file, offset, length, ahead, false, slot).await?;
+        let mut reader = self
+            .open(file, offset, length, ahead, false, handoff)
+            .await?;
         drop(parked);
         reader.smart_start = smart_start && !self.responsive;
         Ok(reader)
@@ -208,7 +223,7 @@ impl Live {
         length: u64,
         ahead: u64,
         background: bool,
-        slot: Option<OwnedSemaphorePermit>,
+        mut handoff: Option<&mut Reader>,
     ) -> Result<Reader> {
         ensure!(
             offset <= file.length && length <= file.length - offset,
@@ -216,16 +231,34 @@ impl Live {
         );
         // A cancelled preload or seek can still own the last permit until
         // its task runs again. Give it a chance to release the stream.
-        let slot = match slot {
-            Some(slot) => slot,
-            None => timeout(
-                Duration::from_millis(500),
-                self.slots.clone().acquire_owned(),
-            )
-            .await
-            .context(super::TORRENT_READER_LIMIT)??,
+        // A one-piece Lite cache serializes probes for the head and tail.
+        // Give a short probe time to finish without queuing a whole film.
+        let wait = if crate::ROUTER_LITE
+            && self.cache.capacity < self.cache.total
+            && self.cache.capacity / self.cache.piece_length == 1
+            && self.limits.max_playback > 1
+        {
+            Duration::from_secs(4)
+        } else {
+            Duration::from_millis(500)
         };
-        let server_slot = self.limits.reserve(background)?;
+        let slot = match handoff
+            .as_deref_mut()
+            .and_then(|reader| reader.slot.split(1))
+        {
+            Some(slot) => slot,
+            None => timeout(wait, self.slots.clone().acquire_owned())
+                .await
+                .context(super::TORRENT_READER_LIMIT)??,
+        };
+        // Lite uses a shared server semaphore. Transfer its permit too so
+        // playback can start even when the preload occupies the last slot.
+        let server_slot = match handoff {
+            Some(reader) if crate::ROUTER_LITE => {
+                reader.server_slot.split(1).context(super::READER_LIMIT)?
+            }
+            _ => self.limits.reserve(background)?,
+        };
         let mut stream = timeout(
             self.timeout,
             self.handle.clone().stream_with_read_ahead_until(
@@ -262,7 +295,7 @@ impl Live {
             ahead,
             smart_start: false,
             slot,
-            _server_slot: server_slot,
+            server_slot,
         })
     }
 }
@@ -277,7 +310,7 @@ pub struct Reader {
     ahead: u64,
     smart_start: bool,
     slot: OwnedSemaphorePermit,
-    _server_slot: OwnedSemaphorePermit,
+    server_slot: OwnedSemaphorePermit,
 }
 
 impl Reader {
@@ -339,6 +372,7 @@ mod tests {
     use crate::config::MIB;
 
     #[test]
+    #[cfg(not(feature = "router-lite"))]
     fn playback_and_preload_leave_io_capacity_for_peers() -> Result<()> {
         for (limit, preload, io) in [(1, 8, 32), (16, 8, 32), (48, 24, 96), (128, 64, 256)] {
             let limits = ReaderLimits::new(limit);
@@ -363,6 +397,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "router-lite"))]
     fn shared_torrent_scales_only_when_its_cache_can_hold_the_readers() {
         let standard = ReaderLimits::new(16);
         assert_eq!(standard.torrent_slots(64 * MIB, 128 * MIB, MIB), 8);
@@ -370,6 +405,25 @@ mod tests {
         assert_eq!(larger.torrent_slots(128 * MIB, 256 * MIB, MIB), 24);
         assert_eq!(larger.torrent_slots(128 * MIB, 256 * MIB, 16 * MIB), 8);
         assert_eq!(larger.torrent_slots(MIB, MIB, 2 * MIB), 24);
+    }
+
+    #[cfg(feature = "router-lite")]
+    #[test]
+    fn lite_preloads_and_ranges_use_the_same_budget() -> Result<()> {
+        let limits = ReaderLimits::new(2);
+        assert_eq!(limits.io_slots(), 6);
+        assert_eq!(limits.torrent_slots(8 * MIB, 32 * MIB, MIB), 2);
+        assert_eq!(limits.torrent_slots(8 * MIB, 32 * MIB, 8 * MIB), 1);
+        let preload = limits.reserve(true)?;
+        let playback = limits.reserve(false)?;
+        assert_eq!(limits.active(), 2);
+        assert!(limits.reserve(false).is_err());
+        assert!(limits.reserve(true).is_err());
+        drop(preload);
+        assert!(limits.reserve(false).is_ok());
+        drop(playback);
+        assert_eq!(limits.active(), 0);
+        Ok(())
     }
 
     #[test]

@@ -176,7 +176,9 @@ fn windows(live: &Live, file: &File, wanted: u64) -> (u64, u64) {
     if live.cache.total <= live.cache.capacity && wanted == file.length {
         return (wanted, 0);
     }
-    if slots < 4 {
+    // A Lite server can run with just one reader. Keep one window and
+    // fetch the tail on demand when the player probes the file index.
+    if crate::ROUTER_LITE || slots < 4 {
         return (wanted.min(slots.max(1) * piece - file.offset % piece), 0);
     }
     // A window can intersect an extra piece at either end of a multi-file torrent.

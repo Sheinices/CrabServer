@@ -30,6 +30,8 @@ mod waf;
 mod web;
 
 pub use listeners::Servers;
+#[cfg(feature = "router-lite")]
+pub use security::init_lite;
 pub use waf::reset as reset_waf;
 
 /// Offline hash generation for the installer. No server or database is opened.
@@ -115,7 +117,11 @@ impl App {
         let filter = waf::Filter::new(&library.store, &library.args)?;
         // A long HTTP response holds its request permit for the entire read.
         // Keep capacity for control commands when playback is at its limit.
-        let request_limit = (usize::from(library.args.max_readers) + 16).max(64);
+        let request_limit = if crate::ROUTER_LITE {
+            8
+        } else {
+            (usize::from(library.args.max_readers) + 16).max(64)
+        };
         #[cfg(not(feature = "external-media"))]
         anyhow::ensure!(
             !library.args.hls && !library.args.gst,
@@ -139,7 +145,11 @@ impl App {
                 #[cfg(feature = "msx-files")]
                 media_share: msx::local::Share::new(&library)?,
                 rutor_updates: search::Updates::new(&library.args.path),
-                telegram: telegram::Bot::from_args(&library.args)?,
+                telegram: if crate::ROUTER_LITE {
+                    None
+                } else {
+                    telegram::Bot::from_args(&library.args)?
+                },
                 library,
                 security,
                 receivers: cast::Receivers::default(),
@@ -150,9 +160,9 @@ impl App {
                 searches: search::Searches::new(),
                 poster_lookups: Semaphore::new(3),
                 msx_requests: Arc::new(Semaphore::new(3)),
-                imports: Semaphore::new(4),
-                uploads: Arc::new(Semaphore::new(2)),
-                exports: Arc::new(Semaphore::new(4)),
+                imports: Semaphore::new(if crate::ROUTER_LITE { 1 } else { 4 }),
+                uploads: Arc::new(Semaphore::new(if crate::ROUTER_LITE { 1 } else { 2 })),
+                exports: Arc::new(Semaphore::new(if crate::ROUTER_LITE { 1 } else { 4 })),
                 requests: Arc::new(Semaphore::new(request_limit)),
             }),
         })
@@ -234,27 +244,66 @@ impl App {
         false
     }
 
-    pub fn router(&self) -> Router {
-        let routes = Self::media_routes();
-        #[cfg(feature = "desktop-updates")]
-        let routes = routes.route("/updates", get(updates::status).post(updates::command));
-        #[cfg(feature = "msx-files")]
-        let routes = routes.merge(msx::local::routes());
-        routes
-            .merge(openapi::routes())
+    fn core_routes() -> Router<App> {
+        let upload_limit = if crate::ROUTER_LITE {
+            MAX_META
+        } else {
+            MAX_META * 2
+        };
+        Router::new()
             .route("/", get(web::index))
             .route("/index.html", get(web::index))
             .route("/login", get(web::login))
             .route("/login.css", get(web::login_css))
             .route("/login.js", get(web::login_js))
-            .route("/security.css", get(web::security_css))
-            .route("/security.js", get(web::security_js))
             .route("/login/logo.png", get(web::logo))
             .route(
                 "/auth/login",
                 post(security::sessions::login).layer(DefaultBodyLimit::max(16 * 1024)),
             )
             .route("/auth/logout", post(security::sessions::logout))
+            .route("/robots.txt", get(waf::robots))
+            .route("/crab.svg", get(web::icon))
+            .route("/logo.png", get(web::logo))
+            .route("/favicon.png", get(web::favicon))
+            .route("/favicon.ico", get(web::favicon))
+            .route("/app.css", get(web::css))
+            .route("/app.js", get(web::js))
+            .route("/echo", get(players::echo))
+            .route("/version", get(version))
+            .route("/ssl/status", get(tls::status))
+            .route("/ssl/cert", get(tls::download))
+            .route("/stat", get(api::stat))
+            .route("/magnets", get(api::magnets))
+            .route("/torrents", post(api::torrents))
+            .route(
+                "/torrent/upload",
+                post(api::upload).layer(DefaultBodyLimit::max(upload_limit + 65536)),
+            )
+            .route("/cache", post(api::cache))
+            .route("/viewed", post(api::viewed))
+            .route("/settings", post(api::settings))
+            .route("/stream", get(media::stream))
+            .route("/stream/", get(media::stream))
+            .route("/stream/{*file}", get(media::stream))
+            .route("/play/{hash}/{id}", get(media::play))
+            .route("/playlist", get(playlist::single))
+            .route("/playlist/", get(playlist::single))
+            .route("/playlist/{*file}", get(playlist::single))
+            .route("/playlistall/all.m3u", get(playlist::all))
+    }
+
+    fn full_routes() -> Router<App> {
+        let routes = Self::media_routes();
+        #[cfg(feature = "desktop-updates")]
+        let routes = routes.route("/updates", get(updates::status).post(updates::command));
+        #[cfg(feature = "msx-files")]
+        let routes = routes.merge(msx::local::routes());
+        routes
+            .merge(Self::core_routes())
+            .merge(openapi::routes())
+            .route("/security.css", get(web::security_css))
+            .route("/security.js", get(web::security_js))
             .route(
                 "/security",
                 get(security::control::status)
@@ -272,11 +321,6 @@ impl App {
                 "/dlna/{name}/control",
                 post(dlna::control).layer(DefaultBodyLimit::max(32 * 1024)),
             )
-            .route("/robots.txt", get(waf::robots))
-            .route("/crab.svg", get(web::icon))
-            .route("/logo.png", get(web::logo))
-            .route("/favicon.png", get(web::favicon))
-            .route("/favicon.ico", get(web::favicon))
             .route("/msx/", get(msx::catalog))
             .route("/msx/imdb/{id}", get(msx::remote::imdb))
             .route(
@@ -287,8 +331,6 @@ impl App {
             .route("/msx/library.json", get(msx::catalog))
             .route("/msx/files/{hash}", get(msx::files))
             .route("/msx/trn", get(msx::saved).post(msx::status))
-            .route("/app.css", get(web::css))
-            .route("/app.js", get(web::js))
             .route("/updates.js", get(web::updates_js))
             .route("/i18n.js", get(web::i18n))
             .route("/stats.css", get(web::stats_css))
@@ -304,10 +346,6 @@ impl App {
             .route("/settings.js", get(web::settings_js))
             .route("/waf.js", get(web::waf_js))
             .route("/waf.css", get(web::waf_css))
-            .route("/echo", get(players::echo))
-            .route("/version", get(version))
-            .route("/ssl/status", get(tls::status))
-            .route("/ssl/cert", get(tls::download))
             .route(
                 "/ssl/upload",
                 post(tls::change).layer(DefaultBodyLimit::max(tls::MAX_UPLOAD)),
@@ -319,16 +357,6 @@ impl App {
             .route("/waf/activity", get(waf::activity))
             .route("/waf/control", post(waf::control))
             .route("/mcp", post(mcp::handle))
-            .route("/stat", get(api::stat))
-            .route("/magnets", get(api::magnets))
-            .route("/torrents", post(api::torrents))
-            .route(
-                "/torrent/upload",
-                post(api::upload).layer(DefaultBodyLimit::max(MAX_META * 2 + 65536)),
-            )
-            .route("/cache", post(api::cache))
-            .route("/viewed", post(api::viewed))
-            .route("/settings", post(api::settings))
             .route("/tmdb/settings", get(api::tmdb))
             .route("/tmdb/posters", post(tmdb::posters))
             .route("/tmdb.svg", get(web::tmdb_logo))
@@ -347,19 +375,19 @@ impl App {
                 get(api::storage).post(api::update_storage),
             )
             .route("/mediabase", get(api::media_base))
-            .route("/stream", get(media::stream))
-            .route("/stream/", get(media::stream))
-            .route("/stream/{*file}", get(media::stream))
-            .route("/play/{hash}/{id}", get(media::play))
             .route("/subs/{hash}/{id}", get(subtitles::subtitles))
-            .route("/playlist", get(playlist::single))
-            .route("/playlist/", get(playlist::single))
-            .route("/playlist/{*file}", get(playlist::single))
-            .route("/playlistall/all.m3u", get(playlist::all))
             .route("/download/{size}", get(media::download))
             .route("/power", post(api::power))
             .route("/shutdown", post(api::shutdown))
-            .layer(DefaultBodyLimit::max(256 * 1024))
+    }
+
+    pub fn router(&self) -> Router {
+        let routes = if crate::ROUTER_LITE {
+            Self::core_routes().layer(DefaultBodyLimit::max(32 * 1024))
+        } else {
+            Self::full_routes().layer(DefaultBodyLimit::max(256 * 1024))
+        };
+        routes
             .layer(RequestBodyTimeoutLayer::new(
                 std::time::Duration::from_secs(30),
             ))
@@ -490,7 +518,7 @@ async fn version(
         "lan": lan,
         "prisma": args.player_access(),
         "compat_echo": args.compat_echo,
-        "msx": args.msx,
+        "msx": args.msx && !crate::ROUTER_LITE,
         "local_media": app.has_local_media(),
         "addresses": addresses,
         "http_port": app.http_port(),
@@ -498,14 +526,14 @@ async fn version(
         "offline": args.offline,
         "hls": app.has_hls(),
         "gst": args.gst,
-        "webdav": args.webdav,
+        "webdav": args.webdav && !crate::ROUTER_LITE,
         "fuse": app.library.mounted.load(std::sync::atomic::Ordering::Acquire),
         "dlna": settings.enable_dlna,
         "bonjour": settings.enable_bonjour,
         "telegram": access.admin && app.telegram.is_some(),
         "torznab": settings.enable_torznab_search,
         "rutor": settings.enable_rutor_search,
-        "rutor_index": access.admin.then(|| app.rutor_updates.status()),
+        "rutor_index": (access.admin && !crate::ROUTER_LITE).then(|| app.rutor_updates.status()),
         "use_disk": settings.use_disk,
         "cache_bytes": app.library.cache_bytes(),
         "reserved_bytes": app.library.engine.reserved_bytes(),
@@ -513,8 +541,13 @@ async fn version(
         "active_readers": app.library.engine.active_readers(),
         "max_readers": args.max_readers,
         "fixed_peer_port": args.torrentaddr.map(|addr| addr.port()),
-        "tcp_only": args.offline || args.proxyurl.is_some(),
+        "tcp_only": crate::ROUTER_LITE || args.offline || args.proxyurl.is_some(),
     });
+    if crate::ROUTER_LITE {
+        info["lite"] = Value::Bool(true);
+        info["connections_limit"] = json!(settings.connections_limit);
+        info["upload"] = Value::Bool(!settings.disable_upload);
+    }
     info["web_players"] = if all_players { json!(["*"]) } else { json!([]) };
     info["custom_web_player"] = Value::Bool(custom_player);
     info["allow_all_players"] = Value::Bool(all_players);

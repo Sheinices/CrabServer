@@ -8,6 +8,10 @@ use super::{App, Args, Duration, Instant, Pair, Paths, Source, start};
 use crate::library::Library;
 
 fn local_args(path: &Path) -> Result<Args> {
+    #[cfg(feature = "router-lite")]
+    if !path.join("lite.keys").exists() {
+        crate::http::init_lite(path)?;
+    }
     let mut args = Args::local(0, path)?;
     args.ssl = true;
     args.offline = true;

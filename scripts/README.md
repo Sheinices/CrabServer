@@ -76,6 +76,62 @@ GStreamer в трёх `Cargo.toml` и трёх `Cargo.lock`. Он также о�
 тела ответа для VoKino обозначает совместимость с протоколом плеера.
 Его не меняют при выпуске новой версии.
 
+## Сборка для OpenWrt
+
+Для кросс-компиляции на macOS или Linux нужны Python 3, Rust с Cargo,
+Zig, cargo-zigbuild и `llvm-readelf` или `readelf` в PATH. Проверено
+с Rust 1.94.0, Zig 0.16.0, cargo-zigbuild 0.22.3 и LLVM 21.1.8.
+В каталоге проекта выполните
+
+```sh
+rustup target add aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf x86_64-unknown-linux-musl
+python3 scripts/package-openwrt.py
+```
+
+Для одного варианта добавьте `--arch arm64`, `--arch arm7` или `--arch amd64`.
+Скрипт собирает сервер без стандартного набора дополнительных функций,
+проверяет архитектуру и статическую линковку, затем пишет в `dist/` архивы
+`CrabServer-openwrt-*.tar.gz` и контрольные суммы SHA-256. Если в окружении
+нет `CARGO_TARGET_DIR`, промежуточные файлы попадут в `target/openwrt/`.
+В каждом архиве есть [инструкция по установке](openwrt/OPENWRT.md).
+
+Для MIPS32r2 нужны Git, Zig, `llvm-ar` и Rust nightly с исходниками
+стандартной библиотеки. Варианты MIPS собираются отдельно
+
+```sh
+rustup toolchain install nightly-2026-03-03 --profile minimal --component rust-src
+RUSTUP_TOOLCHAIN=nightly-2026-03-03 python3 scripts/package-openwrt.py --arch mipsel
+RUSTUP_TOOLCHAIN=nightly-2026-03-03 python3 scripts/package-openwrt.py --arch mips
+```
+
+Для этих целей нет штатного `AtomicU64`. Скрипт копирует исходники и три
+библиотеки из зафиксированного графа Cargo во временную папку, применяет
+[`mips.patch`](openwrt/mips.patch) и собирает стандартную библиотеку вместе
+с сервером. Патч затрагивает только эту копию. При обновлении зависимостей
+сверьте версии в `openwrt/mips.py` и повторно проверьте патч.
+
+### CrabServer Lite
+
+Для Xiaomi Mi Router AC2100 и других устройств `mipsel_24kc` используйте
+профиль Lite с общим кэшем до 8 МиБ, двумя чтениями, компактной панелью
+и отдельными случайными ключами. Требования к инструментам те же, что для MIPS.
+
+```sh
+RUSTUP_TOOLCHAIN=nightly-2026-03-03 python3 scripts/package-openwrt.py --arch mipsel --lite
+```
+
+Файл `dist/CrabServer-Lite-openwrt-mipsel.tar.gz` содержит статическую программу,
+службу procd и [инструкцию](openwrt/LITE.md). В обычных сборках этот профиль
+выключен. Для проверки Lite на машине разработчика выполните
+
+```sh
+cargo test --locked --no-default-features --features router-lite --lib --bin crabserver --test router_lite
+```
+
+Тесты `router_lite` создают собственные временные каталоги и локальный пир.
+Они проверяют авторизацию, лимиты, передачу единственного места предзагрузки
+плееру, HTTP Range и освобождение кэша.
+
 ## Сборка для iOS и tvOS
 
 На Mac с [настроенными Xcode и Rust](../docs/apple.md#сборка-из-исходников) выполните

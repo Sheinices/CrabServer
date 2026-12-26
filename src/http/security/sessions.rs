@@ -30,8 +30,8 @@ use super::{
     streams::Streams,
 };
 
-const HISTORY_SIZE: usize = 256;
-const MAX_SESSIONS: usize = 512;
+const HISTORY_SIZE: usize = if crate::ROUTER_LITE { 16 } else { 256 };
+const MAX_SESSIONS: usize = if crate::ROUTER_LITE { 24 } else { 512 };
 pub(super) const COOKIE_TTL: u64 = 12 * 60 * 60;
 const CACHE_TTL: u64 = 30 * 60;
 
@@ -256,7 +256,19 @@ impl Security {
         let path = args.path.join("accs.db");
         let pepper = hmac::Key::new(hmac::HMAC_SHA256, &random::<32>()?);
         let mut embedded = None;
-        let users = if !args.httpauth {
+        #[cfg(feature = "router-lite")]
+        let lite_users = {
+            ensure!(
+                args.httpauth && !args.public_media && args.embedded.is_none(),
+                "Lite requires private media and standalone authentication"
+            );
+            Some(super::lite::load(&args.path)?)
+        };
+        #[cfg(not(feature = "router-lite"))]
+        let lite_users = None;
+        let users = if let Some(users) = lite_users {
+            users
+        } else if !args.httpauth {
             Accounts::new()
         } else if let Some(account) = &args.embedded_account {
             ensure!(
@@ -274,7 +286,7 @@ impl Security {
         } else {
             accounts::load(&path, args.rdb)?
         };
-        let managed = args.httpauth && embedded.is_none();
+        let managed = !crate::ROUTER_LITE && args.httpauth && embedded.is_none();
         let mut history: VecDeque<Event> = if managed {
             library.store.load("login_history")?
         } else {
@@ -388,6 +400,10 @@ impl Security {
         };
         let hash = candidate.password_hash.clone();
         let enabled = account.is_some_and(|user| !user.disabled);
+        #[cfg(feature = "router-lite")]
+        if crate::ROUTER_LITE {
+            return Ok(super::lite::verify(&hash, &password) && enabled);
+        }
         let valid = self
             .password_work(move || accounts::verify(&hash, password.as_bytes()))
             .await?;

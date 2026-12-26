@@ -44,6 +44,7 @@ postgres = [
     "home",
 ]
 prometheus = ["metrics-exporter-prometheus"]
+router-lite = []
 rust-tls = [
     "reqwest/rustls",
     "sha1w/sha1-ring",
