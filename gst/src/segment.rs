@@ -273,11 +273,29 @@ pub fn audio(track: &Audio, transport_stream: bool) -> Result<String> {
         }
         return Ok("aacparse ! audio/mpeg,mpegversion=4,stream-format=raw".into());
     }
+    // On macOS dtsdec can return huge DC values instead of PCM. Prefer
+    // libav in this worker only, leaving explicit decoder ranks alone.
+    #[cfg(target_os = "macos")]
+    if let Some(decoder) = gst::ElementFactory::find("avdec_dca")
+        && decoder.rank() == gst::Rank::MARGINAL
+        && gst::ElementFactory::find("dtsdec").is_some_and(|d| d.rank() == gst::Rank::PRIMARY)
+    {
+        decoder.set_rank(gst::Rank::PRIMARY + 1);
+    }
+
     let (format, encoder) = if installed("avenc_aac") {
         ("F32LE", "avenc_aac")
     } else {
         ensure!(channels <= 2, "multichannel output needs avenc_aac");
-        ("S16LE", "voaacenc")
+        if crate::downmix::enabled(track) {
+            // Apply the same floating-point gain before either AAC encoder.
+            (
+                "F32LE",
+                "audioconvert dithering=none noise-shaping=none ! audio/x-raw,format=S16LE ! voaacenc",
+            )
+        } else {
+            ("S16LE", "voaacenc")
+        }
     };
     let mask = match channels {
         3 => ",channel-mask=(bitmask)0x7",
@@ -290,76 +308,10 @@ pub fn audio(track: &Audio, transport_stream: bool) -> Result<String> {
     };
     Ok(format!(
         "decodebin ! audioconvert name=mix dithering=none noise-shaping=none ! \
-         audio/x-raw,format=F32LE,channels={channels}{mask} ! volume name=makeup ! \
-         audiodynamic name=shape mode=compressor characteristics=hard-knee threshold=0.7 ratio=1 ! \
-         audiodynamic name=ceiling mode=compressor characteristics=hard-knee threshold=0.75 ratio=1 ! \
-         audioconvert dithering=none noise-shaping=none ! audioresample ! \
+         audioresample name=mixed ! \
          audio/x-raw,layout=interleaved,format={format},rate={rate},channels={channels}{mask} ! \
          {encoder} bitrate={bitrate} ! aacparse ! audio/mpeg,mpegversion=4,stream-format={stream}"
     ))
-}
-
-// audioconvert divides its mixing matrix by its largest column sum, so a
-// 5.1 film comes out of a stereo mix 10 dB quieter than on a Dolby decoder.
-// These are those sums, to stereo and to mono, for the usual film layouts.
-const SUMS: [(u64, f64, f64); 12] = [
-    (0xb, 2.0, 2.0),        // 2.1
-    (0x7, 1.707, 2.707),    // 3.0
-    (0xf, 2.707, 3.707),    // 3.1
-    (0x33, 1.5, 3.0),       // 4.0
-    (0x107, 2.207, 3.207),  // 4.0 with rear centre
-    (0x37, 2.207, 3.707),   // 5.0
-    (0xc07, 2.414, 4.122),  // 5.0 with side surrounds
-    (0x3f, 3.207, 4.707),   // 5.1
-    (0xc0f, 3.414, 5.122),  // 5.1 with side surrounds (Dolby, DTS)
-    (0x13f, 3.457, 4.707),  // 6.1
-    (0x1c0f, 3.414, 5.122), // 6.1 with side surrounds
-    (0xc3f, 3.914, 6.122),  // 7.1
-];
-
-fn makeup(mask: u64, output: u32) -> f64 {
-    SUMS.iter()
-        .find(|(layout, ..)| *layout == mask)
-        .map_or(
-            1.0,
-            |(_, stereo, mono)| {
-                if output == 1 { *mono } else { *stereo }
-            },
-        )
-}
-
-// Reads the layout that reaches the mixer and sets the makeup gain from it.
-// The two hard-knee stages after the gain keep a lifted signal below full
-// scale; they stay bypassed while there is nothing to lift.
-pub fn level(pipeline: &Pipeline, output: u32) -> Result<()> {
-    let Ok(mix) = pipeline.element("mix") else {
-        return Ok(());
-    };
-    if output > 2 {
-        return Ok(());
-    }
-    let gain = pipeline.element("makeup")?;
-    let shape = pipeline.element("shape")?;
-    let ceiling = pipeline.element("ceiling")?;
-    let pad = mix.static_pad("sink").context("missing mixer sink pad")?;
-    pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
-        if let Some(event) = info.event_mut()
-            && let gst::EventView::Caps(caps) = event.view()
-        {
-            let mask = caps
-                .caps()
-                .structure(0)
-                .and_then(|s| s.get::<gst::Bitmask>("channel-mask").ok())
-                .map_or(0, |mask| mask.0);
-            let lift = makeup(mask, output);
-            gain.set_property("volume", lift);
-            let (knee, limit): (f32, f32) = if lift > 1.0 { (0.25, 0.05) } else { (1.0, 1.0) };
-            shape.set_property("ratio", knee);
-            ceiling.set_property("ratio", limit);
-        }
-        gst::PadProbeReturn::Ok
-    });
-    Ok(())
 }
 
 // An open group of pictures can contain leading B frames after the random
@@ -486,7 +438,7 @@ pub fn write(source: &Source, job: &Segment) -> Result<()> {
     branches.push_str(mux.spec());
     let pipeline = source.pipeline(&branches)?;
     if let Some(track) = &job.audio {
-        level(&pipeline, track.channels)?;
+        crate::downmix::install(&pipeline, track)?;
     }
     prepare_decoder(&pipeline)?;
     let tone_failed = job
@@ -580,10 +532,12 @@ mod tests {
             index: 1,
             copy: true,
             channels: 2,
+            downmix_compensation: true,
             rate: 48000,
             bitrate: 192_000,
         };
         let copied = audio(&track, true)?;
+        assert!(!crate::downmix::enabled(&track));
         assert!(copied.starts_with("capssetter caps=\"audio/mpeg,rate=48000,channels=2\""));
         assert!(copied.ends_with("stream-format=adts"));
         assert!(!audio(&track, false)?.contains("capssetter"));
@@ -591,23 +545,26 @@ mod tests {
     }
 
     #[test]
-    fn audio_is_lifted_only_when_mixing_down() -> Result<()> {
+    fn downmix_uses_interleaved_floats_before_aac() -> Result<()> {
         gst::init()?;
-        let track = Audio {
+        let mut track = Audio {
             index: 1,
             copy: false,
             channels: 2,
+            downmix_compensation: true,
             rate: 48000,
             bitrate: 192_000,
         };
         let encoded = audio(&track, true)?;
-        assert!(encoded.contains("audioconvert name=mix"));
-        assert!(encoded.contains("volume name=makeup"));
-        assert!(encoded.contains("audiodynamic name=shape"));
-        assert_eq!(makeup(0x3, 2), 1.0);
-        assert!((makeup(0x3f, 2) - 3.207).abs() < 0.001);
-        assert!((makeup(0xc0f, 2) - 3.414).abs() < 0.001);
-        assert!((makeup(0xc0f, 1) - 5.122).abs() < 0.001);
+        assert!(crate::downmix::enabled(&track));
+        assert!(
+            encoded.contains("audio/x-raw,layout=interleaved,format=F32LE,rate=48000,channels=2")
+        );
+        track.channels = 6;
+        assert!(!crate::downmix::enabled(&track));
+        track.channels = 1;
+        track.downmix_compensation = false;
+        assert!(!crate::downmix::enabled(&track));
         Ok(())
     }
 

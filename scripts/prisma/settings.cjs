@@ -19,6 +19,16 @@ module.exports = async function checkSettings(page, base) {
   assert.deepEqual(names.sort(), Object.keys(initial.config).sort())
   assert(await field('GPUToneMapping').isDisabled())
   const capabilities = (await (await fetch(base + '/gst/echo')).json()).capabilities
+  const compensation = field('DownmixCompensation')
+  assert.equal(await compensation.isEnabled(), Boolean(capabilities.downmix_compensation))
+  if (capabilities.downmix_compensation) {
+    assert(await compensation.isChecked())
+    await field('AACChannels').selectOption('0')
+    assert(await compensation.isDisabled())
+    assert(await compensation.isChecked())
+    await field('AACChannels').selectOption('2')
+    await compensation.uncheck()
+  }
   if (capabilities.gpu_tone_mapping) {
     await field('HDRToSDR').check()
     await field('GPUToneMapping').check()
@@ -61,11 +71,13 @@ module.exports = async function checkSettings(page, base) {
     SegmentDiff: 0,
     MaxTasks: 2,
   }
+  if (capabilities.downmix_compensation) expected.DownmixCompensation = false
   assert.deepEqual((await get()).config, expected)
   assert.equal(await preload.inputValue(), '17')
   await page.reload()
   await panel.waitFor()
   assert.equal(await field('MaxVideoHeight').inputValue(), '2160')
+  assert.equal(await compensation.isChecked(), false)
   await page.click('#gst-reset')
   await page.click('#confirm-cancel')
   assert.deepEqual((await get()).config, expected)
@@ -76,6 +88,7 @@ module.exports = async function checkSettings(page, base) {
   await page.click('#confirm-ok')
   await notice('Настройки GStreamer сброшены')
   assert.deepEqual((await get()).config, initial.defaults)
+  assert.equal(await compensation.isChecked(), Boolean(capabilities.downmix_compensation))
   assert.equal(await preload.inputValue(), '23')
   for (const width of [1240, 760, 390, 320]) {
     await page.setViewportSize({ width, height: 820 })

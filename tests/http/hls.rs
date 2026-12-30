@@ -190,6 +190,7 @@ async fn verify_hls(worker: Option<&str>) -> Result<()> {
     assert_eq!(updated["status"], "ok");
     let stored: Value = serde_json::from_slice(&server.get_bytes("/gst/settings").await?)?;
     assert_eq!(stored["config"]["VideoBitrate"], 30000);
+    assert_eq!(stored["config"]["DownmixCompensation"], worker.is_some());
     let cfg = server
         .query(
             "/gst/settings",

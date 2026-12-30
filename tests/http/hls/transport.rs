@@ -264,3 +264,92 @@ async fn captions_follow_the_selected_container_and_cast_keeps_fmp4() -> Result<
     seed.session.stop().await;
     Ok(())
 }
+
+async fn downmix_level(server: &Server, hash: &str, path: &Path) -> Result<f32> {
+    let list = open(server, hash, 1, "downmix").await?;
+    let first = list.lines().find(|line| line.starts_with("/gst")).unwrap();
+    let mut media = Vec::new();
+    if let Some((_, rest)) = list.split_once("#EXT-X-MAP:URI=\"") {
+        let init = rest.split_once('"').unwrap().0;
+        media.extend_from_slice(&server.get_bytes(init).await?);
+    }
+    media.extend_from_slice(&server.get_bytes(first).await?);
+    tokio::fs::write(path, media).await?;
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args([
+            "-map", "0:a:0", "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1",
+        ])
+        .output()
+        .await?;
+    assert!(
+        decoded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&decoded.stderr)
+    );
+    let samples: Vec<_> = decoded
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(f32::from_le_bytes)
+        .collect();
+    assert!(samples.len() >= 240_000);
+    // Inspect the decoded AAC, including the loud second half. A ceiling
+    // on PCM alone is not enough to prevent overshoot in the player.
+    assert!(samples.iter().all(|sample| sample.abs() <= 1.0));
+    let quiet = &samples[48_000..96_000];
+    Ok((quiet.iter().map(|s| s * s).sum::<f32>() / quiet.len() as f32).sqrt())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn downmix_setting_applies_on_reopening_the_same_playlist() -> Result<()> {
+    let Ok(worker) = std::env::var("CRAB_TEST_GST_WORKER") else {
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("surround.mkv");
+    let tone = "(0.05+0.75*gte(t,1.5))*sin(2*PI*997*t)";
+    let audio = format!("aevalsrc=exprs='{}':c=5.1:s=48000", [tone; 6].join("|"));
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25"])
+        .args(["-f", "lavfi", "-i", &audio, "-t", "3"])
+        .args(["-c:v", "libx264", "-c:a", "flac"])
+        .arg(&source)
+        .status()
+        .await?;
+    assert!(status.success());
+    let seed = Seeder::from_files(vec![("surround.mkv", tokio::fs::read(source).await?)]).await?;
+    let server = Server::start(
+        dir.path(),
+        &[
+            "--peer",
+            &seed.addr.to_string(),
+            "--gst",
+            "--gst-worker",
+            &worker,
+        ],
+    )
+    .await?;
+    let echo: Value = serde_json::from_slice(&server.get_bytes("/gst/echo").await?)?;
+    if echo["capabilities"]["downmix_compensation"] == true {
+        let added = server.upload(seed.torrent.clone()).await?;
+        let hash = added["hash"].as_str().unwrap();
+        let path = dir.path().join("segment");
+        let restored = downmix_level(&server, hash, &path).await?;
+        server
+            .query(
+                "/gst/settings",
+                json!({"config": {"DownmixCompensation": false}}),
+            )
+            .await?;
+        let original = downmix_level(&server, hash, &path).await?;
+        let db = 20.0 * (restored / original).log10();
+        assert!((9.5..11.0).contains(&db), "gain {db} dB");
+    }
+    server.stop().await?;
+    seed.session.stop().await;
+    Ok(())
+}

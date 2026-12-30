@@ -1,6 +1,7 @@
 //! The server launches this binary with a private stdin pipe and a one-file
 //! HTTP bridge. No user-provided URL, path or pipeline expression is accepted.
 
+mod downmix;
 mod hardware;
 mod pipeline;
 mod probe;
@@ -55,8 +56,6 @@ fn check() -> Result<()> {
         "aacparse",
         "audioconvert",
         "audioresample",
-        "volume",
-        "audiodynamic",
         "videoconvert",
         "videoscale",
         "decodebin",
@@ -84,6 +83,7 @@ fn check() -> Result<()> {
         av1_remux: remux_supported("av1parse", "video/x-av1"),
         vp9_remux: remux_supported("vp9parse", "video/x-vp9"),
         multichannel_aac: installed("avenc_aac"),
+        downmix_compensation: true,
         max_video_height: 2160,
     };
     ensure!(

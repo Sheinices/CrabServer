@@ -29,6 +29,7 @@ pub(super) struct Config {
     pub audio_bitrate: u32,
     #[serde(rename = "AACChannels")]
     pub channels: u32,
+    pub downmix_compensation: bool,
     #[serde(rename = "AACSamplerate")]
     pub sample_rate: u32,
     pub video_bitrate: u32,
@@ -70,6 +71,7 @@ impl Default for Config {
             subtitles: true,
             audio_bitrate: 192,
             channels: 2,
+            downmix_compensation: true,
             sample_rate: 48000,
             video_bitrate: 6000,
             max_video_height: 1080,
@@ -149,6 +151,7 @@ impl Config {
             settings["HardwareDecoding"] = json!(false);
             settings["UseGPU"] = json!(false);
             settings["MpegTS"] = json!(false);
+            settings["DownmixCompensation"] = json!(false);
             for codec in ["AV1", "VP9", "VP8", "AVI"] {
                 settings[format!("Transcode{codec}")] = json!(true);
             }

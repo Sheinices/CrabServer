@@ -608,6 +608,11 @@ const englishStrings = Object.freeze({
   'Частота, Гц': 'Sample rate, Hz',
   'При частоте 0 сервер подбирает ближайшую доступную к исходной. Для трёх и более каналов битрейт удваивается. Совместимый AAC передаётся без конвертации.':
     'Set to 0 for the closest supported rate. Three or more channels double the bitrate. Compatible AAC passes through unchanged.',
+  'Компенсация громкости многоканального звука': 'Multichannel downmix volume compensation',
+  'При сведении в моно или стерео сервер восстанавливает громкость и ограничивает пики перед кодированием в AAC.':
+    'When mixing down to mono or stereo, the server restores the volume and limits peaks before AAC encoding.',
+  'Для компенсации громкости обновите модуль crabserver-gst.':
+    'Update crabserver-gst to enable volume compensation.',
 
   'Задачи и сегменты': 'Sessions and segments',
   'Максимум задач GST': 'Maximum GST sessions',

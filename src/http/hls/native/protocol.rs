@@ -31,6 +31,8 @@ pub struct Capabilities {
     pub vp9_remux: bool,
     #[serde(default)]
     pub multichannel_aac: bool,
+    #[serde(default)]
+    pub downmix_compensation: bool,
     #[serde(default = "legacy_height")]
     pub max_video_height: u32,
     #[serde(default)]
@@ -142,6 +144,8 @@ pub struct Audio {
     pub index: usize,
     pub copy: bool,
     pub channels: u32,
+    #[serde(default)]
+    pub downmix_compensation: bool,
     pub rate: u32,
     pub bitrate: u32,
 }

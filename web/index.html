@@ -1821,6 +1821,14 @@
                   При частоте 0 сервер подбирает ближайшую доступную к исходной.
                   Для трёх и более каналов битрейт удваивается. Совместимый AAC передаётся без конвертации.
                 </p>
+                <label class="pref-toggle">
+                  <input name="DownmixCompensation" type="checkbox" role="switch" />
+                  <span>
+                    Компенсация громкости многоканального звука
+                    <small id="gst-downmix-hint">При сведении в моно или стерео сервер восстанавливает громкость и ограничивает пики перед кодированием в AAC.</small>
+                    <small id="gst-downmix-unavailable" hidden>Для компенсации громкости обновите модуль crabserver-gst.</small>
+                  </span>
+                </label>
               </fieldset>
 
               <fieldset class="pref-panel" data-pro aria-labelledby="gst-tasks-title">

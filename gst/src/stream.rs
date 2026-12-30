@@ -158,7 +158,7 @@ pub fn write(source: &Source, job: &Segment, mut commands: impl Read) -> Result<
     spec.push_str(mux.spec());
     let input = source.pipeline(&branches)?;
     if let Some(track) = &job.audio {
-        segment::level(&input, track.channels)?;
+        crate::downmix::install(&input, track)?;
     }
     segment::prepare_decoder(&input)?;
     if copy && job.start_ns > 0 {
