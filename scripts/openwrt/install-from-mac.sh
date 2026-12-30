@@ -60,7 +60,8 @@ echo "Подключаюсь к root@$router. Пароль, если он нуж
 stage=$(connect -T "root@$router" 'sh -se' <<'REMOTE'
 [ -f /etc/openwrt_release ] || { echo "Нужна OpenWrt." >&2; exit 1; }
 if [ -e /etc/config/crabserver ] || [ -e /etc/init.d/crabserver ]; then
-    echo "CrabServer уже установлен. Откройте раздел обновления в LITE.md." >&2
+    echo "CrabServer уже установлен. Для обновления откройте «Службы → CrabServer» в LuCI." >&2
+    echo "Если раздела обновлений нет, см. OPENWRT.md или LITE.md." >&2
     exit 1
 fi
 free=$(df -kP / | awk 'NR == 2 { print $4 }')

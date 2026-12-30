@@ -3,7 +3,7 @@
 'require fs';
 'require ui';
 
-// luci-app-crabserver uses only the individual init actions listed in acl.json.
+// luci-app-crabserver uses only the individual actions listed in acl.json.
 async function service(action) {
 	const result = await fs.exec('/etc/init.d/crabserver', [ action ]);
 	if (result.code !== 0)
@@ -145,11 +145,187 @@ function accessSection(info, update) {
 	return E('div', { 'class': 'cbi-section' }, content);
 }
 
+const updater = '/usr/libexec/crabserver-update';
+const updatePhases = {
+	checking: 'Проверяем выпуск на GitHub…',
+	downloading: 'Скачиваем архив…',
+	verifying: 'Проверяем SHA-256, архитектуру и версию…',
+	quiet: 'Проверяем, что нет активных подключений…',
+	waiting: 'Ждём завершения просмотра. Закройте плеер и вкладки панели CrabServer. Через два часа установка отменится.',
+	installing: 'Устанавливаем обновление и проверяем запуск…'
+};
+const updateErrors = {
+	unavailable: 'Не удалось прочитать версию. Проверьте подключение накопителя и файлы CrabServer.',
+	network: 'Не удалось получить файлы с GitHub. Проверьте доступ в интернет, дату и время роутера.',
+	metadata: 'Не удалось проверить сведения о выпуске на GitHub.',
+	integrity: 'Размер или SHA-256 архива не совпадает. Сервер не изменён.',
+	archive: 'Не удалось извлечь исполняемый файл. Проверьте свободное место.',
+	space: 'Недостаточно места на накопителе для безопасной замены файла.',
+	incompatible: 'Архитектура, версия или вариант сервера не совпадают.',
+	changed: 'Выпуск, настройки или состояние службы изменились. Проверьте обновления ещё раз.',
+	busy: 'Установка отменена из-за активных подключений. Повторите после просмотра.',
+	interrupted: 'Операция прервана. Проверьте службу и повторите проверку.',
+	restored: 'Не удалось запустить обновление. Прежняя версия восстановлена.',
+	stopped: 'Прежний файл восстановлен, но служба не запустилась. Проверьте системный журнал.',
+	recovery: 'Не удалось вернуть прежний файл. Путь к резервной копии указан в системном журнале.'
+};
+
+async function updateCommand(action) {
+	const result = await fs.exec(updater, [ action ]);
+	if (result.code !== 0)
+		throw new Error('Проверьте состояние обновления и права в LuCI.');
+
+	if (action === 'status')
+		return JSON.parse(result.stdout);
+}
+
+function updateSection(lite) {
+	const section = E('div', { 'class': 'cbi-section' });
+	const writable = L.hasViewPermission();
+	let timer;
+	let pending = false;
+
+	function actionButton(label, action, style) {
+		return E('button', {
+			'class': 'btn cbi-button-' + (style || 'neutral'),
+			'click': action
+		}, label);
+	}
+
+	function schedule(seconds) {
+		timer = setTimeout(() => {
+			if (!section.isConnected)
+				return;
+
+			if (document.hidden)
+				schedule(15);
+			else
+				refresh();
+		}, seconds * 1000);
+	}
+
+	function confirmInstall(offer) {
+		const version = offer.tag.replace(/^v/, '');
+		ui.showModal('Установить CrabServer ' + version + '?', [
+			E('p', 'После завершения просмотра работающая служба кратко перезапустится. ' +
+				'Остановленная служба останется выключенной.'),
+			E('p', 'Настройки, библиотека и пароли сохранятся. Прошивка роутера останется прежней.'),
+			E('div', { 'class': 'right' }, [
+				actionButton('Отмена', () => ui.hideModal()), ' ',
+				actionButton('Установить', () => {
+					ui.hideModal();
+					refresh('install', offer);
+				}, 'apply')
+			])
+		]);
+	}
+
+	function render(info) {
+		const active = updatePhases[info.phase];
+		const error = updateErrors[info.phase];
+		const content = [ E('h3', 'Обновление CrabServer') ];
+		const controls = E('div', { 'style': rowStyle });
+
+		if (info.current) {
+			content.push(E('div', { 'style': rowStyle }, [
+				E('strong', 'Установлена ' + info.current),
+				E('span', (lite ? 'Lite' : 'Full') + ' · ' + info.arch.toUpperCase())
+			]));
+		}
+		if (error)
+			content.push(E('p', { 'class': 'alert-message warning', 'role': 'alert' }, error));
+
+		if (active) {
+			content.push(E('p', { 'role': 'status' }, active));
+			if (writable && (info.phase === 'waiting' || info.phase === 'quiet'))
+				controls.appendChild(actionButton('Отменить установку', () => refresh('cancel')));
+		} else if (info.current) {
+			if (info.phase === 'updated')
+				content.push(E('p', { 'role': 'status' }, 'Обновление установлено.'));
+			else if (info.phase === 'cancelled')
+				content.push(E('p', { 'role': 'status' }, 'Установка отменена.'));
+
+			const version = info.tag.replace(/^v/, '');
+			if (info.result === 'available') {
+				const size = (info.size / 1048576).toFixed(1).replace('.', ',');
+				content.push(E('div', { 'style': rowStyle }, [
+					E('strong', 'Доступна ' + version + ' · ' + size + ' МиБ'),
+					E('a', {
+						'href': 'https://github.com/Sheinices/CrabServer/releases/tag/' + info.tag,
+						'target': '_blank',
+						'rel': 'noopener noreferrer'
+					}, 'Описание выпуска')
+				]));
+				if (writable && !error)
+					controls.appendChild(actionButton('Установить ' + version, () => confirmInstall(info), 'apply'));
+			} else if (info.result === 'pending') {
+				content.push(E('p', 'Выпуск ' + version + ' готовится. Ожидаем архив и контрольную сумму для вашего роутера.'));
+			} else if (info.result === 'current' && info.phase !== 'updated' && !error) {
+				content.push(E('p', 'Установлена актуальная версия.'));
+			}
+			if (writable)
+				controls.appendChild(actionButton('Проверить сейчас', () => refresh('check')));
+		}
+		if (controls.childNodes.length)
+			content.push(controls);
+		if (info.checked)
+			content.push(E('p', 'Последняя проверка · ' + new Date(info.checked * 1000).toLocaleString('ru-RU')));
+		content.push(E('p', 'При открытии раздела LuCI проверяет новые выпуски. Установка только после подтверждения.'));
+		section.replaceChildren(...content);
+	}
+
+	async function refresh(action, offer) {
+		if (pending)
+			return;
+
+		pending = true;
+		clearTimeout(timer);
+		section.querySelectorAll('button').forEach(button => button.disabled = true);
+		try {
+			if (action === 'install') {
+				const now = await updateCommand('status');
+				if (now.result !== 'available' || now.current !== offer.current ||
+					now.tag !== offer.tag || now.digest !== offer.digest || updatePhases[now.phase]) {
+					ui.addNotification(null, E('p', updateErrors.changed));
+					action = null;
+				}
+			}
+			if (action)
+				await updateCommand(action);
+
+			let info = await updateCommand('status');
+			if (!action && writable && info.next_check === 0 && !updatePhases[info.phase]) {
+				await updateCommand('check');
+				info = await updateCommand('status');
+			}
+			render(info);
+			if (updatePhases[info.phase])
+				schedule(2);
+			else if (writable && info.next_check != null)
+				schedule(Math.max(60, info.next_check));
+		} catch (error) {
+			section.replaceChildren(
+				E('h3', 'Обновление CrabServer'),
+				E('p', 'Не удалось получить состояние. После установки раздела войдите в LuCI заново.'),
+				actionButton('Повторить', () => refresh())
+			);
+		} finally {
+			pending = false;
+		}
+	}
+
+	section.appendChild(E('h3', 'Обновление CrabServer'));
+	section.appendChild(E('p', 'Получаем сведения о версии…'));
+	refresh();
+	return section;
+}
+
 return view.extend({
 	load: status,
 
 	render: function(info) {
 		const panel = E('div');
+		const updates = updateSection(info.lite);
 
 		async function update(action) {
 			const buttons = panel.querySelectorAll('button:enabled, select:enabled');
@@ -212,7 +388,8 @@ return view.extend({
 						E('span', current.autostart ? '· Автозапуск включён' : '· Автозапуск выключен')
 					]),
 					controls
-				])
+				]),
+				updates
 			);
 		}
 

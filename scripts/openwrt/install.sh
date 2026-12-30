@@ -61,6 +61,9 @@ check_system() {
             elif [ -x "$service" ] && grep -q '^address()' "$service"; then
                 "$service" address || true
             fi
+            if [ -x /usr/libexec/crabserver-update ]; then
+                fail "Для обновления откройте в LuCI «Службы → CrabServer → Обновление CrabServer»."
+            fi
             fail "Для обновления используйте инструкцию из архива."
         fi
     done

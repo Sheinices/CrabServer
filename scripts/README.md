@@ -115,8 +115,13 @@ python3 scripts/package-openwrt.py
 [`openwrt/luci/`](openwrt/luci/), если LuCI доступна. Команда
 `/etc/init.d/crabserver address` выводит адрес для следующего запуска,
 а `webinfo` сообщает LuCI состояние службы и действующий адрес из procd.
-Проверки можно выполнить командой
-`python3 -m unittest discover -s scripts -p 'test_openwrt.py'`.
+Скрипт [update.sh](openwrt/update.sh) устанавливается в
+`/usr/libexec/crabserver-update` вместе с LuCI. Он принимает только
+`status`, `check`, `install` и `cancel`. Проверка читает сведения о выпуске.
+Установка отдельным действием сверяет версию, архитектуру, профиль и SHA-256,
+ждёт завершения просмотра и при ошибке запуска возвращает прежний файл.
+Проверки на временной установке без сети выполняются командой
+`python3 -m unittest discover -s scripts -p 'test_openwrt*.py'`.
 
 Для MIPS32r2 нужны Git, Zig, `llvm-ar` и Rust nightly с исходниками
 стандартной библиотеки. Варианты MIPS собираются отдельно

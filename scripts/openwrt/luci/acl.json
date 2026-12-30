@@ -4,7 +4,8 @@
         "read": {
             "ubus": { "file": [ "exec" ] },
             "file": {
-                "/etc/init.d/crabserver webinfo": [ "exec" ]
+                "/etc/init.d/crabserver webinfo": [ "exec" ],
+                "/usr/libexec/crabserver-update status": [ "exec" ]
             }
         },
         "write": {
@@ -17,7 +18,10 @@
                 "/etc/init.d/crabserver disable": [ "exec" ],
                 "/etc/init.d/crabserver access_open": [ "exec" ],
                 "/etc/init.d/crabserver access_players": [ "exec" ],
-                "/etc/init.d/crabserver access_login": [ "exec" ]
+                "/etc/init.d/crabserver access_login": [ "exec" ],
+                "/usr/libexec/crabserver-update check": [ "exec" ],
+                "/usr/libexec/crabserver-update install": [ "exec" ],
+                "/usr/libexec/crabserver-update cancel": [ "exec" ]
             }
         }
     }

@@ -178,7 +178,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal "${options[@]}"
           cargo fetch --locked
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends llvm qemu-user
+          sudo apt-get install -y --no-install-recommends bsdextrautils llvm qemu-user
 
       - name: Check the installer, LuCI and Lite server
         if: matrix.arch == 'amd64'
@@ -188,7 +188,7 @@ jobs:
           done
           node --check scripts/openwrt/luci/crabserver.js
           node --check web/lite/app.js
-          python3 -m unittest discover -s scripts -p 'test_openwrt.py'
+          python3 -m unittest discover -s scripts -p 'test_openwrt*.py'
           cargo test --locked --no-default-features --features router-lite --lib --bin crabserver --test router_lite
 
       - name: Build and verify both router profiles
@@ -212,6 +212,10 @@ jobs:
             for file in setup.sh install.sh crabserver.init luci/{install.sh,crabserver.js,acl.json,menu.json}; do
               test -s "$name/$file"
             done
+            # Old tags can be rebuilt with a checkout predating the LuCI updater.
+            if [[ -f ../scripts/openwrt/update.sh ]]; then
+              cmp ../scripts/openwrt/update.sh "$name/update.sh"
+            fi
             version=$("${emulator[@]}" "./$name/CrabServer" --version)
             echo "$version"
             if [[ "$name" == CrabServer-Lite ]]; then

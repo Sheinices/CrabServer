@@ -389,19 +389,23 @@ class LuCITests(unittest.TestCase):
 
         acl = json.loads((luci / "acl.json").read_text(encoding="utf-8"))
         permissions = acl["luci-app-crabserver"]
-        for mode, actions in [
-            ("read", ["webinfo"]),
-            ("write", [
-                "start", "stop", "restart", "enable", "disable",
-                "access_open", "access_players", "access_login",
-            ]),
+        controls = [
+            "start", "stop", "restart", "enable", "disable",
+            "access_open", "access_players", "access_login",
+        ]
+        for mode, actions, updates in [
+            ("read", ["webinfo"], ["status"]),
+            ("write", controls, ["check", "install", "cancel"]),
         ]:
             with self.subTest(mode=mode):
+                allowed = {f"{SERVICE} {action}": ["exec"] for action in actions}
+                for action in updates:
+                    allowed[f"/usr/libexec/crabserver-update {action}"] = ["exec"]
                 self.assertEqual(
                     permissions[mode],
                     {
                         "ubus": {"file": ["exec"]},
-                        "file": {f"{SERVICE} {action}": ["exec"] for action in actions},
+                        "file": allowed,
                     },
                 )
 

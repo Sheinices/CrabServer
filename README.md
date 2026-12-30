@@ -70,6 +70,9 @@ wget -O- https://github.com/Sheinices/CrabServer/releases/latest/download/CrabSe
 
 Оба адреса появятся в терминале и в **Службы → CrabServer** после повторного
 входа в LuCI. Там же можно включить вход в панель или для всех клиентов.
+При открытии раздела LuCI проверяет новые выпуски, используя результат
+до шести часов. Для обновления сервера нажмите **Установить** и подтвердите
+версию. Во время просмотра установка подождёт.
 См. инструкции для [Lite](https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/LITE.md)
 и [полной версии](https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/OPENWRT.md).
 Сборки для роутеров экспериментальные.

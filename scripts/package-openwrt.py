@@ -104,7 +104,7 @@ def package(arch, target_dir, readelf, source=ROOT, *, lite=False):
             default_features=False,
         )
         shutil.copy(binary, tree / "CrabServer")
-        for name in ("crabserver.init", "setup.sh", "install.sh", "COPYRIGHT-musl"):
+        for name in ("crabserver.init", "setup.sh", "install.sh", "update.sh", "COPYRIGHT-musl"):
             shutil.copy(FILES / name, tree / name)
         (tree / "luci").mkdir()
         for name in ("acl.json", "crabserver.js", "install.sh", "menu.json"):
