@@ -145,6 +145,11 @@ impl Servers {
                 && !addr.ip().is_unspecified()
                 && (!args.force_https || secure)
             {
+                let scheme = if app.lan_guest_players() {
+                    "http"
+                } else {
+                    scheme
+                };
                 info!("Адрес для PRISMA, Lampa, VoKino и других плееров · {scheme}://{addr}");
             }
             if addr.ip().is_unspecified() {

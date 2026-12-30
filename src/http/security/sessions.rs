@@ -220,6 +220,18 @@ impl Security {
 
     pub(in crate::http) fn new(library: &Library) -> anyhow::Result<Self> {
         let args = &library.args;
+        if args.lan_guests.is_some() {
+            ensure!(
+                args.lan
+                    && args.embedded.is_none()
+                    && !args.http_players.is_empty()
+                    && args.http_players.iter().all(|block| {
+                        matches!(block, ipnet::IpNet::V4(net)
+                            if net.network().is_private() && net.broadcast().is_private())
+                    }),
+                "--lan-guests requires --lan and private IPv4 networks in --http-players"
+            );
+        }
         if !args.http_players.is_empty() {
             ensure!(
                 args.ssl

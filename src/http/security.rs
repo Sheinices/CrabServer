@@ -17,6 +17,7 @@ use axum::{
 };
 
 use super::{App, body, waf::Trace};
+use crate::config::LanGuests;
 pub(super) use accounts::Role;
 pub(super) use accounts::hash_password;
 #[cfg(feature = "router-lite")]
@@ -120,6 +121,25 @@ fn player_route(path: &str) -> bool {
         || ["/gst/", "/ffp/", "/download/"]
             .iter()
             .any(|prefix| path.starts_with(prefix))
+}
+
+// Only the embedded UI and the playback API are public in an open LAN panel.
+// In particular, do not expose WebDAV, search, integrations or account APIs.
+fn viewing_panel(path: &str) -> bool {
+    player_route(path)
+        || matches!(
+            path,
+            "/index.html"
+                | "/crab.svg"
+                | "/logo.png"
+                | "/favicon.ico"
+                | "/favicon.png"
+                | "/tmdb.svg"
+                | "/stat"
+                | "/docs"
+                | "/docs/"
+        )
+        || (path.matches('/').count() == 1 && (path.ends_with(".js") || path.ends_with(".css")))
 }
 
 fn lan(ip: IpAddr) -> bool {
@@ -337,9 +357,9 @@ async fn authorize(
     let args = &app.library.args;
     let local = remote.is_some_and(|ip| ip.is_loopback());
     let plain_player = !app.secure && !args.http_players.is_empty();
-    if plain_player
-        && !remote.is_some_and(|ip| args.http_players.iter().any(|net| net.contains(&ip)))
-    {
+    let player_network =
+        remote.is_some_and(|ip| args.http_players.iter().any(|net| net.contains(&ip)));
+    if plain_player && !player_network {
         trace.reason = Some("network");
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -501,8 +521,24 @@ async fn authorize(
     {
         id.role = Role::User;
     }
-    let role = identity.as_ref().map(|id| id.role);
-    let guest = app.security.enabled && identity.is_none();
+    // Guest access never overrides credentials, an existing viewer role, the
+    // strict playback setting, or the origin and IP checks above.
+    let lan_guest = identity.is_none()
+        && !has_credentials
+        && player_network
+        && !strict
+        && args.lan_guests.is_some();
+    let panel_viewer = lan_guest
+        && app.secure
+        && args.lan_guests == Some(LanGuests::Open)
+        && own_origin
+        && viewing_panel(path);
+    let role = if panel_viewer {
+        Some(Role::Viewer)
+    } else {
+        identity.as_ref().map(|id| id.role)
+    };
+    let guest = app.security.enabled && role.is_none() && !(lan_guest && plain_player);
     trace.account = identity
         .as_ref()
         .map(|id| id.name.chars().take(64).collect());

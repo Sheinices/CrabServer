@@ -726,6 +726,10 @@ function updateTelemetry() {
 
   $('paused-banner').hidden = enabled
   const canControl = server.admin && !server.read_only
+  const guestViewer = server.role === 'viewer' && !server.session
+  $('nav-login').hidden = !guestViewer
+  $('nav-search').hidden = guestViewer
+  $('nav-settings').hidden = guestViewer
   $('nav-logout').hidden = server.session !== 'browser'
   $('nav-drop-active').hidden = server.role === 'viewer'
   $('nav-add').hidden = server.role === 'viewer'
@@ -1563,8 +1567,9 @@ function updateAbout() {
   }
 
   const { origin, local, lan } = serverOrigin()
-  $('address').textContent = origin
+  $('address').textContent = server.lan_guest_players ? origin.replace(/^https:/, 'http:') : origin
   let guideText = tr('Укажите этот адрес в настройках TorrServer в PRISMA, Lampa, VoKino или другом совместимом приложении.')
+  if (server.lan_guest_players) guideText += tr(' В домашней сети отключите авторизацию в плеере.')
   if (local && !lan && !(server.addresses || []).includes('0.0.0.0')) {
     guideText = server.embedded
       ? tr('Сервер доступен на этом устройстве. Для подключения телевизора проверьте доступ в домашней сети в приложении.')

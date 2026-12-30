@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use clap::{CommandFactory, FromArgMatches, Parser};
+use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -77,6 +77,14 @@ impl std::fmt::Debug for EmbeddedAccount {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("<hidden>")
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum LanGuests {
+    /// Allow the player API over HTTP only.
+    Players,
+    /// Also let visitors browse the HTTPS library with viewer permissions.
+    Open,
 }
 
 #[derive(Clone, Debug, Parser)]
@@ -228,6 +236,10 @@ pub struct Args {
         value_parser = player_network
     )]
     pub http_players: Vec<ipnet::IpNet>,
+
+    /// Allow password-free playback from the specified private IPv4 player networks.
+    #[arg(long, requires_all = ["lan", "http_players"])]
+    pub lan_guests: Option<LanGuests>,
 
     /// Directory for CrabServer data and accs.db.
     #[arg(short = 'd', long, env = "CRAB_PATH", default_value = "data")]

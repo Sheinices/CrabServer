@@ -1,5 +1,4 @@
 use super::*;
-use axum::{Extension, extract::ConnectInfo};
 
 async fn activity(server: &Server, suffix: &str) -> Result<Value> {
     let path = format!("/waf/activity{suffix}");
@@ -270,28 +269,11 @@ async fn admin_journal_records_operations_and_never_uses_payloads_as_labels() ->
     server.stop().await
 }
 
-// Simulate a remote peer only inside the test router. Production never
-// accepts a client address from X-Forwarded-For or any other HTTP header.
-async fn peer(server: &Server, addr: &str) -> Result<(String, JoinHandle<()>)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let base = format!("http://{}", listener.local_addr()?);
-    let ip: std::net::SocketAddr = addr.parse()?;
-    let router = server.app.router().layer(Extension(ConnectInfo(ip)));
-    let stop = server.app.shutdown.clone();
-    let task = tokio::spawn(async move {
-        axum::serve(listener, router)
-            .with_graceful_shutdown(stop.cancelled_owned())
-            .await
-            .unwrap();
-    });
-    Ok((base, task))
-}
-
 #[tokio::test]
 async fn traps_bans_rate_and_manual_release_share_one_server() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let server = Server::start(dir.path(), &[]).await?;
-    let (base, task) = peer(&server, "192.0.2.11:8086").await?;
+    let (base, task) = peer(&server, server.app.router(), "192.0.2.11:8086").await?;
     let ip = "192.0.2.11";
     let get = |path: &str| {
         server
@@ -378,7 +360,7 @@ async fn auth_challenges_dont_ban_players_but_repeated_wrong_credentials_do() ->
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("accs.db"), r#"{"owner":"secret-set"}"#)?;
     let server = Server::start(dir.path(), &["--httpauth"]).await?;
-    let (base, task) = peer(&server, "192.0.2.12:34").await?;
+    let (base, task) = peer(&server, server.app.router(), "192.0.2.12:34").await?;
     let mut config = rules();
     config["protection"] = json!({"auth_threshold":2});
     server

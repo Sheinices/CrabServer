@@ -92,7 +92,11 @@ pub async fn torrents(
             source.select(&app, &status.hash, None);
         }
         let mut response = Json(status).into_response();
-        if library.args.httpauth && !library.args.public_media {
+        if library.args.httpauth
+            && !library.args.public_media
+            && player.is_some()
+            && !access.player_only
+        {
             response.headers_mut().insert(
                 "x-crabserver-playback",
                 axum::http::HeaderValue::from_static("ticket-v1"),

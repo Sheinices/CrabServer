@@ -10,23 +10,36 @@ USE_PROCD=1
 . /lib/functions/network.sh
 
 extra_command address "Print the configured LAN URL"
+extra_command addresses "Show panel and player URLs after installation"
 extra_command webinfo "Show the service state and LAN URL for LuCI"
+extra_command access_open "Allow LAN viewing and HTTP players without login"
+extra_command access_players "Require panel login, allow LAN HTTP players"
+extra_command access_login "Require HTTPS and login for all clients"
 
 # The listener, installer and LuCI must agree about the LAN and protocol.
 load_connection() {
-    local scheme=http
+    local scheme=http subnet prefix min_prefix
 
     config_load crabserver || return 1
     config_get port main port 8090
     config_get_bool lite main lite 0
     config_get_bool https main https_only "$lite"
+    config_get access main lan_access legacy
+    case "$access" in
+        open|players|login) https=1 ;;
+        *) access=legacy ;;
+    esac
     [ "$https" = 1 ] && scheme=https
 
     lan_ip=
     url=
+    player_subnet=
+    player_url=
     network_get_ipaddr lan_ip lan || return 0
     case "$lan_ip" in
-        10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*) ;;
+        10.*) min_prefix=8 ;;
+        172.1[6-9].*|172.2[0-9].*|172.3[01].*) min_prefix=12 ;;
+        192.168.*) min_prefix=16 ;;
         *)
             lan_ip=
             return 0
@@ -40,25 +53,59 @@ load_connection() {
     if [ "$port" -gt 0 ] && [ "$port" -le 65535 ]; then
         url="$scheme://$lan_ip:$port"
     fi
+
+    # netifd returns the interface address with its prefix. Keep HTTPS only
+    # while LAN is changing or if the subnet would cover public addresses.
+    [ "$access" = open ] || [ "$access" = players ] || return 0
+    [ -n "$url" ] || return 0
+    network_get_subnet subnet lan || return 0
+    [ "${subnet%/*}" = "$lan_ip" ] || return 0
+    prefix=${subnet#*/}
+    case "$prefix" in
+        ''|*[!0-9]*|???*) return 0 ;;
+    esac
+    if [ "$prefix" -ge "$min_prefix" ] && [ "$prefix" -le 32 ]; then
+        player_subnet=$subnet
+        player_url="http://$lan_ip:$port"
+    fi
 }
 
 address() {
-    local port lite https lan_ip url
+    local port lite https lan_ip url player_subnet player_url access
 
     load_connection && [ -n "$url" ] || return 1
     echo "$url"
 }
 
+addresses() {
+    local port lite https lan_ip url player_subnet player_url access
+
+    load_connection && [ -n "$url" ] || return 1
+    printf 'Панель CrabServer\n%s\n' "$url"
+    if [ -n "$player_url" ]; then
+        [ "$access" != open ] || echo "Просмотр без входа. Для управления нажмите «Войти»."
+        printf 'PRISMA и другие плееры · отключите авторизацию\n%s\n' "$player_url"
+    elif [ "$access" = open ] || [ "$access" = players ]; then
+        echo "Не удалось определить частную подсеть LAN. Пока доступны только HTTPS и вход по паролю."
+    else
+        echo "Для панели и плееров нужен вход."
+    fi
+}
+
 webinfo() {
-    local port lite https lan_ip url state active running=0 autostart=0
+    local port lite https lan_ip url player_subnet player_url access
+    local state active active_access running=0 autostart=0
 
     load_connection || return 1
     state=$(ubus call service list '{"name":"crabserver"}') || return 1
     active=$url
+    active_access=$access
     if [ "$(jsonfilter -s "$state" -e '@.crabserver.instances.*.running')" = true ]; then
         running=1
         # A UCI change takes effect only after procd reloads the listener.
         active=$(jsonfilter -s "$state" -e '@.crabserver.instances.*.data.address')
+        player_url=$(jsonfilter -s "$state" -e '@.crabserver.instances.*.data.player_address')
+        active_access=$(jsonfilter -s "$state" -e '@.crabserver.instances.*.data.access')
     fi
     enabled && autostart=1
 
@@ -67,12 +114,47 @@ webinfo() {
     json_add_boolean autostart "$autostart"
     json_add_boolean lite "$lite"
     json_add_string address "$active"
+    json_add_string player_address "$player_url"
+    json_add_string access "${active_access:-legacy}"
+    json_add_string configured_access "$access"
     json_add_string configured "$url"
     json_dump
 }
 
+set_access() {
+    local mode="$1" directory changes
+
+    # Do not commit unrelated edits made in another UCI session.
+    changes=$(uci changes crabserver) || return 1
+    [ -z "$changes" ] || return 1
+    config_load crabserver || return 1
+    config_get directory main directory
+    [ -n "$directory" ] && [ -x "$directory/CrabServer" ] || return 1
+    uci set "crabserver.main.lan_access=$mode" || return 1
+    if ! uci commit crabserver; then
+        uci -q revert crabserver.main.lan_access
+        return 1
+    fi
+    if running; then
+        restart
+    fi
+}
+
+access_open() {
+    set_access open
+}
+
+access_players() {
+    set_access players
+}
+
+access_login() {
+    set_access login
+}
+
 start_service() {
     local directory port memory readers https lan_ip url uid gid lite credentials
+    local player_subnet player_url access
 
     load_connection || return 1
     config_get directory main directory
@@ -107,7 +189,15 @@ start_service() {
         --memory-mib="$memory" --max-readers="$readers" \
         --lan --ip 127.0.0.1
     if [ "$https" = 1 ]; then
-        procd_append_param command --ssl --https-only --sslport="$port"
+        procd_append_param command --ssl --sslport="$port"
+        if [ -n "$player_subnet" ]; then
+            procd_append_param command --http-players="$player_subnet" --lan-guests="$access"
+            procd_append_param command \
+                --player-origin=http://prisma.ws --player-origin=https://prisma.ws \
+                --player-origin=http://prisma.kim --player-origin=https://prisma.kim
+        else
+            procd_append_param command --https-only
+        fi
     else
         procd_append_param command --port="$port"
     fi
@@ -117,7 +207,7 @@ start_service() {
         logger -t crabserver "No private LAN address, listening on loopback only"
     fi
 
-    procd_set_param data "address=$url"
+    procd_set_param data "address=$url" "player_address=$player_url" "access=$access"
     procd_set_param user crabserver
     procd_set_param group crabserver
     if [ -x /sbin/ujail ]; then

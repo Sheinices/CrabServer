@@ -14,7 +14,10 @@
                 "/etc/init.d/crabserver stop": [ "exec" ],
                 "/etc/init.d/crabserver restart": [ "exec" ],
                 "/etc/init.d/crabserver enable": [ "exec" ],
-                "/etc/init.d/crabserver disable": [ "exec" ]
+                "/etc/init.d/crabserver disable": [ "exec" ],
+                "/etc/init.d/crabserver access_open": [ "exec" ],
+                "/etc/init.d/crabserver access_players": [ "exec" ],
+                "/etc/init.d/crabserver access_login": [ "exec" ]
             }
         }
     }

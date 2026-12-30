@@ -9,6 +9,7 @@ const formatter = new Intl.NumberFormat('ru', { maximumFractionDigits: 1 })
 let timer
 let busy = false
 let expanded = null
+let signedIn = false
 
 function size(bytes) {
   let index = 0
@@ -77,7 +78,12 @@ function updateHealth(info) {
   byId('readers').textContent = info.active_readers + ' / ' + info.max_readers
   byId('status').dataset.online = String(info.enabled)
   byId('status').textContent = info.enabled ? 'Сервер работает' : 'Сервер выключен'
-  byId('account').textContent = info.account
+  signedIn = Boolean(info.account)
+  byId('account').textContent = info.account || 'Только просмотр'
+  byId('logout').textContent = signedIn ? 'Выйти' : 'Войти'
+  byId('add').hidden = info.role === 'viewer'
+  byId('empty').querySelector('p').hidden = info.role === 'viewer'
+  address.value = info.lan_guest_players ? location.origin.replace(/^https:/, 'http:') : location.origin
   byId('version').textContent = 'CrabServer Lite ' + info.version + ' · OpenWrt'
   const protocol = location.protocol === 'https:' ? 'HTTPS' : 'HTTP'
   byId('transport').textContent = protocol + ' · TCP · до ' + info.connections_limit + ' пиров'
@@ -122,7 +128,7 @@ function render(item, server) {
   })
   toggle.setAttribute('aria-expanded', String(open))
   actions.append(toggle)
-  if (item.stat !== 5) {
+  if (item.stat !== 5 && server.role !== 'viewer') {
     actions.append(action('Сбросить кэш', async () => {
       await torrent('drop', item.hash)
       if (open) expanded = null
@@ -212,7 +218,6 @@ const address = byId('address')
 const copy = byId('copy')
 let copyTimer
 
-address.value = location.origin
 address.onclick = () => address.select()
 copy.onclick = async () => {
   clearTimeout(copyTimer)
@@ -262,7 +267,7 @@ byId('file').onchange = event => {
 byId('refresh').onclick = () => execute(refresh, byId('refresh'))
 byId('logout').onclick = async () => {
   try {
-    await request('/auth/logout', {})
+    if (signedIn) await request('/auth/logout', {})
     location.replace('/login')
   } catch (error) {
     message(error.message)

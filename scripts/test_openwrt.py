@@ -26,6 +26,8 @@ config_get() {
         port) port=${TEST_PORT:-$4} ;;
         lite) lite=${TEST_LITE:-$4} ;;
         https_only) https=${TEST_HTTPS:-$4} ;;
+        lan_access) access=${TEST_ACCESS:-$4} ;;
+        directory) directory=$TEST_DIR ;;
         *) exit 2 ;;
     esac
 }
@@ -39,6 +41,14 @@ network_get_ipaddr() {
     [ -n "$TEST_LAN" ] || return 1
     read -r "$1" <<EOF
 $TEST_LAN
+EOF
+}
+
+network_get_subnet() {
+    [ "$2" = lan ] || exit 2
+    [ -n "$TEST_SUBNET" ] || return 1
+    read -r "$1" <<EOF
+$TEST_SUBNET
 EOF
 }
 """
@@ -96,6 +106,95 @@ class AddressTests(unittest.TestCase):
         result = self.run_init('load_connection && echo "$lan_ip"', lan="10.0.0.1", port="0")
         self.assertEqual(result.stdout.strip(), "10.0.0.1")
 
+    def test_player_http_uses_only_the_current_private_lan(self):
+        for network in ("10.0.0.1/8", "172.20.1.1/12", "192.168.88.1/24"):
+            ip = network.split("/")[0]
+            with self.subTest(network=network):
+                result = self.run_init(
+                    'load_connection && echo "$url $player_url $player_subnet"',
+                    lan=ip,
+                    subnet=network,
+                    access="players",
+                    port="8443",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    result.stdout.strip(),
+                    f"https://{ip}:8443 http://{ip}:8443 {network}",
+                )
+
+    def test_player_http_falls_back_to_https(self):
+        ip = "192.168.88.1"
+        for subnet in ("", "192.168.2.1/24", ip, f"{ip}/0", f"{ip}/15", f"{ip}/33", f"{ip}/foo"):
+            with self.subTest(subnet=subnet):
+                result = self.run_init(
+                    'load_connection && echo "$url|$player_url|$player_subnet"',
+                    lan=ip,
+                    subnet=subnet,
+                    access="open",
+                )
+                self.assertEqual(result.stdout.strip(), f"https://{ip}:8090||")
+
+    def test_existing_or_password_protected_installations_stay_private(self):
+        for mode in ("", "legacy", "unknown", "login"):
+            with self.subTest(mode=mode):
+                result = self.run_init(
+                    'load_connection && echo "$url|$player_url|$player_subnet"',
+                    lan="192.168.88.1",
+                    subnet="192.168.88.1/24",
+                    https="0" if mode == "login" else "1",
+                    access=mode,
+                )
+                self.assertEqual(result.stdout.strip(), "https://192.168.88.1:8090||")
+
+    def test_interactive_and_unattended_installations_share_the_address_summary(self):
+        for mode in ("open", "players", "login"):
+            with self.subTest(mode=mode):
+                result = self.run_init(
+                    "addresses",
+                    lan="192.168.88.1",
+                    subnet="192.168.88.1/24",
+                    access=mode,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("https://192.168.88.1:8090", result.stdout)
+                self.assertEqual("http://192.168.88.1:8090" in result.stdout, mode != "login")
+                self.assertEqual("Просмотр без входа" in result.stdout, mode == "open")
+
+    def test_luci_mode_change_preserves_service_state_and_pending_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "CrabServer").touch(mode=0o755)
+            script = """
+                uci() {
+                    if [ "$1" = changes ]; then
+                        printf '%s' "$TEST_PENDING"
+                    else
+                        echo "uci $*"
+                    fi
+                }
+                running() {
+                    [ "$TEST_RUNNING" = 1 ]
+                }
+                restart() {
+                    echo restart
+                }
+            """
+            for mode in ("open", "players", "login"):
+                for running in ("0", "1"):
+                    with self.subTest(mode=mode, running=running):
+                        result = self.run_init(
+                            script + f"access_{mode}", dir=folder, running=running,
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        expected = [f"uci set crabserver.main.lan_access={mode}", "uci commit crabserver"]
+                        if running == "1":
+                            expected.append("restart")
+                        self.assertEqual(result.stdout.splitlines(), expected)
+
+            pending = self.run_init(script + "access_open", dir=folder, pending="edit")
+            self.assertNotEqual(pending.returncode, 0)
+            self.assertEqual(pending.stdout, "")
+
 
 @unittest.skipUnless(shutil.which("sh"), "Requires a POSIX shell")
 class WizardTests(unittest.TestCase):
@@ -144,7 +243,7 @@ class WizardTests(unittest.TestCase):
             }}
             choose_profile
             choose_settings
-            echo "$file $port $https $memory $readers"
+            echo "$file $port $https $memory $readers $access"
         """
         result = self.run_wizard(command, answers)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -153,16 +252,22 @@ class WizardTests(unittest.TestCase):
     def test_lite_defaults_adapt_to_router_memory(self):
         defaults = ["", "", "", ""]
         prefix = "CrabServer-Lite-openwrt-mipsel.tar.gz 8090 1"
-        self.assertEqual(self.settings(defaults), f"{prefix} 4 1")
-        self.assertEqual(self.settings(defaults, total=256, available=13), f"{prefix} 4 1")
-        self.assertEqual(self.settings(defaults, total=256), f"{prefix} 8 2")
+        self.assertEqual(self.settings(defaults), f"{prefix} 4 1 open")
+        self.assertEqual(self.settings(defaults, total=256, available=13), f"{prefix} 4 1 open")
+        self.assertEqual(self.settings(defaults, total=256), f"{prefix} 8 2 open")
+
+    def test_full_wizard_defaults_to_open_viewing_with_optional_login(self):
+        prefix = "CrabServer-openwrt-mipsel.tar.gz 8090 1 16 4"
+        self.assertEqual(self.settings(["2", "", "", "2"]), f"{prefix} open")
+        self.assertEqual(self.settings(["2", "bad", "2", "", "2"]), f"{prefix} players")
+        self.assertEqual(self.settings(["2", "3", "", "", "2"]), f"{prefix} login")
 
     def test_reprompts_for_bad_ports_and_requires_http_confirmation(self):
-        answers = ["1", "н", "нет", "80", "81", "0", "hi", "65536", "8443", "2"]
+        answers = ["1", "3", "н", "нет", "80", "81", "0", "hi", "65536", "8443", "2"]
         result = self.settings(answers)
-        self.assertEqual(result, "CrabServer-Lite-openwrt-mipsel.tar.gz 8443 1 8 2")
-        result = self.settings(["2", "n", "y", "8888", "2"])
-        self.assertEqual(result, "CrabServer-openwrt-mipsel.tar.gz 8888 0 16 4")
+        self.assertEqual(result, "CrabServer-Lite-openwrt-mipsel.tar.gz 8443 1 8 2 login")
+        result = self.settings(["2", "3", "n", "y", "8888", "2"])
+        self.assertEqual(result, "CrabServer-openwrt-mipsel.tar.gz 8888 0 16 4 legacy")
 
     def test_local_mode_rejects_wrong_architecture(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -212,7 +317,10 @@ class LuCITests(unittest.TestCase):
         permissions = acl["luci-app-crabserver"]
         for mode, actions in [
             ("read", ["webinfo"]),
-            ("write", ["start", "stop", "restart", "enable", "disable"]),
+            ("write", [
+                "start", "stop", "restart", "enable", "disable",
+                "access_open", "access_players", "access_login",
+            ]),
         ]:
             with self.subTest(mode=mode):
                 self.assertEqual(

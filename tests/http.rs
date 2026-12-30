@@ -3,6 +3,7 @@ mod common;
 use std::{sync::Arc, time::Duration};
 
 use anyhow::Result;
+use axum::{Extension, extract::ConnectInfo};
 use clap::Parser;
 use common::{Seeder, data};
 use crabserver::{
@@ -116,6 +117,27 @@ impl Server {
             .json()
             .await?)
     }
+}
+
+// Simulate a remote peer only inside the test router. Production never
+// accepts a client address from X-Forwarded-For or any other HTTP header.
+async fn peer(
+    server: &Server,
+    router: axum::Router,
+    addr: &str,
+) -> Result<(String, JoinHandle<()>)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let ip: std::net::SocketAddr = addr.parse()?;
+    let router = router.layer(Extension(ConnectInfo(ip)));
+    let stop = server.app.shutdown.clone();
+    let task = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(stop.cancelled_owned())
+            .await
+            .unwrap();
+    });
+    Ok((base, task))
 }
 
 #[path = "http/access.rs"]

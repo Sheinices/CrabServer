@@ -56,7 +56,9 @@ check_system() {
     for item in /etc/config/crabserver "$service"; do
         if [ -e "$item" ] || [ -L "$item" ]; then
             echo "Уже существует $item. Настройки, библиотека и ключи сохранены."
-            if [ -x "$service" ] && grep -q '^address()' "$service"; then
+            if [ -x "$service" ] && grep -q '^addresses()' "$service"; then
+                "$service" addresses || true
+            elif [ -x "$service" ] && grep -q '^address()' "$service"; then
                 "$service" address || true
             fi
             fail "Для обновления используйте инструкцию из архива."
@@ -87,8 +89,8 @@ choose_profile() {
             ;;
     esac
     if [ -z "$profile" ]; then
-        echo "  1. Lite для роутеров. Два случайных ключа и компактная панель."
-        echo "  2. Полная версия. Пароль администратора и расширенная панель."
+        echo "  1. Lite для роутеров с небольшим объёмом памяти."
+        echo "  2. Полная версия с расширенной панелью."
         while true; do
             ask "Вариант сервера" 1
             case "$answer" in
@@ -183,18 +185,51 @@ port_available() {
     ' "$@"
 }
 
-choose_settings() {
+choose_access() {
+    echo "  1. Просмотр и плееры без входа."
+    echo "  2. Вход только в панель, плееры без пароля."
+    echo "  3. Вход в панель и плееры."
+    echo "Управление всегда требует входа. Режим можно изменить в LuCI."
     https=1
-    protocol=HTTPS
-    if ! confirm "Использовать HTTPS с локальным сертификатом?" д; then
+    protocol="панель HTTPS, плееры HTTP"
+    while true; do
+        ask "Доступ в домашней сети" 1
+        case "$answer" in
+            1)
+                access=open
+                access_label="Просмотр и плееры без входа"
+                break
+                ;;
+            2)
+                access=players
+                access_label="Вход только в панель"
+                break
+                ;;
+            3)
+                access=login
+                access_label="Вход в панель и плееры"
+                protocol=HTTPS
+                break
+                ;;
+            *) echo "Выберите 1, 2 или 3." ;;
+        esac
+    done
+    if [ "$access" != login ]; then
+        echo "Устройства LAN смогут смотреть и добавлять торренты через HTTP без шифрования."
+    elif ! confirm "Использовать HTTPS с локальным сертификатом?" д; then
         echo "По HTTP логины, ключи и пароли передаются без шифрования."
         if confirm "Разрешить HTTP в домашней сети?" н; then
+            access=legacy
             https=0
             protocol=HTTP
         fi
     fi
+}
+
+choose_settings() {
+    choose_access
     while true; do
-        ask "Порт $protocol" 8090
+        ask "Порт сервера" 8090
         case "$answer" in
             ''|0*|*[!0-9]*|??????*)
                 echo "Введите число от 1 до 65535."
@@ -271,6 +306,8 @@ unpack() {
     mkdir "$work/files"
     tar -xzf "$source/$file" -C "$work/files"
     [ -f "$work/files/setup.sh" ] && [ -x "$work/files/CrabServer" ] || fail "Неполный архив."
+    grep -q '^access_open()' "$work/files/crabserver.init" ||
+        fail "Архив не поддерживает выбор доступа. Используйте архив и мастер из одного выпуска."
     mv -nT "$work/files" "$directory"
     [ ! -d "$work/files" ] || fail "Папка назначения уже существует."
     cd -P "$directory"
@@ -306,16 +343,7 @@ finish_setup() {
     else
         echo "Автозапуск выключен."
     fi
-    if url=$("$service" address); then
-        if [ "$running" = 1 ]; then
-            echo "Адрес подключения"
-        else
-            echo "Адрес подключения после запуска"
-        fi
-        printf '%s\n' "$url"
-    else
-        echo "Когда у LAN появится частный IPv4, выполните $service address."
-    fi
+    "$service" addresses || echo "Когда у LAN появится частный IPv4, выполните $service addresses."
 }
 
 wizard() {
@@ -327,6 +355,7 @@ wizard() {
     echo "3. Подключение и память"
     choose_settings
     printf '\n%s · %s · %s на порту %s\n' "$name" "$directory" "$protocol" "$port"
+    echo "$access_label. Управление только после входа."
     echo "Кэш $memory МиБ, одновременных чтений $readers. Правила межсетевого экрана сохранятся."
     if ! confirm "Установить с этими параметрами?" н; then
         echo "Установка отменена."
@@ -337,7 +366,7 @@ wizard() {
     if [ "$mode" != --unpacked ]; then
         unpack
     fi
-    sh ./setup.sh --configured "$port" "$https" "$memory" "$readers"
+    sh ./setup.sh --configured "$port" "$https" "$memory" "$readers" "$access"
     echo "5. Запуск"
     finish_setup
 }

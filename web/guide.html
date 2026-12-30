@@ -3981,6 +3981,40 @@ CIDR. Значение <code>0.0.0.0/0</code> разрешает HTTP с люб�
 не принимается. Проверка <code>/echo</code> остаётся открытой для разрешённых IP.
 Пароль и ключ можно перехватить при передаче по HTTP. После проверки
 отзовите тестовый ключ и верните <code>--https-only</code>.</p>
+<h4 id="access--просмотр-без-входа-в-домашней-сети">Просмотр без входа в домашней сети</h4>
+<p>При новой установке на OpenWrt мастер предлагает <strong>Просмотр и плееры без
+входа</strong>. В LuCI откройте <strong>Службы → CrabServer → Доступ в домашней сети</strong>.
+Можно потребовать вход только в панель или включить его для всех клиентов.
+Во втором случае плееру нужен адрес с <code>https://</code>. Смена режима перезапустит
+работающую службу. Пароль администратора и ключи Lite сохранятся.</p>
+<p>При ручном запуске для такого доступа нужны <code>--lan --ssl --httpauth</code>,
+например <code>--http-players 192.168.1.0/24</code> и один из режимов ниже.</p>
+<table>
+<thead>
+<tr>
+<th>Параметр</th>
+<th>Доступ из указанной подсети</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--lan-guests players</code></td>
+<td>HTTP для плееров без пароля. Для входа в HTTPS-панель нужны учётные данные.</td>
+</tr>
+<tr>
+<td><code>--lan-guests open</code></td>
+<td>Дополнительно можно открыть HTTPS-панель с правами зрителя. Управление доступно после входа.</td>
+</tr>
+</tbody>
+</table>
+<p>Укажите свою частную IPv4-подсеть и разрешите нужные сайты плееров через
+<code>--player-origin</code>, например <code>--player-origin https://prisma.ws</code>. В OpenWrt
+предусмотрены HTTP и HTTPS для <code>prisma.ws</code> и <code>prisma.kim</code>. Нативному плееру
+без заголовка Origin список сайтов не нужен. Режимы требуют прямого подключения.
+Строгий режим воспроизведения в WAF отключает гостевой доступ.</p>
+<p>Любое устройство в разрешённой подсети сможет просматривать библиотеку,
+добавлять раздачи и получать потоки по HTTP без шифрования. Не открывайте
+этот порт в интернет или гостевую сеть.</p>
 <h3 id="access--домен-через-обратный-прокси">Домен через обратный прокси</h3>
 <p>Мастер Linux позволяет <a href="#install--внешний-адрес-vps">оставить TLS на прокси</a>.
 Для ручного запуска укажите <code>--ip 127.0.0.1 --port 8090 --httpauth --public-url https://media.example.org</code>.
@@ -6368,12 +6402,17 @@ python3 scripts/check_gst_memory.py --loops 2 --hdr --sequential --gpu-tone
 <code>CrabServer-install-openwrt.sh</code> в <strong>Assets</strong> выполните на роутере одну команду.</p>
 <pre><code class="language-sh">wget -O- https://github.com/Sheinices/CrabServer/releases/latest/download/CrabServer-install-openwrt.sh | sh
 </code></pre>
-<p>Мастер определит архитектуру, предложит папку, HTTPS, порт и лимиты памяти,
-проверит SHA-256 архива и спросит о запуске. Для роутера с 128 МиБ ОЗУ начните
-с <strong>Lite</strong>, кэша 4 МиБ и одного чтения. Сохраните оба ключа Lite при установке.</p>
-<p>Адрес появится в терминале и в разделе <strong>Службы → CrabServer</strong> после повторного
-входа в LuCI. Там можно запустить службу и открыть панель. Установка из
-локального архива и обновление описаны в <a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/LITE.md" target="_blank" rel="noopener noreferrer">инструкции Lite</a>.
+<p>Мастер определит архитектуру, проверит SHA-256 и предложит папку, режим
+доступа, порт и лимиты памяти. Для 128 МиБ ОЗУ начните с <strong>Lite</strong>, кэша
+4 МиБ и одного чтения. Сохраните пароль администратора или оба ключа Lite.</p>
+<p>На новой установке в домашней сети можно открыть библиотеку по HTTPS и
+подключить плеер по HTTP без входа. Устройства LAN смогут добавлять и смотреть
+торренты. Для управления нужен вход. В PRISMA скопируйте адрес с <code>http://</code>
+в настройки TorrServer и отключите авторизацию.</p>
+<p>Оба адреса появятся в терминале и в <strong>Службы → CrabServer</strong> после повторного
+входа в LuCI. Там же можно включить вход в панель или для всех клиентов.
+См. инструкции для <a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/LITE.md" target="_blank" rel="noopener noreferrer">Lite</a>
+и <a href="https://github.com/Sheinices/CrabServer/blob/main/scripts/openwrt/OPENWRT.md" target="_blank" rel="noopener noreferrer">полной версии</a>.
 Сборки для роутеров экспериментальные.</p>
 <h3 id="project--linux-и-docker">Linux и Docker</h3>
 <p>Запустите мастер в терминале сервера. Нужны Python 3.9 или новее,

@@ -41,35 +41,37 @@ version=$(./CrabServer --version) || fail "Проверьте архитекту
 echo "$version"
 
 port=8090
+access=open
+https=1
 if [ "${version%-lite}" != "$version" ]; then
     lite=1
     memory=8
     readers=2
-    https=1
     credentials=data/lite.keys
 else
     lite=0
     memory=16
     readers=4
-    https=0
     credentials=data/accs.db
 fi
 
 case "${1:---defaults}" in
     --defaults) ;;
     --configured)
-        [ "$#" = 5 ] || fail "Проверьте параметры мастера установки."
+        [ "$#" = 5 ] || [ "$#" = 6 ] || fail "Проверьте параметры мастера установки."
         port=$2
         https=$3
         memory=$4
         readers=$5
+        # Older wizards never requested guest access.
+        access=${6:-legacy}
         case "$port" in
             ''|0*|*[!0-9]*|??????*) fail "Недопустимый порт." ;;
         esac
         [ "$port" -le 65535 ] || fail "Недопустимый порт."
-        case "$https" in
-            0|1) ;;
-            *) fail "Недопустимый режим HTTPS." ;;
+        case "$https/$access" in
+            1/open|1/players|1/login|1/legacy|0/legacy) ;;
+            *) fail "Недопустимый режим доступа." ;;
         esac
         case "$lite/$memory/$readers" in
             1/4/1|1/8/2|0/8/2|0/16/4) ;;
@@ -79,6 +81,7 @@ case "${1:---defaults}" in
     *) fail "Используйте sh ./setup.sh или sh ./setup.sh --defaults." ;;
 esac
 
+generated=
 if [ "$lite" = 0 ]; then
     # Argon2 0.5 uses a 19 MiB arena. MemAvailable is only an estimate.
     available=$(awk '$1 == "MemAvailable:" { print $2 }' /proc/meminfo)
@@ -87,16 +90,26 @@ if [ "$lite" = 0 ]; then
         echo "Ядро может остановить службы. Нажмите Ctrl+C и освободите память." >&2
     fi
 
-    # OpenWrt ash provides read -s and keeps the password out of the argument list.
-    printf 'Новый пароль admin (12–1024 байта) > ' >&2
-    # shellcheck disable=SC3045
-    IFS= read -r -s password
-    printf '\nПовторите пароль > ' >&2
-    # shellcheck disable=SC3045
-    IFS= read -r -s confirmation
-    printf '\n' >&2
-    [ "$password" = "$confirmation" ] || fail "Пароли не совпадают."
-    [ "${#password}" -ge 12 ] && [ "${#password}" -le 1024 ] || fail "Проверьте длину пароля."
+    # Keep the separate management account out of UCI and process arguments.
+    password=
+    if [ "$access" != open ]; then
+        printf 'Пароль admin (12–1024 байта, Enter для генерации) > ' >&2
+        # shellcheck disable=SC3045
+        IFS= read -r -s password
+        printf '\n' >&2
+    fi
+    if [ -z "$password" ]; then
+        generated=$(hexdump -n 16 -e '16/1 "%02x"' /dev/urandom)
+        [ "${#generated}" = 32 ] || fail "Не удалось создать пароль администратора."
+        password=$generated
+    else
+        [ "${#password}" -ge 12 ] && [ "${#password}" -le 1024 ] || fail "Проверьте длину пароля."
+        printf 'Повторите пароль > ' >&2
+        # shellcheck disable=SC3045
+        IFS= read -r -s confirmation
+        printf '\n' >&2
+        [ "$password" = "$confirmation" ] || fail "Пароли не совпадают."
+    fi
     digest=$(printf '%s' "$password" | ./CrabServer --hash-password)
     unset password confirmation
     case "$digest" in
@@ -136,6 +149,9 @@ uci set "crabserver.main.port=$port"
 uci set "crabserver.main.memory_mib=$memory"
 uci set "crabserver.main.max_readers=$readers"
 uci set "crabserver.main.https_only=$https"
+if [ "$access" != legacy ]; then
+    uci set "crabserver.main.lan_access=$access"
+fi
 if [ "$lite" = 1 ]; then
     uci set crabserver.main.lite=1
 fi
@@ -144,6 +160,12 @@ uci commit crabserver
 cp crabserver.init "$service"
 chmod 755 "$service"
 trap - EXIT
+
+if [ -n "${generated:-}" ]; then
+    printf '\nСохраните пароль для управления CrabServer. Он показывается один раз.\n'
+    printf 'Логин     admin\nПароль    %s\n\n' "$generated"
+    unset generated
+fi
 
 if ! sh ./luci/install.sh; then
     echo "Установка службы завершена. Для повторной установки раздела LuCI выполните sh ./luci/install.sh." >&2
@@ -154,11 +176,7 @@ if [ "${1:-}" = --configured ]; then
     exit 0
 fi
 
-if url=$("$service" address); then
-    printf '\nАдрес подключения после запуска\n%s\n\n' "$url"
-else
-    echo "У LAN пока нет частного IPv4. Когда сеть поднимется, выполните $service address."
-fi
+"$service" addresses || echo "Когда у LAN появится частный IPv4, выполните $service addresses."
 
 if [ "$lite" = 1 ]; then
     echo "CrabServer Lite установлен. Для пробного запуска выполните $service start."

@@ -222,6 +222,226 @@ async fn one_port_serves_authenticated_players_and_an_https_only_panel() -> Resu
 }
 
 #[tokio::test]
+async fn lan_guests_require_a_private_direct_player_network() -> Result<()> {
+    let args = ["crabserver", "--ssl", "--httpauth", "--lan-guests=open"];
+    assert!(Args::try_parse_from(args.into_iter().chain(["--lan"])).is_err());
+    assert!(Args::try_parse_from(args.into_iter().chain(["--http-players=10.0.0.1"])).is_err());
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("accs.db"), r#"{"owner":"test-only"}"#)?;
+    for subnet in [
+        "0.0.0.0/0",
+        "192.168.1.1/15",
+        "10.0.0.0/7",
+        "::1",
+        "10.0.0.1,192.0.2.1",
+    ] {
+        let flags = ["--ip=127.0.0.1", "--lan", "--http-players", subnet];
+        let options: Vec<_> = args[1..].iter().copied().chain(flags).collect();
+        let Err(error) = Server::start(dir.path(), &options).await else {
+            panic!("accepted guest network {subnet}");
+        };
+        assert!(error.to_string().contains("private IPv4"), "{error}");
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn password_free_players_can_stream_but_cannot_control_the_server() -> Result<()> {
+    let seed = Seeder::new(1024 * 1024).await?;
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("accs.db"), r#"{"owner":"test-only"}"#)?;
+    let origin = "https://prisma.ws";
+    let server = Server::start(
+        dir.path(),
+        &[
+            "--ssl",
+            "--httpauth",
+            "--lan",
+            "--ip=127.0.0.1",
+            "--http-players=192.168.88.1/24",
+            "--lan-guests=players",
+            "--player-origin",
+            origin,
+            "--peer",
+            &seed.addr.to_string(),
+        ],
+    )
+    .await?;
+    let addr = "192.168.88.15:8080";
+    let (http, player_task) = peer(&server, server.app.router(), addr).await?;
+    let (panel, panel_task) = peer(&server, server.app.tls_router(), addr).await?;
+    let client = &server.client;
+    let version = format!("{http}/version");
+    let probe = client
+        .get(&http)
+        .header(header::ORIGIN, origin)
+        .send()
+        .await?;
+    assert_eq!(probe.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
+    assert_eq!(probe.text().await?, VERSION);
+    for (url, expected) in [
+        (format!("{panel}/version"), StatusCode::UNAUTHORIZED),
+        (format!("{http}/login"), StatusCode::FORBIDDEN),
+        (format!("{http}/security"), StatusCode::FORBIDDEN),
+        (server.url("/version"), StatusCode::FORBIDDEN),
+    ] {
+        let response = client
+            .get(&url)
+            .header("x-real-ip", "192.168.88.15")
+            .send()
+            .await?;
+        assert_eq!(response.status(), expected, "{url}");
+    }
+    let foreign = client
+        .get(&version)
+        .header(header::ORIGIN, "https://outside.example")
+        .send()
+        .await?;
+    assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
+    let invalid = client
+        .get(&version)
+        .basic_auth("owner", Some("wrong"))
+        .send()
+        .await?;
+    assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
+    let form = Form::new()
+        .part(
+            "file",
+            Part::bytes(seed.torrent.to_vec()).file_name("sample.torrent"),
+        )
+        .text("save", "true");
+    let uploaded: Value = client
+        .post(format!("{http}/torrent/upload"))
+        .header(header::ORIGIN, origin)
+        .multipart(form)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let hash = uploaded["hash"].as_str().unwrap();
+    let command = |path: &str, body: Value| {
+        client
+            .post(format!("{http}/{path}"))
+            .header(header::ORIGIN, origin)
+            .json(&body)
+    };
+    let selected = command("torrents", json!({"action":"get","hash":hash}))
+        .send()
+        .await?;
+    assert_eq!(selected.status(), StatusCode::OK);
+    assert!(!selected.headers().contains_key("x-crabserver-playback"));
+    let playback = client
+        .get(format!("{http}/stream/Demo.mp4?link={hash}&index=1&play"))
+        .header(header::RANGE, "bytes=101-1124")
+        .send()
+        .await?;
+    assert_eq!(playback.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(playback.bytes().await?, data(101, 1024));
+    for (path, action) in [
+        ("torrents", "rem"),
+        ("torrents", "wipe"),
+        ("settings", "set"),
+    ] {
+        let denied = command(path, json!({"action":action,"hash":hash}))
+            .send()
+            .await?;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    }
+    assert!(server.app.library.contains(hash));
+    server.stop().await?;
+    player_task.await?;
+    panel_task.await?;
+    seed.session.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn open_lan_panel_grants_viewing_only_and_respects_strict_playback() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("accs.db"), r#"{"owner":"test-only"}"#)?;
+    let server = Server::start(
+        dir.path(),
+        &[
+            "--ssl",
+            "--httpauth",
+            "--lan",
+            "--ip=127.0.0.1",
+            "--http-players=10.4.0.1/24",
+            "--lan-guests=open",
+        ],
+    )
+    .await?;
+    let addr = "10.4.0.22:8000";
+    let (http, player_task) = peer(&server, server.app.router(), addr).await?;
+    let (panel, panel_task) = peer(&server, server.app.tls_router(), addr).await?;
+    let (outside, outside_task) = peer(&server, server.app.tls_router(), "10.4.1.22:8000").await?;
+    let client = &server.client;
+    let login = |request: reqwest::RequestBuilder| request.basic_auth("owner", Some("test-only"));
+    let version = format!("{panel}/version");
+    for (path, status) in [
+        ("/", StatusCode::OK),
+        ("/app.js", StatusCode::OK),
+        ("/login", StatusCode::OK),
+        ("/security", StatusCode::UNAUTHORIZED),
+        ("/waf", StatusCode::UNAUTHORIZED),
+        ("/dav/", StatusCode::UNAUTHORIZED),
+    ] {
+        let response = client.get(format!("{panel}{path}")).send().await?;
+        assert_eq!(response.status(), status, "{path}");
+    }
+    let guest = client.get(&version).send().await?.json::<Value>().await?;
+    assert_eq!(guest["role"], "viewer");
+    assert_eq!(guest["admin"], false);
+    assert!(guest["account"].is_null());
+    assert!(guest["session"].is_null());
+    assert_eq!(guest["lan_guest_players"], true);
+    assert_eq!(guest["allow_all_players"], false);
+    let owner = login(client.get(&version))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    assert_eq!(owner["admin"], true);
+    for (path, action, status) in [
+        ("torrents", "summary", StatusCode::OK),
+        ("torrents", "add", StatusCode::FORBIDDEN),
+        ("torrents", "rem", StatusCode::FORBIDDEN),
+        ("settings", "get", StatusCode::OK),
+        ("settings", "set", StatusCode::FORBIDDEN),
+    ] {
+        let response = client
+            .post(format!("{panel}/{path}"))
+            .json(&json!({"action":action}))
+            .send()
+            .await?;
+        assert_eq!(response.status(), status, "{action}");
+    }
+    let other = client
+        .get(format!("{outside}/version"))
+        .header("X-Forwarded-For", "10.4.0.22")
+        .send()
+        .await?;
+    assert_eq!(other.status(), StatusCode::UNAUTHORIZED);
+    login(client.post(format!("{panel}/waf?checked=true")))
+        .json(&json!({
+            "whitelist": "", "blacklist": "", "referers": "", "strict_playback": true,
+        }))
+        .send()
+        .await?
+        .error_for_status()?;
+    for url in [version, format!("{http}/version")] {
+        let denied = client.get(url).send().await?;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    }
+    server.stop().await?;
+    player_task.await?;
+    panel_task.await?;
+    outside_task.await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn player_network_uses_the_direct_peer_and_requires_a_secure_public_url() -> Result<()> {
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("accs.db"), r#"{"owner":"test-only"}"#)?;

@@ -433,7 +433,9 @@ impl Filter {
         // A pre-existing operator list still restricts access after upgrading.
         let saved: Change = store.load("waf")?;
         let config = saved.merge(&Configuration {
-            allow_all_players: args.player_origins.is_empty() && args.origin.is_empty(),
+            allow_all_players: args.lan_guests.is_none()
+                && args.player_origins.is_empty()
+                && args.origin.is_empty(),
             ..Configuration::default()
         });
         config

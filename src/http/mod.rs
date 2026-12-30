@@ -411,6 +411,10 @@ impl App {
         args.embedded.is_none() || args.player_access() || self.mobile_address().is_some()
     }
 
+    fn lan_guest_players(&self) -> bool {
+        self.library.args.lan_guests.is_some() && !self.filter.strict_playback()
+    }
+
     pub(crate) fn listening_addresses(&self) -> &[IpAddr] {
         self.bound
             .get()
@@ -543,6 +547,9 @@ async fn version(
         "fixed_peer_port": args.torrentaddr.map(|addr| addr.port()),
         "tcp_only": crate::ROUTER_LITE || args.offline || args.proxyurl.is_some(),
     });
+    if app.lan_guest_players() {
+        info["lan_guest_players"] = Value::Bool(true);
+    }
     if crate::ROUTER_LITE {
         info["lite"] = Value::Bool(true);
         info["connections_limit"] = json!(settings.connections_limit);
