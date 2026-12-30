@@ -46,6 +46,8 @@ function clientSource(root, server, auth) {
     expose('utils/arrays', 'Arrays'),
     expose('utils/subscribe', 'Subscribe'),
     expose('utils/base64', 'Base64'),
+    // The test uses device-wide player settings and no account profiles.
+    'const storageKey = name => name;',
     take('core/storage/storage', 'get'),
     take('utils/utils', 'checkEmptyUrl'),
     'const readed = ' + JSON.stringify(preferences) + ', reserve = {}, early = {}, loaded = true;',

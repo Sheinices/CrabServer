@@ -377,7 +377,7 @@ async function run(assets, dir, file, mode, options = {}) {
         assert.equal(status.hdr_tone_mapping.works, true)
         const change = await fetch(base + '/gst/settings', {
           method: 'POST',
-          headers: { ...headers, 'Content-Type': 'application/json' },
+          headers: { ...headers, Origin: base, 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'set', config: { HDRToSDR: true, TranscodeH265: false } }),
         })
         assert.equal(change.status, 200)
