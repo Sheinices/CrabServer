@@ -3,7 +3,11 @@ const assert = require('node:assert/strict')
 // This test edits a fresh, offline instance owned by check_prisma.cjs.
 module.exports = async function checkServerSettings(page, base) {
   const get = async (path, body) => {
-    const options = body ? { method: 'POST', body: JSON.stringify(body) } : {}
+    const options = body ? {
+      method: 'POST',
+      headers: { Origin: base, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    } : {}
     const response = await fetch(base + path, options)
     assert.equal(response.status, 200, path)
     return response.json()

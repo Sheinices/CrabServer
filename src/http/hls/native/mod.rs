@@ -398,6 +398,11 @@ impl Plan {
                         && track.channels == u64::from(channels)
                         && track.rate == u64::from(rate),
                     channels,
+                    // Keep "match source" neutral even when the probe has
+                    // no channel count and the encoder falls back to stereo.
+                    downmix_compensation: config.downmix_compensation
+                        && matches!(config.channels, 1 | 2)
+                        && !matches!(track.channels, 1 | 2),
                     rate,
                     bitrate: config.audio_bitrate * if channels > 2 { 2000 } else { 1000 },
                 }

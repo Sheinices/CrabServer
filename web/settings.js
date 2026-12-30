@@ -744,6 +744,9 @@ function updateGstPreview() {
   fields.HardwareDecoding.disabled = server.read_only || !gpu || !caps.videotoolbox_decode
   fields.X264Ultrafast.disabled = server.read_only || !caps.x264
   fields.MpegTS.disabled = server.read_only || !caps.ts_muxer
+  const channels = Number(fields.AACChannels.value)
+  fields.DownmixCompensation.disabled = server.read_only || (server.role && !server.admin) ||
+    !caps.downmix_compensation || (channels !== 1 && channels !== 2)
 }
 
 function prepareGst() {
@@ -760,6 +763,9 @@ function prepareGst() {
   $('gst-ts-hint').hidden = !caps.ts_muxer
   $('gst-ts-unavailable').hidden = Boolean(caps.ts_muxer)
   if (!caps.ts_muxer) fields.MpegTS.checked = false
+  $('gst-downmix-hint').hidden = !caps.downmix_compensation
+  $('gst-downmix-unavailable').hidden = Boolean(caps.downmix_compensation)
+  if (!caps.downmix_compensation) fields.DownmixCompensation.checked = false
   for (const option of fields.AACChannels.options) {
     option.disabled = Number(option.value) > 2 && !caps.multichannel_aac
   }

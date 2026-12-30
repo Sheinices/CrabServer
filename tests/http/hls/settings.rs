@@ -27,6 +27,7 @@ async fn native_settings_merge_validate_persist_and_reset() -> Result<()> {
     assert_eq!(defaults["TranscodeH265"], false);
     assert_eq!(defaults["HDRToSDR"], false);
     assert_eq!(defaults["GPUToneMapping"], false);
+    assert_eq!(defaults["DownmixCompensation"], true);
     assert_eq!(defaults["Source"], "stream");
     assert!(initial["runtime"]["worker"].is_string());
 
@@ -34,6 +35,7 @@ async fn native_settings_merge_validate_persist_and_reset() -> Result<()> {
         "MaxTasks": 0,
         "SegmentDiff": 0,
         "AACChannels": 0,
+        "DownmixCompensation": false,
         "AACSamplerate": 44100,
         "MaxVideoHeight": 2160,
         "TranscodeH265": true,
@@ -81,6 +83,7 @@ async fn native_settings_merge_validate_persist_and_reset() -> Result<()> {
         json!({"Source": "https://example.org"}),
         json!({"MaxVideoHeight": 480}),
         json!({"AACChannels": 9}),
+        json!({"DownmixCompensation": "false"}),
         json!({"AACSamplerate": 192001}),
         json!({"TranscodeAV1": "false"}),
     ] {

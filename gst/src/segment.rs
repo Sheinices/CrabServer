@@ -273,11 +273,29 @@ pub fn audio(track: &Audio, transport_stream: bool) -> Result<String> {
         }
         return Ok("aacparse ! audio/mpeg,mpegversion=4,stream-format=raw".into());
     }
+    // On macOS dtsdec can return huge DC values instead of PCM. Prefer
+    // libav in this worker only, leaving explicit decoder ranks alone.
+    #[cfg(target_os = "macos")]
+    if let Some(decoder) = gst::ElementFactory::find("avdec_dca")
+        && decoder.rank() == gst::Rank::MARGINAL
+        && gst::ElementFactory::find("dtsdec").is_some_and(|d| d.rank() == gst::Rank::PRIMARY)
+    {
+        decoder.set_rank(gst::Rank::PRIMARY + 1);
+    }
+
     let (format, encoder) = if installed("avenc_aac") {
         ("F32LE", "avenc_aac")
     } else {
         ensure!(channels <= 2, "multichannel output needs avenc_aac");
-        ("S16LE", "voaacenc")
+        if crate::downmix::enabled(track) {
+            // Apply the same floating-point gain before either AAC encoder.
+            (
+                "F32LE",
+                "audioconvert dithering=none noise-shaping=none ! audio/x-raw,format=S16LE ! voaacenc",
+            )
+        } else {
+            ("S16LE", "voaacenc")
+        }
     };
     let mask = match channels {
         3 => ",channel-mask=(bitmask)0x7",
@@ -289,7 +307,8 @@ pub fn audio(track: &Audio, transport_stream: bool) -> Result<String> {
         _ => "",
     };
     Ok(format!(
-        "decodebin ! audioconvert dithering=none noise-shaping=none ! audioresample ! \
+        "decodebin ! audioconvert name=mix dithering=none noise-shaping=none ! \
+         audioresample name=mixed ! \
          audio/x-raw,layout=interleaved,format={format},rate={rate},channels={channels}{mask} ! \
          {encoder} bitrate={bitrate} ! aacparse ! audio/mpeg,mpegversion=4,stream-format={stream}"
     ))
@@ -418,6 +437,9 @@ pub fn write(source: &Source, job: &Segment) -> Result<()> {
     }
     branches.push_str(mux.spec());
     let pipeline = source.pipeline(&branches)?;
+    if let Some(track) = &job.audio {
+        crate::downmix::install(&pipeline, track)?;
+    }
     prepare_decoder(&pipeline)?;
     let tone_failed = job
         .tone_map
@@ -510,13 +532,39 @@ mod tests {
             index: 1,
             copy: true,
             channels: 2,
+            downmix_compensation: true,
             rate: 48000,
             bitrate: 192_000,
         };
         let copied = audio(&track, true)?;
+        assert!(!crate::downmix::enabled(&track));
         assert!(copied.starts_with("capssetter caps=\"audio/mpeg,rate=48000,channels=2\""));
         assert!(copied.ends_with("stream-format=adts"));
         assert!(!audio(&track, false)?.contains("capssetter"));
+        Ok(())
+    }
+
+    #[test]
+    fn downmix_uses_interleaved_floats_before_aac() -> Result<()> {
+        gst::init()?;
+        let mut track = Audio {
+            index: 1,
+            copy: false,
+            channels: 2,
+            downmix_compensation: true,
+            rate: 48000,
+            bitrate: 192_000,
+        };
+        let encoded = audio(&track, true)?;
+        assert!(crate::downmix::enabled(&track));
+        assert!(
+            encoded.contains("audio/x-raw,layout=interleaved,format=F32LE,rate=48000,channels=2")
+        );
+        track.channels = 6;
+        assert!(!crate::downmix::enabled(&track));
+        track.channels = 1;
+        track.downmix_compensation = false;
+        assert!(!crate::downmix::enabled(&track));
         Ok(())
     }
 
