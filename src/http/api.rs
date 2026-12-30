@@ -445,7 +445,7 @@ struct CacheReport {
 }
 
 pub(super) async fn cache_status(app: &App, hash: String) -> Result<Response> {
-    let status = app.library.status(&hash).ok_or_else(ApiError::missing)?;
+    let mut status = app.library.status(&hash).ok_or_else(ApiError::missing)?;
     let Some(active) = app.library.active(&hash) else {
         return Ok(Json(json!({})).into_response());
     };
@@ -461,6 +461,12 @@ pub(super) async fn cache_status(app: &App, hash: String) -> Result<Response> {
         let capacity = app.library.settings().capacity(&app.library.args);
         (capacity, 0, BTreeMap::new(), Vec::new())
     };
+    // TorrStream reads the current cache size here, including partial pieces
+    // but excluding unwritten reservations. Keep explicit preload progress
+    // until the player takes over, even when warming the next episode.
+    if status.stat == 3 && !readers.iter().any(|reader| reader.background) {
+        status.transfer.preloaded_bytes = pieces.values().map(|piece| piece.size).sum();
+    }
     Ok(Json(CacheReport {
         hash,
         capacity,

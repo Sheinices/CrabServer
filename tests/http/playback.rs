@@ -143,6 +143,21 @@ async fn streaming_api_seek_parallel_and_restart() -> Result<()> {
         .await?;
     assert!(cache["Filled"].as_u64().unwrap() <= MIB);
     assert_eq!(cache["Readers"], json!([]));
+
+    // TorrStream polls between range requests, including after a seek.
+    let received: u64 = cache["Pieces"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|piece| piece["Size"].as_u64().unwrap())
+        .sum();
+    assert!(received > 0);
+    assert_eq!(cache["Torrent"]["preloaded_bytes"], received);
+    let status = server
+        .query("/torrents", json!({"action": "get", "hash": hash}))
+        .await?;
+    assert_eq!(status["preloaded_bytes"], 0);
+
     let report = server
         .query("/cache", json!({"action": "stats", "hash": hash}))
         .await?;
@@ -505,12 +520,22 @@ async fn prisma_address_magnet_preload_and_play() -> Result<()> {
         .query("/cache", json!({"action": "get", "hash": hash}))
         .await?;
     assert!(cache["Filled"].as_u64().unwrap() >= MIB / 2);
+    assert_eq!(cache["Torrent"]["preloaded_bytes"], MIB / 2);
+
+    // Read beyond the warm window. Only the cache counter should grow.
     let play = get(&format!("{path}play"))
-        .header("Range", "bytes=10-90000")
+        .header("Range", "bytes=10-800000")
         .send()
         .await?;
     assert_eq!(play.status(), StatusCode::PARTIAL_CONTENT);
-    assert!(play.bytes().await? == data(10, 89991));
+    assert!(play.bytes().await? == data(10, 799991));
+    let cache = server
+        .query("/cache", json!({"action": "get", "hash": hash}))
+        .await?;
+    assert!(cache["Torrent"]["preloaded_bytes"].as_u64().unwrap() > MIB / 2);
+    let status: Value = get(&format!("{path}stat")).send().await?.json().await?;
+    assert_eq!(status["preloaded_bytes"], MIB / 2);
+
     let viewed = post(
         "/viewed",
         json!({

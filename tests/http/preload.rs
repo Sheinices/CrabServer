@@ -70,6 +70,13 @@ async fn smart_start_waits_for_a_stall_and_stops_after_a_bad_hash() -> Result<()
             prefix.extend_from_slice(&response.chunk().await?.unwrap());
         }
         assert_eq!(prefix, data(0, BLOCK));
+
+        let cache = server
+            .query("/cache", json!({"action": "get", "hash": hash}))
+            .await?;
+        assert_eq!(cache["Torrent"]["preloaded_bytes"], BLOCK);
+        assert_eq!(cache["Torrent"]["loaded_size"], 0);
+
         // WebDAV must wait even before the first hash error.
         assert!(timeout(Duration::from_millis(300), &mut dav).await.is_err());
         assert_eq!(
@@ -323,6 +330,10 @@ async fn one_slot_handoff_keeps_partial_data_during_and_after_preload() -> Resul
             } else {
                 assert_eq!(library.status(hash).unwrap().stat, 2);
             }
+            let cache = server
+                .query("/cache", json!({"action": "get", "hash": hash}))
+                .await?;
+            assert_eq!(cache["Torrent"]["preloaded_bytes"], 0);
             let request = server
                 .client
                 .get(format!("{base}&play"))
