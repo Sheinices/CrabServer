@@ -152,6 +152,11 @@ access_login() {
     set_access login
 }
 
+append_player_origin() {
+    # Pass a single argument to procd. CrabServer validates the HTTP(S) origin.
+    procd_append_param command "--player-origin=$1"
+}
+
 start_service() {
     local directory port memory readers https lan_ip url uid gid lite credentials
     local player_subnet player_url access
@@ -192,9 +197,8 @@ start_service() {
         procd_append_param command --ssl --sslport="$port"
         if [ -n "$player_subnet" ]; then
             procd_append_param command --http-players="$player_subnet" --lan-guests="$access"
-            procd_append_param command \
-                --player-origin=http://prisma.ws --player-origin=https://prisma.ws \
-                --player-origin=http://prisma.kim --player-origin=https://prisma.kim
+            # With no explicit list, WAF decides which player sites may connect.
+            config_list_foreach main player_origin append_player_origin
         else
             procd_append_param command --https-only
         fi

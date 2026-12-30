@@ -132,7 +132,8 @@ function accessSection(info, update) {
 		apply.disabled = select.value === current && current === info.access;
 		hint.textContent = select.value === 'login' || select.value === 'legacy'
 			? 'Используйте существующие учётные данные CrabServer. При переходе на HTTPS измените адрес в плеере.'
-			: 'Устройства LAN смогут смотреть и добавлять торренты по HTTP без пароля и шифрования.';
+			: 'Устройства LAN смогут смотреть и добавлять торренты по HTTP без пароля и шифрования. ' +
+				'По умолчанию это смогут делать и сайты с доступом к LAN, кроме запрещённых WAF.';
 	}
 
 	select.value = current;

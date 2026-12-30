@@ -28,6 +28,8 @@ config_get() {
         https_only) https=${TEST_HTTPS:-$4} ;;
         lan_access) access=${TEST_ACCESS:-$4} ;;
         directory) directory=$TEST_DIR ;;
+        memory_mib) memory=$4 ;;
+        max_readers) readers=$4 ;;
         *) exit 2 ;;
     esac
 }
@@ -194,6 +196,78 @@ class AddressTests(unittest.TestCase):
             pending = self.run_init(script + "access_open", dir=folder, pending="edit")
             self.assertNotEqual(pending.returncode, 0)
             self.assertEqual(pending.stdout, "")
+
+    def test_guest_service_uses_waf_unless_player_origins_are_configured(self):
+        script = """
+            config_list_foreach() {
+                [ "$1" = main ] && [ "$2" = player_origin ] || exit 2
+                for site in $TEST_SITES; do
+                    "$3" "$site"
+                done
+            }
+
+            id() {
+                echo 32768
+            }
+
+            procd_open_instance() { :; }
+            procd_close_instance() { :; }
+            procd_add_jail() { :; }
+            procd_add_jail_mount() { :; }
+            procd_add_jail_mount_rw() { :; }
+
+            procd_set_param() {
+                if [ "$1" = command ]; then
+                    shift
+                    printf '%s\\n' "$@"
+                fi
+            }
+
+            procd_append_param() {
+                procd_set_param "$@"
+            }
+
+            start_service
+        """
+        sites = ["http://localhost:3000", "https://player.example:8443"]
+        cases = [
+            ("open", []),
+            ("players", []),
+            ("open", sites),
+            ("players", sites),
+            ("login", sites),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "CrabServer").touch(mode=0o755)
+            data = Path(folder, "data")
+            data.mkdir()
+            for name in ("accs.db", "lite.keys"):
+                (data / name).write_text("fixture", encoding="utf-8")
+
+            for lite in ("0", "1"):
+                for mode, configured in cases:
+                    with self.subTest(lite=lite, mode=mode, sites=configured):
+                        result = self.run_init(
+                            script,
+                            dir=folder,
+                            lan="192.168.88.1",
+                            subnet="192.168.88.1/24",
+                            lite=lite,
+                            access=mode,
+                            sites=" ".join(configured),
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        args = result.stdout.splitlines()
+                        self.assertIn("--httpauth", args)
+                        self.assertEqual("--https-only" in args, mode == "login")
+                        if mode != "login":
+                            self.assertIn(f"--lan-guests={mode}", args)
+                            self.assertIn("--http-players=192.168.88.1/24", args)
+                        origins = [
+                            arg for arg in args if arg.startswith(("--origin", "--player-origin"))
+                        ]
+                        expected = configured if mode != "login" else []
+                        self.assertEqual(origins, [f"--player-origin={site}" for site in expected])
 
 
 @unittest.skipUnless(shutil.which("sh"), "Requires a POSIX shell")

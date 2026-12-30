@@ -357,6 +357,134 @@ async fn password_free_players_can_stream_but_cannot_control_the_server() -> Res
 }
 
 #[tokio::test]
+async fn lan_player_origins_follow_waf_on_preflight_and_api_requests() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("accs.db"), r#"{"owner":"test-only"}"#)?;
+    let server = Server::start(
+        dir.path(),
+        &[
+            "--ssl",
+            "--httpauth",
+            "--lan",
+            "--ip=127.0.0.1",
+            "--http-players=192.168.88.1/24",
+            "--lan-guests=players",
+        ],
+    )
+    .await?;
+    let addr = "192.168.88.15:8080";
+    let (http, player_task) = peer(&server, server.app.router(), addr).await?;
+    let (panel, panel_task) = peer(&server, server.app.tls_router(), addr).await?;
+    let client = &server.client;
+    let preflight = |origin: &str| {
+        client
+            .request(reqwest::Method::OPTIONS, &http)
+            .header(header::ORIGIN, origin)
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+            .header(
+                header::ACCESS_CONTROL_REQUEST_HEADERS,
+                "authorization,content-type,x-lampa-origin,x-requested-with",
+            )
+            .header("access-control-request-private-network", "true")
+    };
+    let probe = |origin: &str| client.get(&http).header(header::ORIGIN, origin);
+    for origin in [
+        "http://localhost:3000",
+        "https://prisma.ws",
+        "http://lampa.mx",
+        "https://mirror.example:8443",
+    ] {
+        let response = preflight(origin).send().await?;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT, "{origin}");
+        let headers = response.headers();
+        assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
+        assert_eq!(headers["access-control-allow-private-network"], "true");
+        let allowed = headers[header::ACCESS_CONTROL_ALLOW_HEADERS].to_str()?;
+        for header in [
+            "Authorization",
+            "Content-Type",
+            "X-Lampa-Origin",
+            "X-Requested-With",
+        ] {
+            assert!(
+                allowed
+                    .split(',')
+                    .any(|name| name.trim().eq_ignore_ascii_case(header))
+            );
+        }
+        let root = probe(origin).send().await?.error_for_status()?;
+        assert_eq!(root.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
+        assert_eq!(root.text().await?, VERSION);
+    }
+
+    let update = |allow_all: bool| {
+        client
+            .post(format!("{panel}/waf?checked=true"))
+            .basic_auth("owner", Some("test-only"))
+            .json(&json!({
+                "whitelist": "",
+                "blacklist": "",
+                "referers": "blocked.example",
+                "allow_all_players": allow_all,
+                "player_origins": "https://prisma.ws",
+            }))
+    };
+    update(true).send().await?.error_for_status()?;
+    for origin in [
+        "http://lampa.click",
+        "https://sub.lampa.click",
+        "https://blocked.example",
+        "http://sub.blocked.example:3000",
+        "null",
+    ] {
+        for request in [preflight(origin), probe(origin)] {
+            let response = request.send().await?;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{origin}");
+            let headers = response.headers();
+            assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+        }
+    }
+    for name in ["X-Lampa-Origin", "Referer"] {
+        let blocked = probe("https://prisma.ws")
+            .header(name, "https://sub.blocked.example")
+            .send()
+            .await?;
+        assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+    }
+    let local = "http://localhost:3000";
+    let list = client
+        .post(format!("{http}/torrents"))
+        .header(header::ORIGIN, local)
+        .json(&json!({"action": "list"}))
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(list.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], local);
+    assert!(list.json::<Value>().await?.is_array());
+
+    let admin = client
+        .get(format!("{http}/security"))
+        .header(header::ORIGIN, local)
+        .send()
+        .await?;
+    assert_eq!(admin.status(), StatusCode::FORBIDDEN);
+
+    update(false).send().await?.error_for_status()?;
+    assert_eq!(
+        preflight(local).send().await?.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        probe("https://prisma.ws").send().await?.status(),
+        StatusCode::OK
+    );
+    server.stop().await?;
+    player_task.await?;
+    panel_task.await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn open_lan_panel_grants_viewing_only_and_respects_strict_playback() -> Result<()> {
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("accs.db"), r#"{"owner":"test-only"}"#)?;
@@ -396,7 +524,7 @@ async fn open_lan_panel_grants_viewing_only_and_respects_strict_playback() -> Re
     assert!(guest["account"].is_null());
     assert!(guest["session"].is_null());
     assert_eq!(guest["lan_guest_players"], true);
-    assert_eq!(guest["allow_all_players"], false);
+    assert_eq!(guest["allow_all_players"], true);
     let owner = login(client.get(&version))
         .send()
         .await?

@@ -122,6 +122,7 @@ async fn web_players_negotiate_their_api_without_changing_server_identity() -> R
     assert_eq!(version["allow_all_players"], true);
 
     for host in [
+        "localhost:3000",
         "lampa.mx",
         "web.vokino.pro",
         "web.vokino.tv",
